@@ -441,6 +441,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("organisations?hasRegistration=", "invalid_has_registration")]
     [InlineData("overseas-sites?country=", "invalid_country")]
     [InlineData("overseas-sites?country=Ger%0Amany", "invalid_country")]
+    [InlineData("overseas-sites?country=%20%20", "invalid_country")]
     [InlineData("accreditations?searchFields=siteName", "invalid_search_fields")]
     [InlineData("organisations?searchFields=registrationNumber", "invalid_search_fields")]
     [InlineData("registrations?q=a&q=b", "invalid_q")]
@@ -641,6 +642,43 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var body = await Page($"{Base}/overseas-site-countries");
 
         body.GetProperty("items").EnumerateArray().Select(c => c.GetString()).Should().Equal("Germany", "Netherlands");
+    }
+
+    [Fact]
+    public async Task OverseasSiteCountries_LeaveOutStoredCountriesTheFilterRefuses_AndLogEachAsAnError()
+    {
+        var tooLong = new string('a', 101);
+        string[] refused = ["", "   ", tooLong, "Ger\nmany"];
+        await Mongo
+            .GetCollection<OverseasSiteEntity>(DomainModelCollections.OverseasSiteVersions)
+            .InsertManyAsync(
+                refused
+                    .Append(new string('b', 100))
+                    .Select(country => World.Site(
+                        ObjectId.GenerateNewId(), _world.RegistrationA, "ORS-X", "Site X", country,
+                        OverseasSiteStatus.Proposed, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true, 1
+                    )),
+                cancellationToken: Ct
+            );
+        var logs = new CapturingLoggerFactory();
+        using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
+        );
+        using var client = factory.CreateClient();
+
+        var response = await client.SendAsync(
+            ServiceClientSigner.Request(HttpMethod.Get, $"{Base}/overseas-site-countries", AdminClientId, AdminSecret),
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+        body.GetProperty("items").EnumerateArray().Select(c => c.GetString())
+            .Should().Equal("Germany", "Netherlands", new string('b', 100));
+        var error = logs.Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Error && e.Message.StartsWith("Admin Operator journey overseas site countries"))
+            .Subject;
+        error.Properties["Count"].Should().Be(refused.Length);
     }
 
     [Fact]
@@ -851,7 +889,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 },
             };
 
-        private static OverseasSiteEntity Site(
+        public static OverseasSiteEntity Site(
             ObjectId entityId, ObjectId registrationId, string orsId, string name, string country,
             OverseasSiteStatus status, DateTime validFrom, bool current, long version
         ) =>

@@ -109,15 +109,32 @@ public static class OperatorJourneyEndpoints
         }
     }
 
+    // Only the countries the country filter accepts are choices: a stored country it would refuse (blank,
+    // all spaces, too long, or with a control character) can't be searched for, and one such site must not
+    // take the whole list away. Each one left out is bad stored data, so it is logged at Error.
     private static async Task<IResult> GetOverseasSiteCountries(
         HttpContext http,
         OperatorJourneyStore store,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken
     )
     {
         if (ParseParameterNames(http.Request.Query, []) is { } unknown)
             return unknown;
-        return Results.Ok(new OverseasSiteCountriesDto(await store.OverseasSiteCountriesAsync(cancellationToken)));
+        var countries = await store.OverseasSiteCountriesAsync(cancellationToken);
+        var refused = countries.Where(country => !SearchFilter.IsExactText(country)).ToList();
+        if (refused.Count > 0)
+        {
+            loggerFactory
+                .CreateLogger(typeof(OperatorJourneyEndpoints).FullName!)
+                .LogError(
+                    "Admin Operator journey overseas site countries: left out {Count} stored countries the country filter refuses: {Countries}",
+                    refused.Count,
+                    refused
+                );
+        }
+
+        return Results.Ok(new OverseasSiteCountriesDto(countries.Except(refused).ToList()));
     }
 
     // A parameter the endpoint doesn't take is refused, not ignored, so a filter is never silently dropped.

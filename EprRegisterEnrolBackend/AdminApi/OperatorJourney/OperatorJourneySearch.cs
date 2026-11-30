@@ -65,9 +65,13 @@ public sealed record SearchFilter(string Name, string ErrorCode, string Rule, Fu
         new(
             name,
             errorCode,
-            $"{name} must each be 1 to {MaxTextLength} characters, with no control characters.",
-            value => value.Length is > 0 and <= MaxTextLength && !value.Any(char.IsControl)
+            $"{name} must each be 1 to {MaxTextLength} characters, not all spaces, with no control characters.",
+            IsExactText
         );
+
+    /// <summary>What <see cref="ExactText"/> accepts: 1 to 100 characters, not all spaces, no control characters.</summary>
+    public static bool IsExactText(string value) =>
+        value.Length <= MaxTextLength && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
 
     public static SearchFilter TrueOrFalse(string name, string errorCode) =>
         OneOf(name, errorCode, ["true", "false"]);

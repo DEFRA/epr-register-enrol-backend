@@ -508,7 +508,9 @@ paths:
       summary: The countries current overseas sites hold
       description: |
         The distinct `country` values of the current overseas sites, A to Z (ordinal), for the
-        `country` filter's choices. A site with no country adds none. Takes no parameters: any
+        `country` filter's choices. A site with no country adds none, and neither does a stored
+        country the `country` filter refuses (blank, all spaces, over 100 characters, or with a
+        control character); each of those is logged at Error. Takes no parameters: any
         is refused (`unknown_parameter`).
       responses:
         '200':
@@ -753,8 +755,8 @@ components:
         Only sites in one of these countries, matched exactly (case-sensitive) against the stored
         value; `/admin/operator-journey/overseas-site-countries` lists the values held. Repeat
         the parameter for more than one; the values combine with OR. A country no site holds
-        matches nothing. Invalid (`invalid_country`) unless each is 1 to 100 characters with no
-        control characters.
+        matches nothing. Invalid (`invalid_country`) unless each is 1 to 100 characters, not all
+        spaces, with no control characters.
       style: form
       explode: true
       schema:
