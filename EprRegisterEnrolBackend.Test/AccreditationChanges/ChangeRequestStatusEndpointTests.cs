@@ -1378,8 +1378,12 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
 
         (await PushRawOccurredAt(occurredAt)).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        // The +01:00 form can come back in local time: compare the instant.
-        Item().CaseManagementStatusUpdatedAt?.ToUniversalTime().Should().Be(DecidedAt);
+        // The +01:00 form can come back in local time and the no-offset form unspecified: compare the instant, taking
+        // unspecified as UTC as the endpoint does.
+        var at = Item().CaseManagementStatusUpdatedAt!.Value;
+        (at.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : at.ToUniversalTime())
+            .Should()
+            .Be(DecidedAt);
         var removedAt = InterimOf(UpdateSite(), 902512).RemovedAt!.Value;
         removedAt.Should().Be(DecidedOn);
         removedAt.Kind.Should().Be(DateTimeKind.Utc);
