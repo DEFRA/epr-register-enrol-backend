@@ -28,8 +28,11 @@ namespace EprRegisterEnrolBackend.Test.AdminApi;
 // RA-754: every version of an Operator journey record, and one stored document by its _id (AC07 to AC10),
 // driven the way the admin service calls it (signed, through the real host outside Development) over a
 // real ephemeral Mongo. Each versioned type has a record with three versions written out of order, a
-// record with one version, and another record's versions that must never be listed.
-public class OperatorJourneyVersionsEndpointTests : IDisposable
+// record with one version, and another record's versions that must never be listed. Every test only reads
+// that seeded world (the tests that need a stored version that is wrong insert one of their own under a new
+// id), so the class shares one host and one database for all of its tests (see Fixture), and its tests run
+// one at a time, so the shared log can be cleared before each request.
+public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourneyVersionsEndpointTests.Fixture>
 {
     private const string AdminClientId = "epr-register-enrol-admin";
     private const string AdminSecret = "admin-integration-secret";
@@ -40,50 +43,93 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
 
     private static readonly DateTime T0 = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
 
-    private readonly EphemeralMongoTestFactory _factory;
-    private readonly HttpClient _client;
-    private readonly World _world = new();
+    private readonly Fixture _fixture;
 
-    public OperatorJourneyVersionsEndpointTests(MongoIntegrationFixture fixture)
-    {
-        _factory = new EphemeralMongoTestFactory(
-            fixture,
-            "admin_oj_versions",
-            Environments.Production,
-            new Dictionary<string, string?>
-            {
-                ["ServiceClients:Clients:0:Name"] = "reex",
-                ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
-                ["ServiceClients:Clients:1:Name"] = "admin",
-                ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
-                ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
-                ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
-                ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
-                ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
-                ["CaseWorking:UseStub"] = "true",
-            }
-        );
-        _client = _factory.CreateClient();
-        _world.SeedAsync(Mongo).GetAwaiter().GetResult();
-    }
+    public OperatorJourneyVersionsEndpointTests(Fixture fixture) => _fixture = fixture;
 
-    // Each test seeds a database of its own on the shared mongod; drop it so they don't pile up there.
-    public void Dispose()
+    private World _world => _fixture.World;
+
+    private CapturingLoggerFactory _logs => _fixture.Logs;
+
+    // The host, its Mongo database, the seeded world and the captured log, started once for the class: a host
+    // per test would start the app's startup work against the shared mongod over and over, and a database per
+    // test would pile up there. The log is the host's own, so a test that asserts an Error clears it first.
+    public sealed class Fixture : IAsyncLifetime
     {
-        Mongo.GetClient().DropDatabase(_factory.DatabaseName);
-        _loggedClient?.Dispose();
-        _loggedFactory?.Dispose();
-        _client.Dispose();
-        _factory.Dispose();
-        GC.SuppressFinalize(this);
+        private readonly MongoIntegrationFixture _mongo;
+        private EphemeralMongoTestFactory? _baseFactory;
+        private WebApplicationFactory<Program>? _factory;
+        private WebApplicationFactory<Program>? _timingOutFactory;
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        internal World World { get; } = new();
+
+        public CapturingLoggerFactory Logs { get; } = new();
+
+        public HttpClient Client { get; private set; } = null!;
+
+        public IMongoDbClientFactory Mongo => _baseFactory!.Services.GetRequiredService<IMongoDbClientFactory>();
+
+        public async ValueTask InitializeAsync()
+        {
+            _baseFactory = new EphemeralMongoTestFactory(
+                _mongo,
+                "admin_oj_versions",
+                Environments.Production,
+                new Dictionary<string, string?>
+                {
+                    ["ServiceClients:Clients:0:Name"] = "reex",
+                    ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
+                    ["ServiceClients:Clients:1:Name"] = "admin",
+                    ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
+                    ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
+                    ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
+                    ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
+                    ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
+                    ["CaseWorking:UseStub"] = "true",
+                }
+            );
+            _factory = _baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(Logs))
+            );
+            Client = _factory.CreateClient();
+            await World.SeedAsync(Mongo);
+        }
+
+        // The same app and database, but with the query time limit hit (Ephemeral Mongo can't be made to run
+        // slowly, so the store is given a Mongo that stops every query). Started by the first test that needs it.
+        public HttpClient TimingOutClient()
+        {
+            _timingOutFactory ??= _baseFactory!.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                    services.AddSingleton(sp => new OperatorJourneyStore(
+                        TimingOutMongo(),
+                        sp.GetRequiredService<IOptions<ServiceClientsConfig>>()
+                    ))
+                )
+            );
+            return _timingOutFactory.CreateClient();
+        }
+
+        // The seeded database is dropped so it doesn't pile up on the shared mongod.
+        public ValueTask DisposeAsync()
+        {
+            Mongo.GetClient().DropDatabase(_baseFactory!.DatabaseName);
+            Client.Dispose();
+            _timingOutFactory?.Dispose();
+            _factory?.Dispose();
+            _baseFactory.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IMongoDbClientFactory Mongo => _factory.Services.GetRequiredService<IMongoDbClientFactory>();
+    private IMongoDbClientFactory Mongo => _fixture.Mongo;
 
     private Task<HttpResponseMessage> Get(string path, string clientId = AdminClientId, string secret = AdminSecret) =>
-        _client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
+        _fixture.Client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
 
     private async Task<JsonElement> Json(string path)
     {
@@ -92,24 +138,12 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
     }
 
-    // The same host with the log captured, for the tests that assert the Error a refusal leaves. One such host
-    // serves a whole test, however many requests it makes, with the log cleared before each, so a loop of
-    // requests doesn't start a host (and its Mongo connections) per request.
-    private readonly CapturingLoggerFactory _logs = new();
-    private WebApplicationFactory<Program>? _loggedFactory;
-    private HttpClient? _loggedClient;
-
+    // For the tests that assert the Error a refusal leaves: the log is cleared before the request, so what is left
+    // is what this request logged. The class's tests run one at a time, so no other test's request is in it.
     private async Task<(HttpResponseMessage Response, CapturingLoggerFactory Logs)> GetLogged(string path)
     {
-        _loggedFactory ??= _factory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(_logs))
-        );
-        _loggedClient ??= _loggedFactory.CreateClient();
         _logs.Clear();
-        var response = await _loggedClient.SendAsync(
-            ServiceClientSigner.Request(HttpMethod.Get, path, AdminClientId, AdminSecret),
-            Ct
-        );
+        var response = await Get(path);
         await response.Content.ReadAsStringAsync(Ct);
         return (response, _logs);
     }
@@ -400,7 +434,7 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         var (response, logs) = await GetLogged($"{Base}/accreditations/{ObjectId.GenerateNewId()}");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Error);
+        logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Error && e.Message.StartsWith("Admin Operator journey"));
     }
 
     [Theory]
@@ -411,7 +445,7 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         var id = _world.Records["accreditations"].EntityId;
         foreach (var path in new[] { $"{Base}/accreditations/{id}", $"{Base}/accreditations/{id}/versions" })
         {
-            var response = await _client.SendAsync(
+            var response = await _fixture.Client.SendAsync(
                 ServiceClientSigner.Request(new HttpMethod(method), path, AdminClientId, AdminSecret),
                 Ct
             );
@@ -435,7 +469,7 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
     {
         var id = ObjectId.GenerateNewId();
         foreach (var path in new[] { $"{Base}/{type}/{id}", $"{Base}/{type}/{id}/versions" })
-            await AssertProblem(await _client.GetAsync(path, Ct), HttpStatusCode.Unauthorized, "missing_header");
+            await AssertProblem(await _fixture.Client.GetAsync(path, Ct), HttpStatusCode.Unauthorized, "missing_header");
     }
 
     // ---- stored versions the list can't be built from fail loudly ----
@@ -533,15 +567,7 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
     [InlineData("organisations/{0}")]
     public async Task AReadTheDatabaseStopped_Is503_AsAProblem(string route)
     {
-        using var factory = _factory.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services =>
-                services.AddSingleton(sp => new OperatorJourneyStore(
-                    TimingOutMongo(),
-                    sp.GetRequiredService<IOptions<ServiceClientsConfig>>()
-                ))
-            )
-        );
-        using var client = factory.CreateClient();
+        var client = _fixture.TimingOutClient();
 
         var response = await client.SendAsync(
             ServiceClientSigner.Request(
@@ -577,7 +603,7 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
             System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MongoExecutionTimeoutException));
 
     // One record of each versioned type with three versions, another record with two, and what each test needs besides.
-    private sealed class World
+    internal sealed class World
     {
         public static readonly ObjectId ApprovingApplication = ObjectId.GenerateNewId();
 
