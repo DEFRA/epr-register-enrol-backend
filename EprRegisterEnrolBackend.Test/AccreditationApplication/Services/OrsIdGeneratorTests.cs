@@ -81,4 +81,16 @@ public class OrsIdGeneratorTests
         result.CapacityExceeded.Should().BeTrue();
         result.OrsId.Should().BeNull();
     }
+
+    [Theory]
+    [InlineData(new[] { "997" }, 2, true)]
+    [InlineData(new[] { "998" }, 1, true)]
+    [InlineData(new[] { "998" }, 2, false)]
+    [InlineData(new[] { "999" }, 1, false)]
+    [InlineData(new string[0], 999, true)]
+    [InlineData(new[] { "SN-0001", "005" }, 994, true)]
+    public void HasRoomFor_CountsFromTheHighestId(string[] existing, int count, bool expected)
+    {
+        OrsIdGenerator.HasRoomFor(existing, count).Should().Be(expected);
+    }
 }
