@@ -173,4 +173,122 @@ public class ChangeRequestRulesTests
     {
         status.IsActive().Should().Be(active);
     }
+
+    // --- RA-676: withdrawing an accredited ORS ---------------------------------------------------------------------
+
+    private static ChangeRequestSite Item(string changeType) =>
+        new()
+        {
+            ChangeType = changeType,
+            SiteId = 1,
+            OrsId = "001",
+            SiteName = "Site",
+        };
+
+    private static AccreditationChangeRequest RequestOf(params string[] changeTypes) =>
+        new()
+        {
+            OrganisationId = "org",
+            ApplicationId = "app",
+            MaterialType = MaterialType.Steel,
+            Year = 2026,
+            Sites = [.. changeTypes.Select(Item)],
+        };
+
+    private const string Add = AccreditationChangeRequest.AddOverseasSiteChangeType;
+    private const string Update = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+    private const string Deaccredit = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
+
+    [Theory]
+    [InlineData(Deaccredit, Deaccredit)]
+    [InlineData(Update, Deaccredit, Update)]
+    [InlineData(Update, Update, Update)]
+    [InlineData(Add, Add, Deaccredit, Update)]
+    [InlineData(Add, Add, Deaccredit)]
+    public void RequestChangeType_FollowsTheItems(string expected, params string[] items)
+    {
+        ChangeRequestRules.RequestChangeType(RequestOf(items)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void RequestChangeType_ReopenedWithdrawalRequestThatGainedAnAddIsAnAdd()
+    {
+        var request = RequestOf(Deaccredit, Add);
+        request.ChangeType = Deaccredit;
+
+        ChangeRequestRules.RequestChangeType(request).Should().Be(Add);
+    }
+
+    [Fact]
+    public void IsChargeable_AWithdrawalIsFree()
+    {
+        ChangeRequestRules.IsChargeable(Item(Deaccredit)).Should().BeFalse();
+        ChangeRequestRules.ChargeableSites(RequestOf(Deaccredit, Deaccredit)).Should().Be(0);
+    }
+
+    [Fact]
+    public void MissingFields_AWithdrawalOnlyNeedsItsOrsStillAccredited()
+    {
+        var accredited = Site(country: "France");
+        accredited.Selected = true;
+        var registered = Site(country: "France");
+
+        ChangeRequestRules.MissingFields(accredited, Item(Deaccredit)).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(registered, Item(Deaccredit)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(null, Item(Deaccredit)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFieldMessages.Should().ContainKey("withdrawSite");
+    }
+
+    // Q9: a withdrawn ORS is added again with its old answers pre-filled and editable.
+    [Fact]
+    public void LockedFields_AWithdrawnOrsLocksNothing()
+    {
+        var withdrawn = Site(country: "France", coordinates: "1,2", operationCodes: ["R4"], conditionsOfExport: true);
+        withdrawn.ValidTo = "2026-03-01T00:00:00.000Z";
+
+        ChangeRequestRules.IsWithdrawn(withdrawn).Should().BeTrue();
+        ChangeRequestRules.LockedFields(withdrawn).Should().BeEmpty();
+        withdrawn.Selected = true;
+        ChangeRequestRules.IsWithdrawn(withdrawn).Should().BeFalse();
+        ChangeRequestRules.LockedFields(withdrawn).Should().HaveCount(4);
+    }
+
+    [Fact]
+    public void Effective_AWithdrawnOrsOffersItsAnswersAsDefaultsThatTheOperatorsOwnWin()
+    {
+        var withdrawn = Site(country: "France", coordinates: "1,2", operationCodes: ["R4"], conditionsOfExport: true);
+        withdrawn.ValidTo = "2026-03-01T00:00:00.000Z";
+
+        var defaults = ChangeRequestRules.Effective(withdrawn, new ChangeRequestSiteAnswers());
+        defaults.Country.Should().Be("France");
+        defaults.Coordinates.Should().Be("1,2");
+        defaults.OperationCodes.Should().Equal("R4");
+        defaults.ConditionsOfExport.Should().BeTrue();
+
+        var edited = ChangeRequestRules.Effective(
+            withdrawn,
+            new ChangeRequestSiteAnswers
+            {
+                Country = "Spain",
+                Coordinates = "3,4",
+                OperationCodes = ["R3"],
+                ConditionsOfExport = false,
+            }
+        );
+        edited.Country.Should().Be("Spain");
+        edited.Coordinates.Should().Be("3,4");
+        edited.OperationCodes.Should().Equal("R3");
+        edited.ConditionsOfExport.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Effective_ARegisteredOrsStillKeepsItsLockedValues()
+    {
+        var registered = Site(country: "France", conditionsOfExport: true);
+
+        var effective = ChangeRequestRules.Effective(registered, new ChangeRequestSiteAnswers { Country = "Spain", ConditionsOfExport = false });
+
+        effective.Country.Should().Be("France");
+        effective.ConditionsOfExport.Should().BeTrue();
+    }
 }

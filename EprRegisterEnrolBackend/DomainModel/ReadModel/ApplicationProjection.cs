@@ -171,6 +171,7 @@ public static class ApplicationProjection
             // received; never an approval here.
             ValidFrom = SiteApprovalDate.Format(accreditedFrom) ?? ors.LegacyValidFrom(),
             Selected = entry.Selected,
+            ValidTo = entry.ValidTo,
             BesEvidence = Convert<BesEvidenceModel>(entry.BesEvidence),
             IsNewSite = entry.IsNewSite,
             RegisteredNowAccredited = entry.RegisteredNowAccredited,

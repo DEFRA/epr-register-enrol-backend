@@ -260,12 +260,17 @@ public class HttpCaseWorkingApiAdapter(
 
     /// <summary>
     /// RA-767: the submission's work item type. A request holding any add is an add-ORS submission; one holding only
-    /// updates is an update-ORS submission. Each site names its own type in the payload.
+    /// updates (or withdrawals with updates) is an update-ORS submission. RA-676: one holding only withdrawals is a
+    /// deaccredit-ORS submission. Each site names its own type in the payload.
     /// </summary>
-    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
-        changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable)
-            ? AccreditationChangeRequest.AddOverseasSiteChangeType
+    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest)
+    {
+        if (changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable))
+            return AccreditationChangeRequest.AddOverseasSiteChangeType;
+        return changeRequest.Sites.TrueForAll(site => site.IsDeaccredit)
+            ? AccreditationChangeRequest.DeaccreditOverseasSiteChangeType
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+    }
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
@@ -314,6 +319,22 @@ public class HttpCaseWorkingApiAdapter(
         // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
         // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
         // defect, not something to send.
+        // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
+        // evidence or charge (ChargePence is 0, as for every item that isn't an add).
+        if (site.IsDeaccredit)
+            return CaseManagementSiteFrom(
+                ors
+                    ?? throw new InvalidOperationException(
+                        $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
+                    )
+            ) with
+            {
+                TypeId = site.ChangeType,
+                SiteId = site.SiteId,
+                OrsId = site.OrsId,
+                SiteName = site.SiteName,
+                ChargePence = site.ChargePence ?? 0,
+            };
         if (site.IsUpdate)
             return CaseManagementSiteFrom(
                 ors

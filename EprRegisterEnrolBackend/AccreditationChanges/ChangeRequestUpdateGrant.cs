@@ -478,7 +478,7 @@ internal static class ChangeRequestUpdateGrant
 
     // The interim site as the legacy grant left it, under the number the model knows it by (the migration may have
     // renumbered it), with the status the grant gives it.
-    private static void ApplyInterim(OverseasSiteEntity ors, InterimSiteModel interim, InterimSiteStatus status)
+    internal static void ApplyInterim(OverseasSiteEntity ors, InterimSiteModel interim, InterimSiteStatus status)
     {
         var stored = LegacySiteMapper.FindInterim(ors, interim.SiteNumber);
         var details = LegacySiteMapper.ToInterimSite(interim, stored?.SiteNumber ?? interim.SiteNumber);

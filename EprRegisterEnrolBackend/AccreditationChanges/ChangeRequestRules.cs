@@ -34,6 +34,7 @@ public static class ChangeRequestRules
             [Site] =
                 "This overseas reprocessing site is no longer approved, so its details can't be changed. "
                 + "Remove it from the request.",
+            [DeaccreditOverseasSiteRules.NotAccredited] = DeaccreditOverseasSiteRules.NotAccreditedMessage,
         };
 
     /// <summary>
@@ -59,7 +60,9 @@ public static class ChangeRequestRules
     public static List<string> LockedFields(OverseasSiteModel? site)
     {
         var locked = new List<string>();
-        if (site is null)
+        // RA-676 Q9: a withdrawn ORS is added again through the normal journey with its old answers pre-filled and
+        // editable, so nothing is locked.
+        if (site is null || IsWithdrawn(site))
             return locked;
         if (!string.IsNullOrWhiteSpace(site.Country))
             locked.Add(Country);
@@ -72,20 +75,49 @@ public static class ChangeRequestRules
         return locked;
     }
 
+    /// <summary>
+    /// RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn. It keeps its
+    /// answers, which are offered again, and editable, when it is added back.
+    /// </summary>
+    public static bool IsWithdrawn(OverseasSiteModel site) => site is { Selected: false, ValidTo: not null };
+
+    // The ORS's own value wins once it holds one (it is locked), else the request's answer; a withdrawn ORS's own value
+    // is only the default for an answer the operator hasn't given.
+    private static T Resolve<T>(bool withdrawn, T held, bool holds, T answered)
+    {
+        if (withdrawn)
+            return answered ?? held;
+        return holds ? held : answered;
+    }
+
     public static ChangeRequestSiteAnswers Effective(
         OverseasSiteModel? site,
         ChangeRequestSiteAnswers answers
-    ) =>
-        new()
+    )
+    {
+        // A withdrawn ORS's own values are only defaults for the four fields below: what the operator answers wins.
+        var withdrawn = site is not null && IsWithdrawn(site);
+        return new()
         {
-            Country = !string.IsNullOrWhiteSpace(site?.Country) ? site.Country : answers.Country,
-            Coordinates = !string.IsNullOrWhiteSpace(site?.Coordinates)
-                ? site.Coordinates
-                : answers.Coordinates,
-            OperationCodes = site?.OperationCodes is { Count: > 0 }
-                ? site.OperationCodes
-                : answers.OperationCodes,
-            ConditionsOfExport = site?.ConditionsOfExport ?? answers.ConditionsOfExport,
+            Country = Resolve(withdrawn, site?.Country, !string.IsNullOrWhiteSpace(site?.Country), answers.Country),
+            Coordinates = Resolve(
+                withdrawn,
+                site?.Coordinates,
+                !string.IsNullOrWhiteSpace(site?.Coordinates),
+                answers.Coordinates
+            ),
+            OperationCodes = Resolve(
+                withdrawn,
+                site?.OperationCodes,
+                site?.OperationCodes is { Count: > 0 },
+                answers.OperationCodes
+            ),
+            ConditionsOfExport = Resolve(
+                withdrawn,
+                site?.ConditionsOfExport,
+                site?.ConditionsOfExport is not null,
+                answers.ConditionsOfExport
+            ),
             // RA-698: the operator's changes win over the ORS's own values.
             SiteName = answers.SiteName ?? site?.SiteName,
             AddressLine1 = answers.AddressLine1 ?? site?.AddressLine1,
@@ -99,6 +131,7 @@ public static class ChangeRequestRules
             RejectedLoadsArrangements = answers.RejectedLoadsArrangements ?? site?.RepatriatedLoads,
             InterimSites = answers.InterimSites,
         };
+    }
 
     public static List<string> SuppliedFields(ChangeRequestSiteAnswers answers)
     {
@@ -180,10 +213,16 @@ public static class ChangeRequestRules
         // no sites.
         if (request.ApplicationId is null || request.Sites.Count == 0)
             return request.ChangeType;
-        if (request.Sites.All(s => s.IsUpdate))
+        // RA-676: a request holding only withdrawals is a withdrawal; one holding only withdrawals and updates is an
+        // update. Neither is charged.
+        if (request.Sites.All(s => s.IsDeaccredit))
+            return AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
+        if (request.Sites.All(s => s.IsUpdate || s.IsDeaccredit))
             return AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-        // An update-only request that was reopened and then had an ORS added is an add-ORS request now.
-        return request.ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType
+        // A request without adds that was reopened and then had an ORS added is an add-ORS request now.
+        return request.ChangeType
+            is AccreditationChangeRequest.UpdateOverseasSiteChangeType
+                or AccreditationChangeRequest.DeaccreditOverseasSiteChangeType
             ? AccreditationChangeRequest.AddOverseasSiteChangeType
             : request.ChangeType;
     }
@@ -192,6 +231,8 @@ public static class ChangeRequestRules
     {
         if (requestSite.IsUpdate)
             return UpdateOverseasSiteRules.MissingFields(site, requestSite);
+        if (requestSite.IsDeaccredit)
+            return DeaccreditOverseasSiteRules.MissingFields(site);
 
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -291,7 +332,7 @@ public static class ChangeRequestRules
                     requestSite.Answers,
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
-                    !requestSite.IsUpdate && IsBesEvidenceRequired(site, effective),
+                    !requestSite.IsUpdate && !requestSite.IsDeaccredit && IsBesEvidenceRequired(site, effective),
                     requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
@@ -304,7 +345,7 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                                        IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
+                    !requestSite.IsDeaccredit && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site)
                 );
             })

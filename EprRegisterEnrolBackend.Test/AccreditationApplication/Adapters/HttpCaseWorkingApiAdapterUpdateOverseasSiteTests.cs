@@ -136,6 +136,87 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         result.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-00004");
     }
 
+    private static ChangeRequestSite Withdrawal(int siteId, string orsId)
+    {
+        var ors = ChangeRequestRules.FindSite(Accreditation, siteId)!;
+        return new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+            SiteId = siteId,
+            OrsId = orsId,
+            SiteName = ors.SiteName,
+            ChargePence = 0,
+        };
+    }
+
+    // RA-676: a withdrawal-only request is one free deaccredit submission; each site is sent as the ORS stands, with its
+    // interim sites, and nothing else.
+    [Fact]
+    public async Task A_withdrawal_only_request_is_one_free_deaccredit_submission_with_the_ORS_and_its_interim_sites()
+    {
+        var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0020", (902501, "IYC-ORS-2026-00020"))));
+        var request = Request(Withdrawal(902501, "001"));
+        var ors = ChangeRequestRules.FindSite(Accreditation, 902501)!;
+
+        var result = await AdapterFor(handler).SubmitChangeRequestAsync(request, Accreditation, Ct);
+
+        AdapterSubmissionTypeId(request).Should().Be("deaccredit-overseas-site");
+        var body = handler.Bodies.Should().ContainSingle().Subject;
+        body["typeId"]!.GetValue<string>().Should().Be("deaccredit-overseas-site");
+        var payload = body["payload"]!.AsObject();
+        payload["operatorRequestId"]!.GetValue<string>().Should().Be(request.RequestId);
+        payload.ContainsKey("paymentReference").Should().BeFalse();
+        payload["chargePence"]!.GetValue<int>().Should().Be(0);
+        var site = payload["sites"]![0]!;
+        site["typeId"]!.GetValue<string>().Should().Be("deaccredit-overseas-site");
+        site["orsId"]!.GetValue<string>().Should().Be("001");
+        site["siteName"]!.GetValue<string>().Should().Be(ors.SiteName);
+        site["chargePence"]!.GetValue<int>().Should().Be(0);
+        site["interimSites"]!.AsArray().Should().HaveCount(InterimSiteCount(ors)).And.NotBeEmpty();
+        site.AsObject().ContainsKey("previous").Should().BeFalse();
+        site.AsObject().ContainsKey("proposed").Should().BeFalse();
+        result.SubmissionReference.Should().Be("SUB-2026-0020");
+        result.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-00020");
+    }
+
+    private static int InterimSiteCount(OverseasSiteModel ors) => EprRegisterEnrolBackend.AccreditationApplication.Services.InterimSiteSync.All(ors).Count();
+
+    private static string AdapterSubmissionTypeId(AccreditationChangeRequest request) =>
+        HttpCaseWorkingApiAdapter.SubmissionTypeId(request);
+
+    // A withdrawal with updates is an update submission; with any add, an add submission, charged for the add only.
+    [Fact]
+    public async Task A_withdrawal_with_an_update_is_an_update_submission_and_with_an_add_an_add_submission()
+    {
+        AdapterSubmissionTypeId(Request(Withdrawal(902501, "001"), Update(902502, "002", "Renamed")))
+            .Should().Be("update-overseas-site");
+        var add = new ChangeRequestSite { SiteId = 902504, OrsId = "004", SiteName = "Ghent Recycling NV", ChargePence = 32800 };
+        AdapterSubmissionTypeId(Request(Withdrawal(902501, "001"), add)).Should().Be("add-overseas-site");
+
+        var handler = new QueuedHandler(
+            (HttpStatusCode.Created, Response("SUB-2026-0021", (902504, "IYC-ORS-2026-00021"), (902501, "IYC-ORS-2026-00022")))
+        );
+        await AdapterFor(handler).SubmitChangeRequestAsync(Request(Withdrawal(902501, "001"), add), Accreditation, Ct);
+
+        var sites = handler.Bodies.Single()["payload"]!["sites"]!.AsArray();
+        sites.Select(s => (s!["orsId"]!.GetValue<string>(), s["typeId"]!.GetValue<string>(), s["chargePence"]!.GetValue<int>()))
+            .Should()
+            .Equal(("004", "add-overseas-site", 32800), ("001", "deaccredit-overseas-site", 0));
+    }
+
+    [Fact]
+    public async Task A_withdrawal_whose_ORS_is_not_found_is_not_sent()
+    {
+        var handler = new QueuedHandler();
+        var withdrawal = Withdrawal(902501, "001");
+        withdrawal.SiteId = 999999;
+
+        var act = () => AdapterFor(handler).SubmitChangeRequestAsync(Request(withdrawal), Accreditation, Ct);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        handler.Bodies.Should().BeEmpty();
+    }
+
     // RA-767 AC2: a mixed request is one POST, so a refusal is the whole request's, with its own status.
     [Theory]
     [InlineData(HttpStatusCode.BadRequest)]

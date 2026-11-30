@@ -56,6 +56,18 @@ internal static class ChangeRequestGrant
                 cancellationToken
             );
 
+        // RA-676: a withdrawal is granted by ChangeRequestDeaccreditGrant, from the date the caseworker entered.
+        if (item.IsDeaccredit)
+            return await ChangeRequestDeaccreditGrant.ApplyAsync(
+                changeRequest,
+                item,
+                decision.ValidFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+
         // An add-ORS item is granted by accrediting its site; any other change type has no grant here.
         if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
             return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
@@ -85,6 +97,8 @@ internal static class ChangeRequestGrant
         {
             site.Selected = true;
             site.ValidFrom = validFrom;
+            // RA-676 Q9: an ORS added again after a withdrawal is accredited again, so it holds no end date.
+            site.ValidTo = null;
             ApplySuppliedAnswers(site, item.Answers);
             AddBesEvidence(site, item.BesEvidence);
             if (await applications.UpdateAsync(application, session) is null)

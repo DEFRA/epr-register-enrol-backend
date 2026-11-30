@@ -104,8 +104,11 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
     {
         lock (_lock)
         {
+            // As the one-draft index: unique among the accreditation's InProgress requests only, so a request that is
+            // already submitted can be inserted beside the draft.
             if (
                 request.ApplicationId is not null
+                && request.Status == ChangeRequestStatus.InProgress
                 && _requests.Exists(r =>
                     r.OrganisationId == request.OrganisationId
                     && r.ApplicationId == request.ApplicationId

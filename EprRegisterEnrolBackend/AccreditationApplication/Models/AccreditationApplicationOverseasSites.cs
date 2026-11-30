@@ -72,6 +72,11 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
     // do date arithmetic on it — see MapOverseasSite, which only checks it for null/non-null.
     public string? ValidFrom { get; set; }
 
+    // RA-676: when the ORS was withdrawn from the accreditation, in the one form SiteApprovalDate.Format writes: the
+    // effective date the caseworker entered. Set with Selected = false by the withdrawal's grant and cleared when the
+    // ORS is added again. Null for an ORS never withdrawn.
+    public string? ValidTo { get; set; }
+
     // RA-580-1: when populated from ReEx (HttpReExApiAdapter.MapOverseasSite), this means "this
     // overseas site is approved/included in the accreditation", derived from whether ValidFrom
     // above is non-null — never a hardcoded literal. ReEx's ORS-A always returns every site on

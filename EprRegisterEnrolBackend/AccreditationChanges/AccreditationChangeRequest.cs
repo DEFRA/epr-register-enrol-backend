@@ -21,6 +21,12 @@ public class AccreditationChangeRequest
     /// <summary>The type of an item adding a registered ORS (RA-492).</summary>
     public const string AddOverseasSiteChangeType = "add-overseas-site";
     public const string UpdateOverseasSiteChangeType = "update-overseas-site";
+
+    /// <summary>
+    /// RA-676: withdraws an accredited ORS, with its interim sites, from the accreditation. Operators see "Withdraw": the
+    /// code says deaccredit because "Withdrawn" already means a cancelled item. "remove-overseas-site" is left for RA-683.
+    /// </summary>
+    public const string DeaccreditOverseasSiteChangeType = "deaccredit-overseas-site";
     public const string UpgradeTonnageBandChangeType = "upgrade-tonnage-band";
 
     [BsonId]
@@ -226,6 +232,11 @@ public class ChangeRequestSite : ChangeRequestItem
     [BsonIgnore]
     [JsonIgnore]
     public bool IsUpdate => ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+
+    /// <summary>RA-676: a deaccredit-overseas-site item withdraws an accredited ORS. It has no answers, evidence or charge.</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsDeaccredit => ChangeType == AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
 
     /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,
