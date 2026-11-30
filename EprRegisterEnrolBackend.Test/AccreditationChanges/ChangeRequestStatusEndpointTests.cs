@@ -951,9 +951,13 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         _factory.FakeChangeRequests.UpdateCount.Should().Be(0);
     }
 
+    // AC6: the interim sites an update adds and withdraws are dated from its approval date, which Case Management
+    // sends, not from when it confirmed the contact (here two days later).
     [Fact]
     public async Task ApprovedUpdate_ChangesAddsAndRemovesInterimSites()
     {
+        var approvedOn = new DateOnly(2026, 4, 29);
+        var approvedFrom = approvedOn.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         SeedUpdateRequest(item =>
         {
             var site = UpdateSite();
@@ -976,22 +980,22 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             ];
         });
 
-        (await PushUpdateApproved()).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Push("approved", DecidedAt, approvedOn)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var site = UpdateSite();
         InterimOf(site, 902511).SiteName.Should().Be("Gdynia Hub Renamed");
         InterimOf(site, 902511).RemovedAt.Should().BeNull();
         var removed = InterimOf(site, 902512);
-        removed.RemovedAt.Should().Be(DecidedAt);
+        removed.RemovedAt.Should().Be(approvedFrom);
         removed.StatusHistory.Select(h => h.Status).Should().Equal("approved", "withdrawn");
-        removed.StatusHistory[^1].RecordedAt.Should().Be(DecidedAt);
+        removed.StatusHistory[^1].RecordedAt.Should().Be(approvedFrom);
         // A new SiteId after every site and interim site the application holds, and the registration's next number.
         var added = site.InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard").Subject;
         added.SiteId.Should().Be(902513);
         added.SiteNumber.Should().Be("003");
         added.IsNewSite.Should().BeTrue();
-        added.CreatedAt.Should().Be(DecidedAt);
-        added.StatusHistory.Should().ContainSingle(h => h.Status == "approved" && h.RecordedAt == DecidedAt);
+        added.CreatedAt.Should().Be(approvedFrom);
+        added.StatusHistory.Should().ContainSingle(h => h.Status == "approved" && h.RecordedAt == approvedFrom);
         site.InterimSite!.SiteId.Should().Be(902511);
         // The id is recorded on the change, so the grant run again finds the interim site rather than adding it.
         Item()
@@ -1111,8 +1115,9 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         var added = UpdateSite().InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard").Subject;
         Item().InterimSiteChanges.Single().InterimSiteId.Should().Be(added.SiteId);
         UpdateLegacy().Version.Should().Be(versionBefore + 1);
-        // Stored to the millisecond, so the replay still finds it once Mongo has read it back.
-        added.CreatedAt.Should().Be(DecidedAt);
+        // Dated from the valid-from date, the same on every run, so the replay still finds it once Mongo has read it
+        // back, whatever ticks occurredAt carried.
+        added.CreatedAt.Should().Be(DecidedOn);
         BsonSerializer.Deserialize<InterimSiteModel>(added.ToBsonDocument()).CreatedAt.Should().Be(added.CreatedAt);
     }
 
@@ -1160,7 +1165,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         after.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("bes-held", "bes-new");
         InterimOf(after, 902511).SiteName.Should().Be("Gdynia Hub Renamed");
         var removed = InterimOf(after, 902512);
-        removed.RemovedAt.Should().Be(DecidedAt);
+        removed.RemovedAt.Should().Be(DecidedOn);
         removed.StatusHistory.Select(h => h.Status).Should().Equal("approved", "withdrawn");
         after.InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard");
         // The first run minted the interim site's number with its own guarded write, then wrote the rest; the second
@@ -1192,6 +1197,54 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         UpdateSite().InterimSites.Should().NotContain(i => i.SiteName == "Sopot Yard");
         UpdateLegacy().Version.Should().Be(versionBefore);
         _factory.FakeChangeRequests.UpdateCount.Should().Be(0);
+    }
+
+    // The registration has one interim site number left and the update adds two: refused before either is written,
+    // so the ORS doesn't keep an interim site from an update that wasn't granted.
+    [Fact]
+    public async Task ApprovedUpdate_AddingMoreInterimSitesThanNumbersLeft_Returns422AndWritesNothing()
+    {
+        SeedUpdateRequest(item =>
+            item.InterimSiteChanges =
+            [
+                new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = NewInterim("Sopot Yard") },
+                new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = NewInterim("Elblag Depot") },
+            ]
+        );
+        StoredSite(902504)
+            .InterimSites.Add(
+                SiteIdAllocation.BuildInterimSite(902599, "998", NewInterim("Last but one"), Watermark.AddDays(-5))
+            );
+        var versionBefore = UpdateLegacy().Version;
+
+        var response = await PushUpdateApproved();
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("maximum of 999 interim sites");
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        UpdateSite().InterimSites.Should().NotContain(i => i.SiteName == "Sopot Yard" || i.SiteName == "Elblag Depot");
+        UpdateLegacy().Version.Should().Be(versionBefore);
+        _factory.FakeChangeRequests.UpdateCount.Should().Be(0);
+    }
+
+    // With one number left and one add, the add still takes it: the check counts only what the update needs.
+    [Fact]
+    public async Task ApprovedUpdate_AddingTheLastInterimSiteNumber_TakesIt()
+    {
+        SeedUpdateRequest(item =>
+            item.InterimSiteChanges =
+            [
+                new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = NewInterim("Sopot Yard") },
+            ]
+        );
+        StoredSite(902504)
+            .InterimSites.Add(
+                SiteIdAllocation.BuildInterimSite(902599, "998", NewInterim("Last but one"), Watermark.AddDays(-5))
+            );
+
+        (await PushUpdateApproved()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        UpdateSite().InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard").Which.SiteNumber.Should().Be("999");
     }
 
     // RA-603: another writer claims the number the grant was about to give the new interim site. The guarded write
@@ -1288,8 +1341,9 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
 
         (await PushRawOccurredAt(occurredAt)).StatusCode.Should().Be(HttpStatusCode.OK);
 
+        Item().CaseManagementStatusUpdatedAt.Should().Be(DecidedAt);
         var removedAt = InterimOf(UpdateSite(), 902512).RemovedAt!.Value;
-        removedAt.Should().Be(DecidedAt);
+        removedAt.Should().Be(DecidedOn);
         removedAt.Kind.Should().Be(DateTimeKind.Utc);
         Item().ValidFrom.Should().Be(DecidedOn);
     }

@@ -142,13 +142,7 @@ public static class SiteIdAllocation
         {
             var generated = OrsIdGenerator.GenerateNext(await allocation.Scope(application));
             if (generated.CapacityExceeded)
-                return (
-                    Results.UnprocessableEntity(
-                        $"This registration has reached the maximum of 999 {allocation.CapacityNoun}."
-                    ),
-                    null,
-                    null
-                );
+                return (CapacityReached(allocation.CapacityNoun), null, null);
 
             var (attachError, created) = allocation.Attach(application, generated.OrsId!);
             if (attachError is not null || created is null)
@@ -172,4 +166,8 @@ public static class SiteIdAllocation
             null
         );
     }
+
+    /// <summary>The 422 for a registration with no generated ids left: one message wherever the ceiling is met.</summary>
+    public static IResult CapacityReached(string capacityNoun) =>
+        Results.UnprocessableEntity($"This registration has reached the maximum of 999 {capacityNoun}.");
 }

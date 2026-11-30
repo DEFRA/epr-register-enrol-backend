@@ -49,7 +49,7 @@ internal static class ChangeRequestGrant
             return await ChangeRequestUpdateGrant.ApplyAsync(
                 changeRequest,
                 item,
-                decision.DecidedAt,
+                decision.ValidFrom,
                 applications,
                 services,
                 session,

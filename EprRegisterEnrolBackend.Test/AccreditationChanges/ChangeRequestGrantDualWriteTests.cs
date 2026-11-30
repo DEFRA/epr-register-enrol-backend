@@ -758,7 +758,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.True(site.Selected);
         Assert.Equal("2026-01-01T00:00:00Z", site.ValidFrom);
         Assert.Equal("Lyon Hub Renamed", site.InterimSites.Single(i => i.SiteId == 11).SiteName);
-        Assert.Equal(DecidedAt, site.InterimSites.Single(i => i.SiteId == 12).RemovedAt);
+        Assert.Equal(DecidedOn, site.InterimSites.Single(i => i.SiteId == 12).RemovedAt);
         var added = Assert.Single(site.InterimSites, i => i.SiteName == "Marseille Hub");
         Assert.Equal("003", added.SiteNumber);
         Assert.Equal(added.SiteId, item.InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add).InterimSiteId);
@@ -777,7 +777,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal("Lyon Hub Renamed", ModelInterim(ors, "001").SiteName);
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
         Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "002").Status);
-        Assert.Equal(DecidedAt, ModelInterim(ors, "002").RemovedAt);
+        Assert.Equal(DecidedOn, ModelInterim(ors, "002").RemovedAt);
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "003").Status);
         Assert.Equal("Marseille Hub", ModelInterim(ors, "003").SiteName);
 

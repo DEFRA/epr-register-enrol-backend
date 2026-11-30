@@ -19,8 +19,10 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// <remarks>
 /// Safe to run again: details are applied by what the update changed, BES files by id, a withdrawal only once, and an
 /// interim site the update adds is found by the id the grant recorded on its change (or, after a lost item write
-/// without a transaction, by having been added at this decision's time with these details). A new interim site's
-/// number is minted as the operator's own add mints one (<see cref="SiteIdAllocation"/>), through the guarded write.
+/// without a transaction, by having been added from this update's valid-from date with these details). A new interim
+/// site's number is minted as the operator's own add mints one (<see cref="SiteIdAllocation"/>), through the guarded
+/// write. The interim sites it adds and withdraws are dated from the update's valid-from date, the approval date
+/// (RA-782 AC6), not from when Case Management confirmed the contact.
 /// </remarks>
 internal static class ChangeRequestUpdateGrant
 {
@@ -34,7 +36,7 @@ internal static class ChangeRequestUpdateGrant
     public static async Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
-        DateTime decidedAt,
+        DateTime validFrom,
         IAccreditationApplicationPersistence applications,
         IServiceProvider services,
         IClientSessionHandle? session,
@@ -44,9 +46,9 @@ internal static class ChangeRequestUpdateGrant
         if (changeRequest.ApplicationId is null)
             return Results.Conflict("The change request has no accreditation to grant it on.");
 
-        // Mongo keeps dates to the millisecond and Case Management's occurredAt has finer ticks: an interim site added
-        // at the untruncated time would never match it again once read back (AddedBefore).
-        decidedAt = ToMilliseconds(decidedAt);
+        // Mongo keeps dates to the millisecond: an interim site added at a finer time would never match it again once
+        // read back (AddedBefore). The valid-from date is a UK date at midnight, so this only normalises its kind.
+        validFrom = ToMilliseconds(validFrom);
 
         var application = await applications.GetByIdAsync(
             changeRequest.OrganisationId,
@@ -64,7 +66,7 @@ internal static class ChangeRequestUpdateGrant
             new LegacyTarget(changeRequest, applications, services, session),
             application,
             item,
-            decidedAt
+            validFrom
         );
         if (minted.Error is not null)
             return minted.Error;
@@ -73,7 +75,7 @@ internal static class ChangeRequestUpdateGrant
 
         var before = site.ToBsonDocument();
         ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
-        var interims = ApplyInterimChanges(site, item, decidedAt);
+        var interims = ApplyInterimChanges(site, item, validFrom);
         ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
         InterimSiteSync.SyncMirror(site);
 
@@ -182,17 +184,27 @@ internal static class ChangeRequestUpdateGrant
     // the operator's own add is (AccreditationApplicationEndpoints.AddInterimSite): its 999 capacity check, and the
     // guarded write that persists the site only if no other writer has claimed the number, re-reading on a lost race.
     // Each change records the id of the interim site it added.
+    //
+    // Each guarded write commits on its own terms: the unit of work rolls back on an exception, not on a returned
+    // error. So the registration must have a number for every new site before the first is written, and a mint that
+    // still fails after an earlier one was written (a concurrent writer took the last numbers in between) throws, so
+    // the update's partial adds roll back with it; the retry then meets the capacity check.
     private static async Task<(IResult? Error, AccreditationApplicationModel Application)> MintInterimSitesAsync(
         LegacyTarget target,
         AccreditationApplicationModel application,
         ChangeRequestSite item,
-        DateTime decidedAt
+        DateTime validFrom
     )
     {
+        var adds = item.InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Add).ToList();
+        if (await RefuseMintingAsync(target, application, item, adds, validFrom) is { } full)
+            return (full, application);
+
         var claimed = new List<GrantedInterim>();
-        foreach (var change in item.InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Add))
+        var mintedAny = false;
+        foreach (var change in adds)
         {
-            var added = AddedBefore(AccreditedSite(application, item)!, change, decidedAt, claimed);
+            var added = AddedBefore(AccreditedSite(application, item)!, change, validFrom, claimed);
             if (added is null)
             {
                 var (error, created, persisted) = await SiteIdAllocation.AllocateGeneratedIdAsync(
@@ -200,13 +212,17 @@ internal static class ChangeRequestUpdateGrant
                     target.ChangeRequest.OrganisationId,
                     target.ChangeRequest.ApplicationId!,
                     application,
-                    InterimSiteNumberAllocation(target, item, change.Proposed!, decidedAt),
+                    InterimSiteNumberAllocation(target, item, change.Proposed!, validFrom),
                     reread => RefuseGrant(reread, item),
                     target.Session
                 );
                 if (error is not null || created is null || persisted is null)
+                {
+                    if (mintedAny)
+                        throw new ChangeRequestWriteConflictException();
                     return (error ?? Results.Problem("Failed to add an interim site."), application);
-                (added, application) = (created, persisted);
+                }
+                (added, application, mintedAny) = (created, persisted, true);
             }
             change.InterimSiteId = added.SiteId;
             claimed.Add(new GrantedInterim(added, InterimSiteStatus.Active));
@@ -214,14 +230,48 @@ internal static class ChangeRequestUpdateGrant
         return (null, application);
     }
 
+    // A 422 when the registration has fewer interim site numbers left than the update has new sites to number, before
+    // anything is written. Sites an earlier run of this grant already added need none.
+    private static async Task<IResult?> RefuseMintingAsync(
+        LegacyTarget target,
+        AccreditationApplicationModel application,
+        ChangeRequestSite item,
+        List<InterimSiteChange> adds,
+        DateTime validFrom
+    )
+    {
+        var site = AccreditedSite(application, item)!;
+        var found = new List<GrantedInterim>();
+        var needed = 0;
+        foreach (var change in adds)
+        {
+            if (AddedBefore(site, change, validFrom, found) is { } added)
+                found.Add(new GrantedInterim(added, InterimSiteStatus.Active));
+            else
+                needed++;
+        }
+        if (needed == 0)
+            return null;
+
+        var scope = await SiteIdAllocation.InterimSiteNumberScopeAsync(
+            target.Applications,
+            application,
+            target.Services.GetRequiredService<IModelInterimSiteNumbers>(),
+            target.Session
+        );
+        return OrsIdGenerator.HasRoomFor(scope, needed) ? null : SiteIdAllocation.CapacityReached(InterimSitesNoun);
+    }
+
+    private const string InterimSitesNoun = "interim sites";
+
     private static GeneratedIdAllocation<InterimSiteModel> InterimSiteNumberAllocation(
         LegacyTarget target,
         ChangeRequestSite item,
         InterimSiteDetails details,
-        DateTime decidedAt
+        DateTime validFrom
     ) =>
         new(
-            CapacityNoun: "interim sites",
+            CapacityNoun: InterimSitesNoun,
             IdName: "interim site number",
             Scope: application =>
                 SiteIdAllocation.InterimSiteNumberScopeAsync(
@@ -238,7 +288,7 @@ internal static class ChangeRequestUpdateGrant
                     SiteIdAllocation.NextSiteId(application.OverseasSites!),
                     siteNumber,
                     details,
-                    decidedAt
+                    validFrom
                 );
                 site.InterimSites.Add(interim);
                 InterimSiteSync.SyncMirror(site);
@@ -252,7 +302,7 @@ internal static class ChangeRequestUpdateGrant
     private static List<GrantedInterim> ApplyInterimChanges(
         OverseasSiteModel site,
         ChangeRequestSite item,
-        DateTime decidedAt
+        DateTime validFrom
     )
     {
         var granted = new List<GrantedInterim>();
@@ -268,13 +318,13 @@ internal static class ChangeRequestUpdateGrant
 
                 case InterimSiteChangeAction.Remove:
                     var removed = InterimSiteSync.All(site).First(i => i.SiteId == change.InterimSiteId);
-                    InterimSiteStatusHistory.Withdraw(removed, decidedAt);
+                    InterimSiteStatusHistory.Withdraw(removed, validFrom);
                     granted.Add(new GrantedInterim(removed, InterimSiteStatus.Withdrawn));
                     break;
 
                 case InterimSiteChangeAction.Add:
                     var added =
-                        AddedBefore(site, change, decidedAt, granted)
+                        AddedBefore(site, change, validFrom, granted)
                         ?? throw new InvalidOperationException(
                             $"Interim site '{change.InterimSiteId}' the update added is not on the overseas site."
                         );
@@ -286,12 +336,12 @@ internal static class ChangeRequestUpdateGrant
     }
 
     // The interim site this add already put on the ORS: by the id the grant recorded on the change, or, when a lost
-    // item write took that record with it (only without a transaction), by its having been added at this decision's
-    // time with these details.
+    // item write took that record with it (only without a transaction), by its having been added from this update's
+    // valid-from date with these details. The date is stable across runs: every retry carries the same approval date.
     private static InterimSiteModel? AddedBefore(
         OverseasSiteModel site,
         InterimSiteChange change,
-        DateTime decidedAt,
+        DateTime validFrom,
         List<GrantedInterim> granted
     )
     {
@@ -300,7 +350,7 @@ internal static class ChangeRequestUpdateGrant
         return change.InterimSiteId is { } id
             ? candidates.FirstOrDefault(i => i.SiteId == id)
             : candidates.FirstOrDefault(i =>
-                i.IsNewSite && i.CreatedAt == decidedAt && InterimSiteDetails.From(i) == change.Proposed
+                i.IsNewSite && i.CreatedAt == validFrom && InterimSiteDetails.From(i) == change.Proposed
             );
     }
 
