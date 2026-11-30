@@ -26,8 +26,14 @@ info:
     * **Operator journey data (RA-753).** `/admin/operator-journey/*` searches the domain-model
       collections (`accreditationVersions`, `applicationVersions`, `registrationVersions`,
       `organisations`, `overseasSiteVersions`), current versions only, beside the Legacy search.
-      Each row is a summary for a results page, not the stored record; RA-754 adds `/{id}` under
-      each path for the record itself.
+      Each row is a summary for a results page, not the stored record.
+    * **Operator journey versions and records (RA-754).** For each versioned type,
+      `/admin/operator-journey/{type}/{entityId}/versions` lists every version of a record, and
+      `/admin/operator-journey/{type}/{id}` reads one stored document by its `_id`, for every type
+      including organisations, which are not versioned. A document is returned the way
+      `/admin/accreditation-applications/{reference}` returns a Legacy one: the raw Mongo document
+      in relaxed extended JSON. A record that does not exist is `404` `record_not_found`, so the
+      caller can tell it from a failure.
 
     Assumptions are marked `ASSUMPTION`:
 
@@ -532,8 +538,286 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /admin/operator-journey/accreditations/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyAccreditationVersions
+      summary: List every version of an accreditation
+      description: |
+        Every version of one record in the type's `*Versions` collection (`accreditationVersions`
+        here), newest first (`version` descending), for the Admin UI's Versions tab. `entityId` is
+        the record's stable id: the `id` of a search row. The response carries what the tab shows
+        for each version (its number, `validFrom`, `validTo`, why and by whom it changed, and
+        whether it is current) and the total, so a caption such as "version 5 of 5 (current)" needs
+        no second request. The version's `id` is its Mongo `_id`: pass it to the read-by-id path
+        (`/{id}`) for the whole document, which is how to read the current version as well.
+
+        All versions are returned, not a page: a record has one document per change, never so many
+        that they need paging. The current version has `isCurrent: true` and `validTo`
+        `9999-12-31T23:59:59.999Z`, as stored. The `lastChange.changedBy` is a person's name or id
+        when Case Management forwards one, so it is marked personal data.
+
+        A stored version with no `version`, `validFrom`, `validTo`, `isCurrent` or
+        `lastChange.reason`, or a record with no current version or several, fails the request with
+        `500` `invalid_stored_record`, logged at Error with the ids, rather than being listed with
+        values made up.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyVersions' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InvalidStoredVersions' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/accreditation-applications/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyAccreditationApplicationVersions
+      summary: List every version of an accreditation application
+      description: As for accreditations, over `applicationVersions`.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyVersions' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InvalidStoredVersions' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/registrations/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyRegistrationVersions
+      summary: List every version of a registration
+      description: As for accreditations, over `registrationVersions`.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyVersions' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InvalidStoredVersions' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/overseas-sites/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyOverseasSiteVersions
+      summary: List every version of an overseas reprocessing site
+      description: As for accreditations, over `overseasSiteVersions`.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyVersions' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InvalidStoredVersions' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/organisations/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyOrganisationVersions
+      summary: Organisations are not versioned
+      description: |
+        Organisations are overwritten in place, so they have no versions (RA-754 AC10). Always
+        `404` `not_versioned`, so a caller that asks is told so rather than given an empty list.
+        The Admin UI shows an organisation's document with no Versions tab and never calls this.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Organisations are not versioned (`code` `not_versioned`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /admin/operator-journey/accreditations/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyAccreditation
+      summary: Read one accreditation version, as stored
+      description: |
+        One document of `accreditationVersions`, found by its Mongo `_id`: a version's `id` from the
+        versions list. (A search row's `id` is the record's `entityId`, not a version's `_id`: list
+        the record's versions to find the current one.) Any version, current or not.
+
+        **The document exactly as stored**, as for `/admin/accreditation-applications/{reference}`:
+        the raw Mongo document in
+        [relaxed extended JSON](https://www.mongodb.com/docs/manual/reference/mongodb-extended-json/),
+        element names as stored (camelCase), every field including ones the service no longer reads,
+        and no nulls. So `_id` and every other id is `{ "$oid": "…" }`, a date is
+        `{ "$date": "…" }`, and a GUID is `{ "$binary": { "base64": "…", "subType": "04" } }`.
+        Enums are stored by name unless a field's description says otherwise. The document holds
+        personal data (see the schema), which the caller must not log.
+
+        An id from another collection is not found here: it is `404` `record_not_found`, never
+        another record's document.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyAccreditationDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/accreditation-applications/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyAccreditationApplication
+      summary: Read one accreditation application version, as stored
+      description: As for accreditations, over `applicationVersions`.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyApplicationDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/registrations/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyRegistration
+      summary: Read one registration version, as stored
+      description: As for accreditations, over `registrationVersions`.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyRegistrationDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/overseas-sites/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyOverseasSite
+      summary: Read one overseas reprocessing site version, as stored
+      description: As for accreditations, over `overseasSiteVersions`.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyOverseasSiteDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/organisations/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyOrganisation
+      summary: Read one organisation, as stored
+      description: |
+        One document of `organisations`, found by its `_id`: the `id` of a search row. Organisations
+        are not versioned (RA-754 AC10), so this is the whole record and there is nothing else to
+        list. Returned as stored, as for the other types.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyOrganisationDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
   parameters:
+    EntityId:
+      name: entityId
+      in: path
+      required: true
+      description: |
+        The record's stable id (`entityId`): 24 hex characters. A search row's `id`. Invalid
+        (`invalid_id`) when it is anything else.
+      schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+      example: 6650f1c2a4b3d2e1f0a9b8c7
+    VersionId:
+      name: id
+      in: path
+      required: true
+      description: |
+        The document's Mongo `_id`: 24 hex characters. For a versioned type, one version's `id` from
+        the versions list; for an organisation, a search row's `id`. Invalid (`invalid_id`) when it
+        is anything else.
+      schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+      example: 6650f1c2a4b3d2e1f0a9b8c8
     Search:
       name: q
       in: query
@@ -811,6 +1095,29 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    OperatorJourneyIdBadRequest:
+      description: |
+        The id is not 24 hex characters (`code` `invalid_id`), or a query parameter was sent
+        (`code` `unknown_parameter`): these paths take none.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RecordNotFound:
+      description: |
+        No record or version has that id in this type's collection (`code` `record_not_found`),
+        including an id that belongs to another collection. This is not a failure: the Admin UI
+        shows its not-found page.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidStoredVersions:
+      description: |
+        A stored version lacks a value the list needs, or the record has no current version or more
+        than one (`code` `invalid_stored_record`). Logged at Error with the record's and version's
+        ids. Quote the `traceId` to the delivery team.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     InvalidStoredRecord:
       description: |
         A record in the results links to a registration or organisation that does not exist
@@ -979,6 +1286,272 @@ components:
         updatedAt: { type: string, format: date-time, description: When the current version was written (`validFrom`). }
 
     # ---- Legacy accreditation application ---------------------------------------------------
+    # ---- Operator journey versions and records (RA-754) ------------------------------------
+    OperatorJourneyChange:
+      type: object
+      description: 'Why and by whom a version was written: the stored `lastChange`.'
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          description: The stored `ChangeReason` name, for example `ReExImport` or `Suspended`.
+          example: ApplicationApproved
+        changedBy:
+          type: string
+          nullable: true
+          description: |
+            Who made the change, as the writer recorded it: a Case Management user's name or id
+            when forwarded, otherwise a service or job label such as `dev-seed`. Null when none
+            was recorded.
+          x-personal-data: true
+        correlationId: { type: string, nullable: true }
+        applicationId:
+          type: string
+          nullable: true
+          description: The application that caused the change, as its `entityId`.
+        details:
+          type: object
+          nullable: true
+          additionalProperties: { type: string }
+          description: Small, non-personal context such as the `orsId` or `siteNumber` concerned.
+    OperatorJourneyVersion:
+      type: object
+      required: [id, version, validFrom, validTo, isCurrent, lastChange]
+      properties:
+        id:
+          type: string
+          description: This version's Mongo `_id`. Pass it to the type's read-by-id path (`/{id}`) for the whole document.
+        version:
+          type: integer
+          format: int64
+          description: The version number, from 1. The caption's "5" in "version 5 of 5".
+        validFrom: { type: string, format: date-time, description: Start of the version's period, inclusive. }
+        validTo:
+          type: string
+          format: date-time
+          description: End of the version's period, exclusive. `9999-12-31T23:59:59.999Z` while current, as stored.
+        isCurrent: { type: boolean }
+        lastChange: { $ref: '#/components/schemas/OperatorJourneyChange' }
+    OperatorJourneyVersions:
+      type: object
+      required: [entityId, totalVersions, items]
+      properties:
+        entityId: { type: string, description: The record's stable id, as asked for. }
+        totalVersions:
+          type: integer
+          minimum: 1
+          description: How many versions are stored (the length of `items`). The caption's second "5". At least 1, since a record with none is `404`.
+        items:
+          type: array
+          description: Every version, newest first (`version` descending). Exactly one is current (`isCurrent` true).
+          items: { $ref: '#/components/schemas/OperatorJourneyVersion' }
+      example:
+        entityId: 6650f1c2a4b3d2e1f0a9b8c7
+        totalVersions: 2
+        items:
+          - id: 6650f1c2a4b3d2e1f0a9b8d9
+            version: 2
+            validFrom: '2026-11-01T10:00:00Z'
+            validTo: '9999-12-31T23:59:59.999Z'
+            isCurrent: true
+            lastChange:
+              reason: Suspended
+              changedBy: Sam Support
+              correlationId: 0af7651916cd43dd8448eb211c80319c
+              applicationId: null
+              details: null
+          - id: 6650f1c2a4b3d2e1f0a9b8c8
+            version: 1
+            validFrom: '2026-10-01T09:00:00Z'
+            validTo: '2026-11-01T10:00:00Z'
+            isCurrent: false
+            lastChange:
+              reason: ApplicationApproved
+              changedBy: null
+              correlationId: null
+              applicationId: 6650f1c2a4b3d2e1f0a9b8aa
+              details: null
+
+    # The stored documents. Each is the raw document in relaxed extended JSON, so every
+    # `ObjectId` is `{ "$oid": "…" }` and every date `{ "$date": "…" }` (`ExtendedObjectId`).
+    ExtendedObjectId:
+      type: object
+      required: ['$oid']
+      properties:
+        '$oid': { type: string }
+    ExtendedDate:
+      type: object
+      required: ['$date']
+      properties:
+        '$date': { type: string, format: date-time }
+    StoredVersionFields:
+      type: object
+      description: The fields every version document of a versioned collection holds, as stored.
+      required: [_id, entityId, version, validFrom, validTo, isCurrent, lastChange]
+      properties:
+        _id: { $ref: '#/components/schemas/ExtendedObjectId' }
+        entityId: { $ref: '#/components/schemas/ExtendedObjectId' }
+        version: { type: integer, format: int64 }
+        validFrom: { $ref: '#/components/schemas/ExtendedDate' }
+        validTo: { $ref: '#/components/schemas/ExtendedDate' }
+        isCurrent: { type: boolean }
+        lastChange:
+          type: object
+          description: 'The stored `ChangeInfo`: `reason`, and when set `changedBy`, `correlationId`, `applicationId` and `details`.'
+          additionalProperties: true
+          x-personal-data: true
+    StoredContactPerson:
+      type: object
+      x-personal-data: true
+      properties:
+        fullName: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        phone: { type: string, nullable: true }
+        jobTitle: { type: string, nullable: true }
+    StoredPostalAddress:
+      type: object
+      x-personal-data: true
+      properties:
+        line1: { type: string, nullable: true }
+        line2: { type: string, nullable: true }
+        townOrCity: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        postcode: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+    OperatorJourneyAccreditationDocument:
+      description: One `accreditationVersions` document, as stored.
+      allOf:
+        - $ref: '#/components/schemas/StoredVersionFields'
+        - type: object
+          additionalProperties: true
+          description: |
+            The properties below are the ones known today. The document is returned whole, so a
+            field added to the stored entity appears without a change to this spec: ignore fields
+            you do not use.
+          properties:
+            registrationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+            year: { type: integer, format: int32 }
+            accreditationNumber: { type: string }
+            applicationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+            status: { type: string, enum: [Approved, Suspended, Cancelled] }
+            tonnageBand: { type: string, enum: [up_to_500, up_to_5000, up_to_10000, over_10000] }
+            signatories:
+              type: array
+              x-personal-data: true
+              description: PRN signatories, each with `fullName`, `email` and `phone`.
+              items: { type: object, additionalProperties: true }
+            businessPlan:
+              type: object
+              additionalProperties: true
+              x-commercially-sensitive: true
+            samplingPlanFiles:
+              type: array
+              x-personal-data: true
+              description: Uploaded files, by name and storage key. The files can hold personal data.
+              items: { type: object, additionalProperties: true }
+            accreditationOverseasSites:
+              type: array
+              items: { type: object, additionalProperties: true }
+    OperatorJourneyApplicationDocument:
+      description: One `applicationVersions` document, as stored.
+      allOf:
+        - $ref: '#/components/schemas/StoredVersionFields'
+        - type: object
+          additionalProperties: true
+          description: |
+            The properties below are the ones known today. The type-specific sections sit under
+            `details`, whose shape depends on the application type.
+          properties:
+            registrationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+            reExOrganisationId: { type: string }
+            applicationReference: { type: string }
+            status: { $ref: '#/components/schemas/ApplicationStatus' }
+            submittedBy:
+              type: object
+              x-personal-data: true
+              properties:
+                fullName: { type: string }
+                jobTitle: { type: string }
+                email: { type: string, nullable: true }
+            query:
+              type: object
+              x-personal-data: true
+              description: Holds the query note and the responder's contact details.
+              additionalProperties: true
+            details:
+              type: object
+              x-personal-data: true
+              description: |
+                The application's sections (PRN signatories, sampling plan, overseas sites,
+                contacts and files). Holds personal data, and the business plan is commercially
+                sensitive.
+              additionalProperties: true
+    OperatorJourneyRegistrationDocument:
+      description: One `registrationVersions` document, as stored.
+      allOf:
+        - $ref: '#/components/schemas/StoredVersionFields'
+        - type: object
+          additionalProperties: true
+          description: The properties below are the ones known today; ignore fields you do not use.
+          properties:
+            organisationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+            registrationNumber: { type: string }
+            status: { type: string, enum: [Created, Approved, Rejected, Cancelled] }
+            material: { $ref: '#/components/schemas/MaterialType' }
+            nation: { $ref: '#/components/schemas/Nation' }
+            site:
+              type: object
+              x-personal-data: true
+              description: The site's `address` and `formattedAddress`.
+              additionalProperties: true
+            noticeAddress: { $ref: '#/components/schemas/StoredPostalAddress' }
+            contactDetails: { $ref: '#/components/schemas/StoredContactPerson' }
+            submitterContactDetails: { $ref: '#/components/schemas/StoredContactPerson' }
+    OperatorJourneyOverseasSiteDocument:
+      description: One `overseasSiteVersions` document, as stored.
+      allOf:
+        - $ref: '#/components/schemas/StoredVersionFields'
+        - type: object
+          additionalProperties: true
+          description: The properties below are the ones known today; ignore fields you do not use.
+          properties:
+            registrationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+            orsId: { type: string }
+            siteName: { type: string }
+            address: { $ref: '#/components/schemas/StoredPostalAddress' }
+            formattedAddress: { type: string, x-personal-data: true }
+            country: { type: string }
+            contact: { $ref: '#/components/schemas/StoredContactPerson' }
+            status: { type: string, enum: [Proposed, Approved, Suspended] }
+    OperatorJourneyOrganisationDocument:
+      description: One `organisations` document, as stored. Not versioned, so it holds none of the version fields.
+      type: object
+      additionalProperties: true
+      required: [_id, reExOrganisationId]
+      properties:
+        _id: { $ref: '#/components/schemas/ExtendedObjectId' }
+        reExOrganisationId: { type: string }
+        organisationNumber: { type: integer, format: int32 }
+        name: { type: string, x-personal-data: true, description: Can be a person's name, for a sole trader. }
+        tradingName: { type: string, x-personal-data: true }
+        registeredAddress: { $ref: '#/components/schemas/StoredPostalAddress' }
+        formattedRegisteredAddress: { type: string, x-personal-data: true }
+        address: { $ref: '#/components/schemas/StoredPostalAddress' }
+        contactDetails: { $ref: '#/components/schemas/StoredContactPerson' }
+        managementContactDetails: { $ref: '#/components/schemas/StoredContactPerson' }
+        submitterContactDetails: { $ref: '#/components/schemas/StoredContactPerson' }
+        users:
+          type: array
+          x-personal-data: true
+          description: Each user's `contactId`, `fullName`, `email` and `roles`.
+          items: { type: object, additionalProperties: true }
+        partnership:
+          type: object
+          x-personal-data: true
+          description: The partnership's `type` and its partners (names).
+          additionalProperties: true
+        updatedAt: { $ref: '#/components/schemas/ExtendedDate' }
+
     ApplicationStatus:
       type: string
       description: Mirrors the Legacy `ApplicationStatus` enum, as stored.
