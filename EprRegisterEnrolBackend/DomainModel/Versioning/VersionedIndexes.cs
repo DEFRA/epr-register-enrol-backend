@@ -81,6 +81,17 @@ public static class VersionedIndexes
             new CreateIndexOptions<T> { Name = name, PartialFilterExpression = CurrentOnly<T>() }
         );
 
+    /// <summary>
+    /// Current versions newest first: most recently written, then by entity. It is the order the admin Operator journey
+    /// search (RA-753) pages in, so a page is read from the index instead of every match being sorted in memory.
+    /// </summary>
+    public static CreateIndexModel<T> NewestFirst<T>()
+        where T : VersionedEntityBase =>
+        Current(
+            "validFrom_entityId_current",
+            Builders<T>.IndexKeys.Descending(x => x.ValidFrom).Descending(x => x.EntityId)
+        );
+
     /// <summary>Filter fragment: the field is present as a string.</summary>
     public static FilterDefinition<T> StringPresent<T>(Expression<Func<T, object?>> field) =>
         Builders<T>.Filter.Type(field!, BsonType.String);

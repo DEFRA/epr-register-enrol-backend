@@ -169,7 +169,10 @@ public abstract class OperatorJourneyRecordType<TEntity> : IOperatorJourneyRecor
             : throw new OperatorJourneyLinkMissingException(recordType, recordId, link, id.ToString()!);
 }
 
-/// <summary>A versioned record type: only current versions, most recently written first.</summary>
+/// <summary>
+/// A versioned record type: only current versions, most recently written first. Each versioned collection has the
+/// <see cref="VersionedIndexes.NewestFirst{T}"/> index for exactly this scope and order.
+/// </summary>
 public abstract class VersionedRecordType<TEntity> : OperatorJourneyRecordType<TEntity>
     where TEntity : VersionedEntityBase
 {

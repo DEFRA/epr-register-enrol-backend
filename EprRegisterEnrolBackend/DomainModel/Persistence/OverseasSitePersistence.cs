@@ -25,6 +25,7 @@ public class OverseasSitePersistence(
     )
     {
         var indexes = VersionedIndexes.Identity<OverseasSiteEntity>();
+        indexes.Add(VersionedIndexes.NewestFirst<OverseasSiteEntity>());
         indexes.Add(
             VersionedIndexes.ForeignKeyAsOf(
                 "registrationId_asof",

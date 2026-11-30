@@ -1082,6 +1082,11 @@ db.accreditationVersions.find({ entityId: id }).sort({ version: 1 })
   simultaneous writers that both passed the check, and it never looks at an application's status, so a rejected or
   withdrawn application frees its key only because application code clears it. Nothing writes the key yet (§6.2).
 
+- **Newest first (RA-753).** Every versioned collection gets `{validFrom: -1, entityId: -1}` with
+  `partialFilterExpression: {isCurrent: true}` (`validFrom_entityId_current`), the order the admin Operator journey
+  search pages through current versions in. `organisations` gets `{updatedAt: -1, _id: -1}` (`updatedAt_id`) for the
+  same search's organisation results. Without them every search would sort all its matches in memory.
+
 #### Validator on `applicationVersions` (v6.9)
 
 The C# classes are the main protection. A `$jsonSchema` validator is a cheap backstop against any other writer, such as
