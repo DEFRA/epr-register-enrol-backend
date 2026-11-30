@@ -57,17 +57,22 @@ internal static class OperatorJourneyVersionReader
                     $"{prefix}{name} is missing or is not {expected}."
                 );
         T? Optional<T>(BsonDocument from, string name, Func<BsonValue, bool> accepts, Func<BsonValue, T> read, string expected)
-            where T : class =>
-            !from.TryGetValue(name, out var value)
-                ? null
-                : accepts(value)
-                    ? read(value)
-                    : throw new OperatorJourneyVersionUnreadableException(
-                        entityId,
-                        id,
-                        LastChangeElement + "." + name,
-                        $"{LastChangeElement}.{name} is not {expected}."
-                    );
+            where T : class
+        {
+            if (!from.TryGetValue(name, out var value))
+                return null;
+            if (!accepts(value))
+            {
+                throw new OperatorJourneyVersionUnreadableException(
+                    entityId,
+                    id,
+                    LastChangeElement + "." + name,
+                    $"{LastChangeElement}.{name} is not {expected}."
+                );
+            }
+
+            return read(value);
+        }
 
         var version = Required(document, VersionElement, v => v.IsInt32 || v.IsInt64, "a whole number");
         var validFrom = Required(document, ValidFromElement, v => v.IsBsonDateTime, "a date");
