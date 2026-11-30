@@ -11,6 +11,7 @@ using EprRegisterEnrolBackend.Test.TestSupport;
 using EprRegisterEnrolBackend.Test.Utils.Logging;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using FluentAssertions;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -70,6 +71,8 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
     public void Dispose()
     {
         Mongo.GetClient().DropDatabase(_factory.DatabaseName);
+        _loggedClient?.Dispose();
+        _loggedFactory?.Dispose();
         _client.Dispose();
         _factory.Dispose();
         GC.SuppressFinalize(this);
@@ -89,20 +92,26 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
     }
 
-    // The same host with the log captured, for the tests that assert the Error a refusal leaves.
+    // The same host with the log captured, for the tests that assert the Error a refusal leaves. One such host
+    // serves a whole test, however many requests it makes, with the log cleared before each, so a loop of
+    // requests doesn't start a host (and its Mongo connections) per request.
+    private readonly CapturingLoggerFactory _logs = new();
+    private WebApplicationFactory<Program>? _loggedFactory;
+    private HttpClient? _loggedClient;
+
     private async Task<(HttpResponseMessage Response, CapturingLoggerFactory Logs)> GetLogged(string path)
     {
-        var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
+        _loggedFactory ??= _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(_logs))
         );
-        using var client = factory.CreateClient();
-        var response = await client.SendAsync(
+        _loggedClient ??= _loggedFactory.CreateClient();
+        _logs.Clear();
+        var response = await _loggedClient.SendAsync(
             ServiceClientSigner.Request(HttpMethod.Get, path, AdminClientId, AdminSecret),
             Ct
         );
         await response.Content.ReadAsStringAsync(Ct);
-        return (response, logs);
+        return (response, _logs);
     }
 
     private static CapturingLoggerFactory.Entry TheError(CapturingLoggerFactory logs, string startsWith) =>
