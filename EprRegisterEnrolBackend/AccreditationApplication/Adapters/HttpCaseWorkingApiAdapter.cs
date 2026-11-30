@@ -100,7 +100,7 @@ public class HttpCaseWorkingApiAdapter(
 
     // RA-492: an in-year change request. Only called when AccreditationChanges:SubmitToCaseManagement is on, and
     // ManagementBe must register each work-item type the request holds (add-overseas-site, RA-682's
-    // update-overseas-site) before that flag is switched on.
+    // update-overseas-site, RA-676's deaccredit-overseas-site) before that flag is switched on.
     // RA-739: ManagementBe splits a submission into one work item per site, in one transaction, and answers
     // { submissionReference, workItems: [{ siteId, id, applicationReference }] }: each site's in-year change reference
     // (format: see "Application reference" in ManagementBe's docs/work-items.md) and the SUB reference they share.
@@ -1210,7 +1210,7 @@ public class HttpCaseWorkingApiAdapter(
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {
-        // RA-767: a change request site's own work item type (add-overseas-site or update-overseas-site). Absent for
+        // RA-767: a change request site's own work item type (add-, update- or deaccredit-overseas-site). Absent for
         // re-accreditation.
         public string? TypeId { get; init; }
         public required int SiteId { get; init; }

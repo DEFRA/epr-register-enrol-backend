@@ -516,7 +516,7 @@ public class AddChangeRequestSiteRequest
 
     /// <summary>
     /// RA-682: <c>add-overseas-site</c> (the default, RA-492's) to add a registered ORS, or
-    /// <c>update-overseas-site</c> to change an accredited ORS's details.
+    /// <c>update-overseas-site</c> to change an accredited ORS's details, or (RA-676) <c>deaccredit-overseas-site</c> to withdraw it.
     /// </summary>
     public string? ChangeType { get; set; }
 }
