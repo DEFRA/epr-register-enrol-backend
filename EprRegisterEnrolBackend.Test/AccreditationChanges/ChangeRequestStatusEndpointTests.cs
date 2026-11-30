@@ -1199,6 +1199,43 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         _factory.FakeChangeRequests.UpdateCount.Should().Be(0);
     }
 
+    // Without a transaction an add is found again by its valid-from date and details, which another grant that day can
+    // share. Interim site 902512 was added by an update granted today; this one, approved the same day, removes it and
+    // adds an identical site. The site it removes is not taken for the one it adds: it is withdrawn, a new one is
+    // added, and the grant run again after a lost item write still adds it once.
+    [Fact]
+    public async Task ApprovedUpdate_RemovingAndReAddingAnIdenticalInterimSiteOnOneDay_AddsANewOne()
+    {
+        var earlier = InterimOf(UpdateSite(), 902512);
+        earlier.IsNewSite = true;
+        earlier.CreatedAt = DecidedOn;
+        var identical = InterimSiteDetails.From(earlier);
+        SeedUpdateRequest(item =>
+            item.InterimSiteChanges =
+            [
+                new InterimSiteChange
+                {
+                    Action = InterimSiteChangeAction.Remove,
+                    InterimSiteId = 902512,
+                    Previous = identical,
+                },
+                new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = identical },
+            ]
+        );
+        var runs = 0;
+        _factory.FakeChangeRequests.LoseUpdateWhen = _ => Interlocked.Increment(ref runs) == 1;
+
+        (await PushUpdateApproved()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        runs.Should().Be(2);
+        Item().Status.Should().Be(ChangeItemStatus.Approved);
+        var site = UpdateSite();
+        InterimOf(site, 902512).RemovedAt.Should().Be(DecidedOn);
+        var added = site.InterimSites.Should().ContainSingle(i => i.SiteName == identical.SiteName && i.RemovedAt == null).Subject;
+        added.SiteId.Should().NotBe(902512);
+        Item().InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add).InterimSiteId.Should().Be(added.SiteId);
+    }
+
     // The registration has one interim site number left and the update adds two: refused before either is written,
     // so the ORS doesn't keep an interim site from an update that wasn't granted.
     [Fact]
@@ -1341,7 +1378,8 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
 
         (await PushRawOccurredAt(occurredAt)).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        Item().CaseManagementStatusUpdatedAt.Should().Be(DecidedAt);
+        // The +01:00 form can come back in local time: compare the instant.
+        Item().CaseManagementStatusUpdatedAt?.ToUniversalTime().Should().Be(DecidedAt);
         var removedAt = InterimOf(UpdateSite(), 902512).RemovedAt!.Value;
         removedAt.Should().Be(DecidedOn);
         removedAt.Kind.Should().Be(DateTimeKind.Utc);

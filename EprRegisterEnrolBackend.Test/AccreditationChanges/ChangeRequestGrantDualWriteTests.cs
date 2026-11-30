@@ -670,9 +670,10 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
 
     // An update renaming the ORS and moving it, renaming interim site 001, removing 002 and adding one, with a new
     // BES file.
-    private async Task<AccreditationApplicationModel> SubmittedUpdateAsync()
+    private async Task<AccreditationApplicationModel> SubmittedUpdateAsync(Action<OverseasSiteModel>? arrange = null)
     {
         var site = AccreditedSiteWithInterims();
+        arrange?.Invoke(site);
         var accreditation = await AccreditationAsync(accreditedSite: site);
         var previous = OverseasSiteDetails.From(site);
         var inserted = await Requests.InsertAsync(
@@ -735,6 +736,36 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
 
     private static InterimSiteEntry ModelInterim(OverseasSiteEntity ors, string siteNumber) =>
         Assert.Single(ors.InterimSites, i => i.SiteNumber == siteNumber);
+
+    // In a transaction the grant finds an interim site it added only by the id it recorded. Another update granted the
+    // same day added an identical site, from the same valid-from date: this update still adds its own.
+    [Fact]
+    public async Task ApprovedUpdate_IdenticalInterimSiteAddedTheSameDayByAnotherUpdate_AddsItsOwn()
+    {
+        var application = await SubmittedUpdateAsync(site =>
+        {
+            var other = SiteIdAllocation.BuildInterimSite(
+                13,
+                "003",
+                InterimSiteDetails.From(Interim(0, "", "Marseille Hub")),
+                DecidedOn
+            );
+            site.InterimSites.Add(other);
+            InterimSiteSync.SyncMirror(site);
+        });
+        await MigrateAsync(application);
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        var marseille = site.InterimSites.Where(i => i.SiteName == "Marseille Hub").ToList();
+        Assert.Equal(2, marseille.Count);
+        var item = await ItemAsync();
+        var addedId = item.InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add).InterimSiteId;
+        Assert.NotEqual(13, addedId);
+        Assert.Contains(marseille, i => i.SiteId == addedId && i.SiteNumber == "004");
+    }
 
     [Fact]
     public async Task ApprovedUpdate_AppliesItToLegacyAndTheModelInOneOrsVersion()

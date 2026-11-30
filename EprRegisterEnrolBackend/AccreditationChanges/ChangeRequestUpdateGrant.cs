@@ -19,7 +19,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// <remarks>
 /// Safe to run again: details are applied by what the update changed, BES files by id, a withdrawal only once, and an
 /// interim site the update adds is found by the id the grant recorded on its change (or, after a lost item write
-/// without a transaction, by having been added from this update's valid-from date with these details). A new interim
+/// without a transaction, by having been added from this update's valid-from date with these details: see
+/// <see cref="AddedBefore"/>). A new interim
 /// site's number is minted as the operator's own add mints one (<see cref="SiteIdAllocation"/>), through the guarded
 /// write. The interim sites it adds and withdraws are dated from the update's valid-from date, the approval date
 /// (RA-782 AC6), not from when Case Management confirmed the contact.
@@ -75,7 +76,7 @@ internal static class ChangeRequestUpdateGrant
 
         var before = site.ToBsonDocument();
         ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
-        var interims = ApplyInterimChanges(site, item, validFrom);
+        var interims = ApplyInterimChanges(site, item, validFrom, inTransaction: session is not null);
         ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
         InterimSiteSync.SyncMirror(site);
 
@@ -178,7 +179,10 @@ internal static class ChangeRequestUpdateGrant
         IAccreditationApplicationPersistence Applications,
         IServiceProvider Services,
         IClientSessionHandle? Session
-    );
+    )
+    {
+        public bool InTransaction => Session is not null;
+    }
 
     // Each interim site the update adds that isn't on the ORS yet, given the next number through SiteIdAllocation as
     // the operator's own add is (AccreditationApplicationEndpoints.AddInterimSite): its 999 capacity check, and the
@@ -204,7 +208,7 @@ internal static class ChangeRequestUpdateGrant
         var mintedAny = false;
         foreach (var change in adds)
         {
-            var added = AddedBefore(AccreditedSite(application, item)!, change, validFrom, claimed);
+            var added = AddedBefore(AccreditedSite(application, item)!, item, change, validFrom, claimed, target.InTransaction);
             if (added is null)
             {
                 var (error, created, persisted) = await SiteIdAllocation.AllocateGeneratedIdAsync(
@@ -245,7 +249,7 @@ internal static class ChangeRequestUpdateGrant
         var needed = 0;
         foreach (var change in adds)
         {
-            if (AddedBefore(site, change, validFrom, found) is { } added)
+            if (AddedBefore(site, item, change, validFrom, found, target.InTransaction) is { } added)
                 found.Add(new GrantedInterim(added, InterimSiteStatus.Active));
             else
                 needed++;
@@ -302,7 +306,8 @@ internal static class ChangeRequestUpdateGrant
     private static List<GrantedInterim> ApplyInterimChanges(
         OverseasSiteModel site,
         ChangeRequestSite item,
-        DateTime validFrom
+        DateTime validFrom,
+        bool inTransaction
     )
     {
         var granted = new List<GrantedInterim>();
@@ -324,7 +329,7 @@ internal static class ChangeRequestUpdateGrant
 
                 case InterimSiteChangeAction.Add:
                     var added =
-                        AddedBefore(site, change, validFrom, granted)
+                        AddedBefore(site, item, change, validFrom, granted, inTransaction)
                         ?? throw new InvalidOperationException(
                             $"Interim site '{change.InterimSiteId}' the update added is not on the overseas site."
                         );
@@ -335,23 +340,39 @@ internal static class ChangeRequestUpdateGrant
         return granted;
     }
 
-    // The interim site this add already put on the ORS: by the id the grant recorded on the change, or, when a lost
-    // item write took that record with it (only without a transaction), by its having been added from this update's
-    // valid-from date with these details. The date is stable across runs: every retry carries the same approval date.
+    // The interim site this add already put on the ORS: by the id the grant recorded on the change. In a transaction
+    // that is the only way: a run that didn't commit its item write rolled back its interim sites too, so there is
+    // nothing else to find. Without one (dual-write off, Development only) a lost item write takes that id with it,
+    // so the site is found by having been added from this update's valid-from date with these details. That is not
+    // unique to this grant (another update approved the same day could add an identical site), so it skips sites
+    // already withdrawn and sites this update removes, which a lost run cannot have added.
     private static InterimSiteModel? AddedBefore(
         OverseasSiteModel site,
+        ChangeRequestSite item,
         InterimSiteChange change,
         DateTime validFrom,
-        List<GrantedInterim> granted
+        List<GrantedInterim> granted,
+        bool inTransaction
     )
     {
         var claimed = granted.Select(g => g.Interim.SiteId).ToHashSet();
         var candidates = InterimSiteSync.All(site).Where(i => !claimed.Contains(i.SiteId));
-        return change.InterimSiteId is { } id
-            ? candidates.FirstOrDefault(i => i.SiteId == id)
-            : candidates.FirstOrDefault(i =>
-                i.IsNewSite && i.CreatedAt == validFrom && InterimSiteDetails.From(i) == change.Proposed
-            );
+        if (change.InterimSiteId is { } id)
+            return candidates.FirstOrDefault(i => i.SiteId == id);
+        if (inTransaction)
+            return null;
+
+        var removing = item
+            .InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Remove && c.InterimSiteId is not null)
+            .Select(c => c.InterimSiteId!.Value)
+            .ToHashSet();
+        return candidates.FirstOrDefault(i =>
+            i.IsNewSite
+            && i.RemovedAt is null
+            && !removing.Contains(i.SiteId)
+            && i.CreatedAt == validFrom
+            && InterimSiteDetails.From(i) == change.Proposed
+        );
     }
 
     // An interim site keeps its own country and recycling operations (RA-682): only what the operator may change.
