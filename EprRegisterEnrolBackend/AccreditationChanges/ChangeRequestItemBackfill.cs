@@ -20,8 +20,8 @@ public sealed class ChangeRequestItemBackfillOptions
 
 // RA-697: gives the items of change requests stored before RA-697 the id and status every item now has. Those requests'
 // sites were stored with neither, so they read with the model's defaults: a new random ItemId on every read (no item
-// can be addressed by its id) and InProgress (wrong for a submitted request's items). One-off, like
-// the other startup migrations, and registered only with the in-year changes flag, like the change-request
+// can be addressed by its id) and InProgress (wrong for a submitted request's items). A one-off
+// startup migration, registered only with the in-year changes flag, like the change-request
 // store: with the flag off the collection is never touched.
 //
 // For each site missing an itemId and/or a status, sets only what is missing - an existing id or status (a decided

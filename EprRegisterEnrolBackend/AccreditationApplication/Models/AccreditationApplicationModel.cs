@@ -125,9 +125,10 @@ public class AccreditationApplicationModel
     // replaced.
     public AccreditationNumberForYearModel? LastYearsAccreditationNumber { get; set; }
 
-    // RA-448's "reapply for accreditation" regenerate history. RA-690 removed that
-    // path, so nothing writes this any more; it stays so existing documents still
-    // deserialise.
+    // This year's accreditation numbers the application held before its current one. RA-448's
+    // regenerate path wrote it until RA-690 removed it; AccreditationNumberCorrectionMigration
+    // (RA-785) writes it now. AccreditationNumberIssuer treats these as held, so a replaced
+    // number is never issued again.
     public List<string> PreviousAccreditationNumbers { get; set; } = [];
 
     public SubmittedByModel? SubmittedBy { get; set; }
