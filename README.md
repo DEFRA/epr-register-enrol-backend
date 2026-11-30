@@ -439,9 +439,20 @@ row is a summary with the record's organisation, looked up in `organisations`; i
 details or addresses. The record types share one pipeline (`AdminApi/OperatorJourney`), so another
 type is one more `OperatorJourneyRecordType` subclass.
 
+The Operator journey record page (RA-754) adds two reads under each record type. For the four
+versioned types, `GET /admin/operator-journey/{type}/{entityId}/versions` lists every version of a
+record, newest first, with the version number, `validFrom`, `validTo`, `status`, whether it is
+current, and why and by whom it changed (`lastChange`), plus the total. `GET
+/admin/operator-journey/{type}/{id}` reads one stored document by its Mongo `_id` (a version's `id`
+from that list, or an organisation's `id`), as the raw document in relaxed extended JSON, like the
+Legacy read. Organisations are not versioned: their `/versions` is `404 not_versioned`. A record that
+does not exist is `404 record_not_found`, and a malformed id is `400 invalid_id`, both kept apart from
+a failure; a stored version the list can't be built from is `500 invalid_stored_record`, logged at
+Error.
+
 ### Testing
 
-Tests run a full `WebApplication` backed by [Ephemeral MongoDB](https://github.com/asimmon/ephemeral-mongo). Endpoint tests use no mocks — they read and write an in-memory database. The one accepted exception is a query timeout, which Ephemeral MongoDB can't produce on demand: the `503 query_timeout` tests fake it by throwing `MongoExecutionTimeoutException`. The Operator journey search tests use an NSubstitute `IMongoDbClientFactory`/`IMongoCollection`; the Legacy admin tests (`AdminApiEndpointTests`) use a hand-written `ILegacyApplicationSearch`.
+Tests run a full `WebApplication` backed by [Ephemeral MongoDB](https://github.com/asimmon/ephemeral-mongo). Endpoint tests use no mocks — they read and write an in-memory database. The one accepted exception is a query timeout, which Ephemeral MongoDB can't produce on demand: the `503 query_timeout` tests fake it by throwing `MongoExecutionTimeoutException`. The Operator journey search and version tests use an NSubstitute `IMongoDbClientFactory`/`IMongoCollection`; the Legacy admin tests (`AdminApiEndpointTests`) use a hand-written `ILegacyApplicationSearch`.
 
 ```bash
 dotnet test

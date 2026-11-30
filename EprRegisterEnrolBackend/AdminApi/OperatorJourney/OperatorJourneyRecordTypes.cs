@@ -96,7 +96,7 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
         SearchFilter.JsonNames<TonnageBand>(TonnageBand, "invalid_tonnage_band"),
     ];
 
-    protected override string CollectionName => DomainModelCollections.AccreditationVersions;
+    public override string CollectionName => DomainModelCollections.AccreditationVersions;
 
     protected override async Task<FilterDefinition<AccreditationEntity>> MatchAsync(
         OperatorJourneySearch search,
@@ -195,7 +195,7 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
         OperatorJourneyRecordTypes.NationFilter,
     ];
 
-    protected override string CollectionName => DomainModelCollections.ApplicationVersions;
+    public override string CollectionName => DomainModelCollections.ApplicationVersions;
 
     // applicationVersions holds every application type; this record type is the accreditation applications.
     protected override FilterDefinition<ApplicationEntity> Scope => base.Scope & ApplicationFields.Accreditations;
@@ -332,7 +332,7 @@ internal sealed class RegistrationRecordType : VersionedRecordType<RegistrationE
         OperatorJourneyRecordTypes.NationFilter,
     ];
 
-    protected override string CollectionName => DomainModelCollections.RegistrationVersions;
+    public override string CollectionName => DomainModelCollections.RegistrationVersions;
 
     protected override async Task<FilterDefinition<RegistrationEntity>> MatchAsync(
         OperatorJourneySearch search,
@@ -420,7 +420,7 @@ internal sealed class OrganisationRecordType : OperatorJourneyRecordType<Organis
         SearchFilter.TrueOrFalse(HasRegistration, "invalid_has_registration"),
     ];
 
-    protected override string CollectionName => DomainModelCollections.Organisations;
+    public override string CollectionName => DomainModelCollections.Organisations;
 
     // Organisations are not versioned: every one is searched.
     protected override FilterDefinition<OrganisationEntity> Scope => Filter.Empty;
@@ -516,7 +516,7 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
         SearchFilter.ExactText(Country, "invalid_country"),
     ];
 
-    protected override string CollectionName => DomainModelCollections.OverseasSiteVersions;
+    public override string CollectionName => DomainModelCollections.OverseasSiteVersions;
 
     protected override async Task<FilterDefinition<OverseasSiteEntity>> MatchAsync(
         OperatorJourneySearch search,

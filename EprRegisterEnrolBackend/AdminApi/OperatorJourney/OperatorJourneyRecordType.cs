@@ -21,6 +21,12 @@ public interface IOperatorJourneyRecordType
     /// <summary>The endpoint's name, for the OpenAPI document and route lookups.</summary>
     string EndpointName { get; }
 
+    /// <summary>The collection the type's documents are stored in.</summary>
+    string CollectionName { get; }
+
+    /// <summary>Whether the collection holds one document per version of a record. Organisations are overwritten in place.</summary>
+    bool IsVersioned { get; }
+
     /// <summary>The <c>searchFields</c> values, in the spec's order. <c>q</c> searches them all when none is given.</summary>
     IReadOnlyList<string> SearchFields { get; }
 
@@ -48,7 +54,9 @@ public abstract class OperatorJourneyRecordType<TEntity> : IOperatorJourneyRecor
 
     protected static FilterDefinitionBuilder<TEntity> Filter => Builders<TEntity>.Filter;
 
-    protected abstract string CollectionName { get; }
+    public abstract string CollectionName { get; }
+
+    public virtual bool IsVersioned => false;
 
     /// <summary>What every search of this type is limited to, such as current versions only.</summary>
     protected abstract FilterDefinition<TEntity> Scope { get; }
@@ -173,6 +181,8 @@ public abstract class OperatorJourneyRecordType<TEntity> : IOperatorJourneyRecor
 public abstract class VersionedRecordType<TEntity> : OperatorJourneyRecordType<TEntity>
     where TEntity : VersionedEntityBase
 {
+    public override bool IsVersioned => true;
+
     protected override FilterDefinition<TEntity> Scope => Filter.Eq(x => x.IsCurrent, true);
 
     protected override SortDefinition<TEntity> Order =>
