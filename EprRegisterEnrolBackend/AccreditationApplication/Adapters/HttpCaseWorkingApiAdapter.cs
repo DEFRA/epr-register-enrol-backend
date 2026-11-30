@@ -324,7 +324,7 @@ public class HttpCaseWorkingApiAdapter(
             {
                 TypeId = site.ChangeType,
                 SiteId = site.SiteId,
-                // RA-681: Case Management labels the request "Accreditation:" or "Registration:" from this.
+                // RA-681: Case Management names the ORS "approved" or "registered" from this.
                 Selected = ors.Selected,
                 OrsId = site.OrsId,
                 SiteName = site.SiteName,
@@ -352,8 +352,8 @@ public class HttpCaseWorkingApiAdapter(
         {
             TypeId = site.ChangeType,
             SiteId = site.SiteId,
-            // RA-681: an add puts a registered ORS on the accreditation, so Case Management reads it as an
-            // accreditation request ("Accreditation:") although the ORS isn't selected until it is granted.
+            // RA-681: an add puts a registered ORS on the accreditation, so it is always sent as selected although the
+            // ORS isn't until it is granted. Case Management labels every add the same, whatever this says.
             Selected = true,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
@@ -1191,7 +1191,7 @@ public class HttpCaseWorkingApiAdapter(
     // Serialised in declaration order, which re-accreditation's payload has always had; nulls are dropped by
     // JsonOptions, so a field one case type leaves unset is not sent at all.
     // Re-accreditation only: IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
-    // Both: Selected (RA-681: on an in-year change it sets Case Management's "Accreditation:"/"Registration:" label).
+    // Both: Selected (RA-681: on an ORS update it sets Case Management's "approved"/"registered" label).
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {

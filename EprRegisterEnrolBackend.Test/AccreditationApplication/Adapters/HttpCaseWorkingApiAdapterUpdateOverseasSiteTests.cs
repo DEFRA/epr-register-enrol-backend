@@ -172,7 +172,7 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         handler.Bodies.Should().BeEmpty();
     }
 
-    // RA-681: Case Management prefixes an ORS request's type with "Accreditation:" or "Registration:" from each
+    // RA-681: Case Management names an update's ORS "approved" or "registered" from its
     // site's selected flag. An add puts a registered ORS on the accreditation, so it is sent as selected although
     // the ORS isn't yet; an update sends its ORS's own flag.
     [Fact]
