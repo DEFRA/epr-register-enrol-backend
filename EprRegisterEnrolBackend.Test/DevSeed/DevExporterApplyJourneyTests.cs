@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
@@ -19,24 +20,30 @@ public sealed class DevExporterApplyJourneyTests(MongoIntegrationFixture fixture
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // Every registration the dev seed gives an accreditation that a new application can be seeded from, with the
-    // year, from the clock's, to apply for.
+    // Every registration the dev seed accredits, with the year, as an offset from the clock's, to apply for.
     public static TheoryData<int, bool, int> Registrations()
     {
         var registrations = new TheoryData<int, bool, int>();
         foreach (var org in DevExporterOrg.All)
         {
             if (org.Applications.Count > 0)
-                registrations.Add(org.OrgId, false, OfferedYearOffset(org));
+                registrations.Add(org.OrgId, false, SeedableYearOffset(org));
             if (org.Reprocessor is not null)
                 registrations.Add(org.OrgId, true, 1);
         }
         return registrations;
     }
 
-    // The first of this year and next year with no application: a year that has one is returned, not seeded.
-    private static int OfferedYearOffset(DevExporterOrg org) =>
-        Enumerable.Range(0, 3).First(offset => org.Applications.All(a => a.YearOffset != offset));
+    // The first year from this one with no live application, as a live one is returned rather than seeded. It is the
+    // year the banner offers, except that 50027 has applied for both, so is offered none.
+    private static int SeedableYearOffset(DevExporterOrg org) =>
+        Enumerable
+            .Range(0, 3)
+            .First(offset =>
+                org.Applications.All(a =>
+                    a.YearOffset != offset || a.Status is ApplicationStatus.Rejected or ApplicationStatus.Withdrawn
+                )
+            );
 
     [Theory]
     [MemberData(nameof(Registrations))]
