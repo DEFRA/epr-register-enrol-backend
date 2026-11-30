@@ -200,6 +200,8 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
     // applicationVersions holds every application type; this record type is the accreditation applications.
     protected override FilterDefinition<ApplicationEntity> Scope => base.Scope & ApplicationFields.Accreditations;
 
+    public override BsonDocument? TypeRestriction => ApplicationFields.AccreditationsDocument;
+
     protected override async Task<FilterDefinition<ApplicationEntity>> MatchAsync(
         OperatorJourneySearch search,
         OperatorJourneyStore store,

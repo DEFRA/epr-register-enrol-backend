@@ -40,12 +40,17 @@ public sealed class OperatorJourneyStore(
         Builders<RegistrationEntity>.Filter.Eq(r => r.IsCurrent, true);
 
     /// <summary>
-    /// RA-754: the document of <paramref name="collection"/> with <c>_id</c> <paramref name="id"/>, exactly as
-    /// stored, or null when it has none.
+    /// RA-754: the document of <paramref name="collection"/> with <c>_id</c> <paramref name="id"/> that matches
+    /// <paramref name="typeRestriction"/>, exactly as stored, or null when it has none.
     /// </summary>
-    internal async Task<BsonDocument?> DocumentAsync(string collection, ObjectId id, CancellationToken cancellationToken) =>
+    internal async Task<BsonDocument?> DocumentAsync(
+        string collection,
+        BsonDocument? typeRestriction,
+        ObjectId id,
+        CancellationToken cancellationToken
+    ) =>
         await Collection<BsonDocument>(collection)
-            .Find(new BsonDocument("_id", id), FindOptions)
+            .Find(Restricted(new BsonDocument("_id", id), typeRestriction), FindOptions)
             .Limit(1)
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -55,11 +60,12 @@ public sealed class OperatorJourneyStore(
     /// </summary>
     internal async Task<IReadOnlyList<BsonDocument>> VersionDocumentsAsync(
         string collection,
+        BsonDocument? typeRestriction,
         ObjectId entityId,
         CancellationToken cancellationToken
     ) =>
         await Collection<BsonDocument>(collection)
-            .Find(new BsonDocument("entityId", entityId), FindOptions)
+            .Find(Restricted(new BsonDocument("entityId", entityId), typeRestriction), FindOptions)
             .Project<BsonDocument>(
                 Builders<BsonDocument>.Projection.Include(OperatorJourneyVersionReader.VersionElement)
                     .Include(OperatorJourneyVersionReader.ValidFromElement)
@@ -69,6 +75,10 @@ public sealed class OperatorJourneyStore(
                     .Include(OperatorJourneyVersionReader.LastChangeElement)
             )
             .ToListAsync(cancellationToken);
+
+    // The record type's own restriction, ANDed on, so a document of another type in the same collection is not found.
+    private static BsonDocument Restricted(BsonDocument filter, BsonDocument? typeRestriction) =>
+        typeRestriction is null ? filter : new BsonDocument("$and", new BsonArray { filter, typeRestriction });
 
     /// <summary><paramref name="text"/> as a case-insensitive "contains" match: matched as text, never as a pattern.</summary>
     internal static BsonRegularExpression Contains(string text) => new(Regex.Escape(text), "i");

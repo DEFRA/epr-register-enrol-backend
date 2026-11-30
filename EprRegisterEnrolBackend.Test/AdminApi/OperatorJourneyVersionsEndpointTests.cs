@@ -298,6 +298,38 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         );
     }
 
+    // applicationVersions holds every application type, but this record type is the accreditation applications, as
+    // the search lists them: another type's application is not found here, whether current or not.
+    [Fact]
+    public async Task AnApplicationOfAnotherType_IsNotFound_ByItsDocumentIdOrItsEntityId()
+    {
+        foreach (var versionId in _world.OtherTypeApplicationVersions)
+        {
+            await AssertProblem(
+                await Get($"{Base}/accreditation-applications/{versionId}"),
+                HttpStatusCode.NotFound,
+                "record_not_found"
+            );
+        }
+
+        await AssertProblem(
+            await Get($"{Base}/accreditation-applications/{_world.OtherTypeApplicationEntity}/versions"),
+            HttpStatusCode.NotFound,
+            "record_not_found"
+        );
+    }
+
+    [Fact]
+    public async Task AnAccreditationApplication_IsStillFound_BesideAnotherTypesInTheSameCollection()
+    {
+        var record = _world.Records["accreditation-applications"];
+
+        (await Json($"{Base}/accreditation-applications/{record.VersionIdsNewestFirst[0]}"))
+            .GetProperty("applicationType").GetString().Should().Be("Accreditation");
+        (await Json($"{Base}/accreditation-applications/{record.EntityId}/versions"))
+            .GetProperty("totalVersions").GetInt32().Should().Be(3);
+    }
+
     [Fact]
     public async Task AnEntityId_IsNotADocumentId_AndADocumentId_IsNotAnEntityId()
     {
@@ -543,6 +575,8 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
         public ObjectId Organisation { get; } = ObjectId.GenerateNewId();
         public ObjectId SingleVersionAccreditation { get; } = ObjectId.GenerateNewId();
         public ObjectId UnmappedRegistrationVersion { get; } = ObjectId.GenerateNewId();
+        public ObjectId OtherTypeApplicationEntity { get; } = ObjectId.GenerateNewId();
+        public List<ObjectId> OtherTypeApplicationVersions { get; } = [ObjectId.GenerateNewId(), ObjectId.GenerateNewId()];
         public Dictionary<string, Record> Records { get; } = [];
 
         public sealed record Record(
@@ -644,6 +678,15 @@ public class OperatorJourneyVersionsEndpointTests : IDisposable
             await mongo
                 .GetCollection<AccreditationEntity>(DomainModelCollections.AccreditationVersions)
                 .InsertOneAsync(single);
+
+            // An ORS-change application: another application type in the same collection, stored as raw as it would be.
+            await mongo
+                .GetCollection<BsonDocument>(DomainModelCollections.ApplicationVersions)
+                .InsertManyAsync(
+                    OtherTypeApplicationVersions.Select((id, i) =>
+                        Stored(OtherTypeApplicationEntity, i + 1, current: i == 1).Set("_id", id).Set("applicationType", "OrsChange")
+                    )
+                );
 
             // A stored document with a field the model doesn't know, as a newer deployment would write it.
             await mongo

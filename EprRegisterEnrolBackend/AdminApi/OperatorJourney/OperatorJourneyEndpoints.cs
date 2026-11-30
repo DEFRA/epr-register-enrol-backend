@@ -160,7 +160,12 @@ public static class OperatorJourneyEndpoints
         if (ParseId(id, "id", recordType, loggerFactory, out var documentId) is { } badId)
             return badId;
 
-        var stored = await store.DocumentAsync(recordType.CollectionName, documentId, cancellationToken);
+        var stored = await store.DocumentAsync(
+            recordType.CollectionName,
+            recordType.TypeRestriction,
+            documentId,
+            cancellationToken
+        );
         return stored is null ? RecordNotFound(recordType) : AdminApiEndpoints.RelaxedJson(stored);
     }
 
@@ -191,7 +196,12 @@ public static class OperatorJourneyEndpoints
         if (ParseId(entityId, "entityId", recordType, loggerFactory, out var id) is { } badId)
             return badId;
 
-        var documents = await store.VersionDocumentsAsync(recordType.CollectionName, id, cancellationToken);
+        var documents = await store.VersionDocumentsAsync(
+            recordType.CollectionName,
+            recordType.TypeRestriction,
+            id,
+            cancellationToken
+        );
         if (documents.Count == 0)
             return RecordNotFound(recordType);
 

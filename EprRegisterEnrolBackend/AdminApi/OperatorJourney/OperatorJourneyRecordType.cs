@@ -24,6 +24,13 @@ public interface IOperatorJourneyRecordType
     /// <summary>The collection the type's documents are stored in.</summary>
     string CollectionName { get; }
 
+    /// <summary>
+    /// What else the type's documents must match, as a raw filter, when its collection holds other types too
+    /// (<c>applicationVersions</c> holds every application type). Null when the whole collection is the type.
+    /// The reads by id and of versions apply it, so an id of another type is not found, as the search never lists it.
+    /// </summary>
+    BsonDocument? TypeRestriction { get; }
+
     /// <summary>Whether the collection holds one document per version of a record. Organisations are overwritten in place.</summary>
     bool IsVersioned { get; }
 
@@ -57,6 +64,8 @@ public abstract class OperatorJourneyRecordType<TEntity> : IOperatorJourneyRecor
     public abstract string CollectionName { get; }
 
     public virtual bool IsVersioned => false;
+
+    public virtual BsonDocument? TypeRestriction => null;
 
     /// <summary>What every search of this type is limited to, such as current versions only.</summary>
     protected abstract FilterDefinition<TEntity> Scope { get; }

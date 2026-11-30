@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.DomainModel.Entities;
@@ -12,6 +13,13 @@ public static class ApplicationFields
     public const string ApplicationType = "applicationType";
     public const string ReservedAccreditationNumber = "details.reservedAccreditationNumber";
     public const string AccreditationId = "details.accreditationId";
+
+    /// <summary>
+    /// Accreditation applications only (the other types share the collection), as a raw filter document for reads
+    /// that are not typed. <see cref="Accreditations"/> is the same match.
+    /// </summary>
+    public static BsonDocument AccreditationsDocument =>
+        new(ApplicationType, nameof(Entities.ApplicationType.Accreditation));
 
     /// <summary>Accreditation applications only (the other types share the collection).</summary>
     public static FilterDefinition<ApplicationEntity> Accreditations =>

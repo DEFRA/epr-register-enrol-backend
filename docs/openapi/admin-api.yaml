@@ -583,7 +583,11 @@ paths:
       tags: [Operator journey]
       operationId: listOperatorJourneyAccreditationApplicationVersions
       summary: List every version of an accreditation application
-      description: As for accreditations, over `applicationVersions`.
+      description: |
+        As for accreditations, over `applicationVersions`, but only its accreditation applications
+        (`applicationType` `Accreditation`), as the search lists them. `applicationVersions` also holds
+        other application types (such as an ORS change, a new registration or an annual charge): one of
+        those is not found here (`404` `record_not_found`), never returned.
       parameters:
         - $ref: '#/components/parameters/EntityId'
       responses:
@@ -711,7 +715,11 @@ paths:
       tags: [Operator journey]
       operationId: getOperatorJourneyAccreditationApplication
       summary: Read one accreditation application version, as stored
-      description: As for accreditations, over `applicationVersions`.
+      description: |
+        As for accreditations, over `applicationVersions`, but only its accreditation applications
+        (`applicationType` `Accreditation`), as the search lists them. `applicationVersions` also holds
+        other application types (such as an ORS change, a new registration or an annual charge): one of
+        those is not found here (`404` `record_not_found`), never returned.
       parameters:
         - $ref: '#/components/parameters/VersionId'
       responses:
@@ -1105,7 +1113,8 @@ components:
     RecordNotFound:
       description: |
         No record or version has that id in this type's collection (`code` `record_not_found`),
-        including an id that belongs to another collection. This is not a failure: the Admin UI
+        including an id that belongs to another collection, or, under `accreditation-applications`,
+        to an application of another type. This is not a failure: the Admin UI
         shows its not-found page.
       content:
         application/problem+json:
