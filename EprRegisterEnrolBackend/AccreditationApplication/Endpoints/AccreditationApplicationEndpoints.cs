@@ -696,8 +696,7 @@ public static class AccreditationApplicationEndpoints
         IReExApiAdapter ReExAdapter,
         IValidator<SeedRequest> Validator,
         ISeedDualWriter SeedDualWriter,
-        RegistrationVersionStore Registrations,
-        CancellationToken CancellationToken
+        RegistrationVersionStore Registrations
     );
 
     // RA-765: Seed copies the operator's latest granted accreditation, so one whose accreditation
@@ -755,7 +754,7 @@ public static class AccreditationApplicationEndpoints
         AccreditationApplicationModel? latestGranted,
         string registrationId,
         MaterialType materialType,
-        SeedServices services
+        RegistrationVersionStore registrations
     )
     {
         if (reEx.GlassRecyclingProcess is not null || materialType != MaterialType.Glass)
@@ -763,9 +762,9 @@ public static class AccreditationApplicationEndpoints
         if (latestGranted?.GlassRecyclingProcess is { } granted)
             return granted;
 
-        var registration = await services.Registrations.FindCurrentByReExRegistrationIdAsync(
+        var registration = await registrations.FindCurrentByReExRegistrationIdAsync(
             registrationId,
-            services.CancellationToken
+            CancellationToken.None
         );
         return registration?.GlassRecyclingProcess;
     }
@@ -778,7 +777,7 @@ public static class AccreditationApplicationEndpoints
         [AsParameters] SeedServices services
     )
     {
-        var (persistence, reExAdapter, validator, seedDualWriter, _, _) = services;
+        var (persistence, reExAdapter, validator, seedDualWriter, registrations) = services;
         if (!Enum.TryParse<MaterialType>(materialType, ignoreCase: true, out var materialTypeEnum))
             return Results.BadRequest("Invalid material type.");
 
@@ -845,7 +844,7 @@ public static class AccreditationApplicationEndpoints
             latestGranted,
             registrationId,
             materialTypeEnum,
-            services
+            registrations
         );
 
         var application = new AccreditationApplicationModel

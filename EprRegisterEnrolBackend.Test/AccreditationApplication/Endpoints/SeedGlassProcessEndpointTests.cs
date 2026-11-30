@@ -193,7 +193,7 @@ public sealed class SeedGlassProcessEndpointTests(MongoIntegrationFixture fixtur
             .Should()
             .NotBeNull();
 
-    private static Task HoldsRegistration(
+    private static Task<RegistrationEntity> HoldsRegistration(
         WebApplicationFactory<Program> host,
         GlassRecyclingProcess? process,
         MaterialType material = MaterialType.Glass
