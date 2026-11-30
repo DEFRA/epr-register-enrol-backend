@@ -13,6 +13,7 @@ using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.ReadModel;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
 using EprRegisterEnrolBackend.ReEx;
+using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Utils;
 using EprRegisterEnrolBackend.Utils.Logging;
 using FluentValidation;
@@ -694,7 +695,9 @@ public static class AccreditationApplicationEndpoints
         IAccreditationApplicationPersistence Persistence,
         IReExApiAdapter ReExAdapter,
         IValidator<SeedRequest> Validator,
-        ISeedDualWriter SeedDualWriter
+        ISeedDualWriter SeedDualWriter,
+        RegistrationVersionStore Registrations,
+        CancellationToken CancellationToken
     );
 
     // RA-765: Seed copies the operator's latest granted accreditation, so one whose accreditation
@@ -705,7 +708,8 @@ public static class AccreditationApplicationEndpoints
     // registration) falls back to last year too, so nothing that seeded before stops seeding.
     private static async Task<(
         ReExResult<ReExAccreditationDto> Result,
-        int SourceYear
+        int SourceYear,
+        AccreditationApplicationModel? LatestGranted
     )> GetSeedSourceAsync(
         IAccreditationApplicationPersistence persistence,
         IReExApiAdapter reExAdapter,
@@ -731,7 +735,7 @@ public static class AccreditationApplicationEndpoints
                 grantedYear
             );
             if (!earlier.IsNotFound)
-                return (earlier, grantedYear);
+                return (earlier, grantedYear, latestGranted);
         }
 
         var result = await reExAdapter.GetAccreditationAsync(
@@ -740,7 +744,30 @@ public static class AccreditationApplicationEndpoints
             materialType,
             lastYear
         );
-        return (result, lastYear);
+        return (result, lastYear, latestGranted);
+    }
+
+    // RA-765: the /manage pages find a glass operator's applications by their recycling process. ReEx can give none,
+    // or one we don't recognise, where it gave one before, and an application seeded without it would be missing
+    // from those pages. So the latest granted application's is used, then the registration's.
+    private static async Task<GlassRecyclingProcess?> GlassProcessToSeedAsync(
+        ReExAccreditationDto reEx,
+        AccreditationApplicationModel? latestGranted,
+        string registrationId,
+        MaterialType materialType,
+        SeedServices services
+    )
+    {
+        if (reEx.GlassRecyclingProcess is not null || materialType != MaterialType.Glass)
+            return reEx.GlassRecyclingProcess;
+        if (latestGranted?.GlassRecyclingProcess is { } granted)
+            return granted;
+
+        var registration = await services.Registrations.FindCurrentByReExRegistrationIdAsync(
+            registrationId,
+            services.CancellationToken
+        );
+        return registration?.GlassRecyclingProcess;
     }
 
     private static async Task<IResult> Seed(
@@ -751,7 +778,7 @@ public static class AccreditationApplicationEndpoints
         [AsParameters] SeedServices services
     )
     {
-        var (persistence, reExAdapter, validator, seedDualWriter) = services;
+        var (persistence, reExAdapter, validator, seedDualWriter, _, _) = services;
         if (!Enum.TryParse<MaterialType>(materialType, ignoreCase: true, out var materialTypeEnum))
             return Results.BadRequest("Invalid material type.");
 
@@ -798,7 +825,7 @@ public static class AccreditationApplicationEndpoints
         if (existing is not null)
             return Results.Ok(existing);
 
-        var (adapterResult, sourceYear) = await GetSeedSourceAsync(
+        var (adapterResult, sourceYear, latestGranted) = await GetSeedSourceAsync(
             persistence,
             reExAdapter,
             organisationId,
@@ -813,6 +840,13 @@ public static class AccreditationApplicationEndpoints
                 : Results.Problem(statusCode: adapterResult.IsUpstreamFailure ? 502 : 503);
 
         var priorYearData = adapterResult.Value!;
+        var glassRecyclingProcess = await GlassProcessToSeedAsync(
+            priorYearData,
+            latestGranted,
+            registrationId,
+            materialTypeEnum,
+            services
+        );
 
         var application = new AccreditationApplicationModel
         {
@@ -843,7 +877,7 @@ public static class AccreditationApplicationEndpoints
             WasteProcessingType = priorYearData.WasteProcessingType,
             RegistrationReference = priorYearData.RegistrationReference,
             MaterialType = materialTypeEnum,
-            GlassRecyclingProcess = priorYearData.GlassRecyclingProcess,
+            GlassRecyclingProcess = glassRecyclingProcess,
             ApplicationStatus = ApplicationStatus.Saved,
             SourceReExAccreditationId = priorYearData.AccreditationId,
             SourceYear = sourceYear,
