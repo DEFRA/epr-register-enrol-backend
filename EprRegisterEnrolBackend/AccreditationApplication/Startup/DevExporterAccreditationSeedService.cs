@@ -288,6 +288,8 @@ public class DevExporterAccreditationSeedService(
             reprocessor.Material
         );
         registration.EntityId = ObjectId.Parse($"0eb{org.OrgId:D21}");
+        // RA-765: the apply page 404s unless the registration has the glass process its URL names.
+        registration.GlassRecyclingProcess = reprocessor.GlassRecyclingProcess;
         return registration;
     }
 

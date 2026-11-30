@@ -160,6 +160,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         registration!.Status.Should().Be(RegistrationStatus.Approved);
         registration.WasteProcessingType.Should().Be(WasteProcessingKind.Reprocessor);
         registration.Material.Should().Be(MaterialType.Glass);
+        registration.GlassRecyclingProcess.Should().Be(GlassRecyclingProcess.Remelt);
         registration.RegistrationNumber.Should().Be("R26ER0500180002GR");
         registration.EntityId.Should().NotBe((await ExporterRegistrationVersion())!.EntityId);
     }
@@ -747,6 +748,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         var registration = org.Registrations!.Single(r => r.WasteProcessingType == "reprocessor");
         registration.Id.ToString().Should().Be(seeded.RegistrationId);
         registration.Material.Should().Be("glass");
+        registration.GlassRecyclingProcess.Should().Be("glass_re_melt");
         registration.OverseasSites.Should().BeNullOrEmpty();
         registration.WasteManagementPermits!.Select(p => p.PermitNumber)
             .Should()

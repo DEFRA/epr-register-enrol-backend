@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.Organisation.Models;
 using MongoDB.Bson;
@@ -858,6 +859,12 @@ public class FakeOrganisationPersistence
                     SiteId = $"REG{org.OrgId % 1000:D3}R",
                     Status = RegistrationStatusApproved,
                     Material = reprocessor.Material.ToString().ToLowerInvariant(),
+                    GlassRecyclingProcess = reprocessor.GlassRecyclingProcess switch
+                    {
+                        GlassRecyclingProcess.Remelt => "glass_re_melt",
+                        GlassRecyclingProcess.Other => "glass_other",
+                        _ => null,
+                    },
                     WasteProcessingType = WasteProcessingTypeReprocessor,
                     SiteAddress = new SiteAddressModel
                     {
@@ -1124,9 +1131,11 @@ public class FakeOrganisationPersistence
         }
     }
 
-    // RA-765: the numbers the dev seed gives a dedicated exporter's registration (the clock's year, as its
-    // registration version holds) and its accreditation for a year, so the stub ReEx reports the same ones and a
-    // seed's refresh from it keeps them. Null for any other registration.
+    // RA-765: a dedicated exporter's registration number for the clock's year and accreditation number for a year, by
+    // the dev seed's rules, so the stub ReEx reports what that seed wrote and a refresh from it keeps the number. A
+    // registration version the dev seed wrote in an earlier year has that year's number, which a refresh does replace.
+    // The accreditation number is the one the year would have, whether or not the dev seed accredits it. Null for any
+    // other registration.
     internal (string RegistrationNumber, string AccreditationNumber)? DevSeedNumbers(string registrationId, int year)
     {
         if (!_includeDevExporters)
