@@ -219,6 +219,39 @@ public class StubCaseWorkingApiAdapterTests
     }
 
     [Fact]
+    public async Task ResumeChangeRequestItemFromQueryAsync_ReturnsSuccess()
+    {
+        var sut = BuildSut();
+        var item = new ChangeRequestSite
+        {
+            SiteId = 1,
+            SiteName = "Site",
+            CaseManagementWorkItemId = Guid.NewGuid(),
+        };
+        var response = new ChangeRequestQueryResponse(
+            DateTime.UtcNow,
+            new Dictionary<string, string?> { ["siteName"] = "New" },
+            [new InterimSiteResponse(5, "003", new Dictionary<string, string?> { ["townOrCity"] = "Nice" })],
+            [],
+            ["removed-file"]
+        );
+
+        var result = await sut.ResumeChangeRequestItemFromQueryAsync(
+            item,
+            new QuerySubmitterContactDetails
+            {
+                FullName = "Jane Smith",
+                Email = "jane@example.com",
+                Role = "Manager",
+            },
+            response,
+            TestContext.Current.CancellationToken
+        );
+
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task WithdrawApplicationAsync_ReturnsSuccess()
     {
         var sut = BuildSut();
@@ -336,6 +369,25 @@ public class StubCaseWorkingApiAdapterTests
         first.Sites.Select(s => s.WorkItemId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
         second.SubmissionReference.Should().Be("SUB-2026-0002");
         second.Sites.Select(s => s.CaseReference).Should().Equal("IYC-ORS-2026-00004", "IYC-ORS-2026-00005");
+    }
+
+    // RA-767: as ManagementBe, a request holding adds and updates is one submission with one reference.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_AddsAndUpdates_ShareOneSubmissionReference()
+    {
+        var request = CreateChangeRequest(sites: 2);
+        request.Sites[1] = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            SiteId = 902,
+            OrsId = "002",
+            SiteName = "Site 2",
+        };
+
+        var result = await SubmitChange(BuildSut(), request);
+
+        result.SubmissionReferences.Should().Equal("SUB-2026-0001");
+        result.Sites.Select(s => s.CaseReference).Should().OnlyHaveUniqueItems();
     }
 
     [Fact]

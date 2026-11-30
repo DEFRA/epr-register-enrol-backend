@@ -4,6 +4,7 @@ using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Utils;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
@@ -28,22 +29,34 @@ internal static class ChangeRequestGrant
 {
     /// <summary>
     /// Applies the grant to everything but the item, which the caller writes last. Returns a 409 before any write
-    /// when there is nothing to grant (not an add-ORS item, no site, or a site already accredited another way): a
-    /// retry would fail the same way.
+    /// when there is nothing to grant (not an add-ORS or update-ORS item, no site, or a site already accredited another
+    /// way): a retry would fail the same way. RA-782: an update-ORS item is granted by
+    /// <see cref="ChangeRequestUpdateGrant"/>.
     /// </summary>
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">The domain model lacks the application, Accreditation or ORS.</exception>
     public static async Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
-        DateTime accreditedFrom,
+        ChangeRequestDecision decision,
         IAccreditationApplicationPersistence applications,
         IServiceProvider services,
         IClientSessionHandle? session,
         CancellationToken cancellationToken
     )
     {
-        // Only an add-ORS item is granted by accrediting its site; any other change type has no grant here yet.
+        if (item.IsUpdate)
+            return await ChangeRequestUpdateGrant.ApplyAsync(
+                changeRequest,
+                item,
+                decision.ValidFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+
+        // An add-ORS item is granted by accrediting its site; any other change type has no grant here.
         if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
             return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
 
@@ -61,6 +74,7 @@ internal static class ChangeRequestGrant
         if (application is null || site is null)
             return Results.Conflict("The overseas site is no longer on the accreditation, so it cannot be granted.");
 
+        var accreditedFrom = decision.ValidFrom;
         // A selected site is this grant's own earlier write only when it carries this grant's date; selected any other
         // way, it is already accredited and granting it would leave its date, answers and BES evidence half-applied.
         var validFrom = SiteApprovalDate.Format(accreditedFrom);
@@ -102,7 +116,7 @@ internal static class ChangeRequestGrant
     /// classification, the coordinates, the R codes and the conditions of export answer. Only what was supplied; the
     /// site's other details are its registered ones and are left alone.
     /// </summary>
-    private static void ApplySuppliedAnswers(OverseasSiteModel site, ChangeRequestSiteAnswers answers)
+    internal static void ApplySuppliedAnswers(OverseasSiteModel site, ChangeRequestSiteAnswers answers)
     {
         if (answers.Country is { } country)
         {
@@ -117,6 +131,34 @@ internal static class ChangeRequestGrant
             site.OperationCodes = [.. operationCodes];
         if (answers.ConditionsOfExport is { } conditionsOfExport)
             site.ConditionsOfExport = conditionsOfExport;
+
+        // RA-698: what the operator changed in answer to a query: the ORS's own details and its interim sites'.
+        // A pre-RA-603 site holds its interim site only in the singular field: promote it to the list first, so the
+        // query's edits to it apply and the mirror sync below does not erase it.
+        InterimSiteSync.Normalise(site);
+        site.SiteName = answers.SiteName ?? site.SiteName;
+        site.AddressLine1 = answers.AddressLine1 ?? site.AddressLine1;
+        site.AddressLine2 = answers.AddressLine2 ?? site.AddressLine2;
+        site.TownOrCity = answers.TownOrCity ?? site.TownOrCity;
+        site.ContactName = answers.ContactName ?? site.ContactName;
+        site.ContactEmail = answers.ContactEmail ?? site.ContactEmail;
+        site.ContactPhone = answers.ContactPhone ?? site.ContactPhone;
+        site.RepatriatedLoads = answers.RejectedLoadsArrangements ?? site.RepatriatedLoads;
+        foreach (var change in answers.InterimSites)
+        {
+            if (site.InterimSites.Find(i => i.SiteId == change.SiteId) is not { } interim)
+                continue;
+            interim.SiteName = change.SiteName ?? interim.SiteName;
+            interim.AddressLine1 = change.AddressLine1 ?? interim.AddressLine1;
+            interim.AddressLine2 = change.AddressLine2 ?? interim.AddressLine2;
+            interim.TownOrCity = change.TownOrCity ?? interim.TownOrCity;
+            interim.StateOrRegion = change.StateOrRegion ?? interim.StateOrRegion;
+            interim.Postcode = change.Postcode ?? interim.Postcode;
+            interim.ContactName = change.ContactName ?? interim.ContactName;
+            interim.ContactEmail = change.ContactEmail ?? interim.ContactEmail;
+            interim.ContactPhone = change.ContactPhone ?? interim.ContactPhone;
+        }
+        InterimSiteSync.SyncMirror(site);
     }
 
     /// <summary>
@@ -125,7 +167,7 @@ internal static class ChangeRequestGrant
     /// 3bb.38: a grant cannot refuse, so the request's own upload held the files to the application's duplicate
     /// filename rule and per-site cap across these and the site's (<c>ChangeRequestRules.GrantedBesEvidence</c>).
     /// </summary>
-    private static void AddBesEvidence(OverseasSiteModel site, BesEvidenceModel? evidence)
+    internal static void AddBesEvidence(OverseasSiteModel site, BesEvidenceModel? evidence)
     {
         if (evidence is not { BesEvidenceUploads.Count: > 0 })
             return;
@@ -146,7 +188,7 @@ internal static class ChangeRequestGrant
     /// country is also the address's. Only the supplied fields, so the ORS's other details are not overwritten with
     /// the accreditation application's copy of them.
     /// </summary>
-    private static void ApplySuppliedAnswers(
+    internal static void ApplySuppliedAnswers(
         OverseasSiteEntity ors,
         ChangeRequestSiteAnswers answers,
         OverseasSiteModel site
@@ -167,6 +209,49 @@ internal static class ChangeRequestGrant
             ors.OperationCodes = [.. site.OperationCodes];
         if (answers.ConditionsOfExport is not null)
             ors.ConditionsOfExport = site.ConditionsOfExport;
+
+        // RA-698: the ORS's details and interim sites' as changed in answer to a query, from the legacy site that now
+        // holds them. Only what was changed, so nothing else of the ORS is overwritten.
+        if (answers.SiteName is not null)
+            ors.SiteName = site.SiteName;
+        if (new[] { answers.AddressLine1, answers.AddressLine2, answers.TownOrCity, answers.StateOrRegion, answers.Postcode }.Any(v => v is not null))
+            ors.Address ??= new PostalAddress();
+        if (ors.Address is not null)
+        {
+            ors.Address.Line1 = answers.AddressLine1 ?? ors.Address.Line1;
+            ors.Address.Line2 = answers.AddressLine2 ?? ors.Address.Line2;
+            ors.Address.TownOrCity = answers.TownOrCity ?? ors.Address.TownOrCity;
+            ors.Address.Region = answers.StateOrRegion ?? ors.Address.Region;
+            ors.Address.Postcode = answers.Postcode ?? ors.Address.Postcode;
+        }
+        if (new[] { answers.ContactName, answers.ContactEmail, answers.ContactPhone }.Any(v => v is not null))
+            ors.Contact ??= new ContactPerson();
+        if (ors.Contact is not null)
+        {
+            ors.Contact.FullName = answers.ContactName ?? ors.Contact.FullName;
+            ors.Contact.Email = answers.ContactEmail ?? ors.Contact.Email;
+            ors.Contact.Phone = answers.ContactPhone ?? ors.Contact.Phone;
+        }
+        if (answers.RejectedLoadsArrangements is not null)
+            ors.RepatriatedLoads = site.RepatriatedLoads;
+        foreach (var change in answers.InterimSites)
+        {
+            var legacy = site.InterimSites.Find(i => i.SiteId == change.SiteId);
+            var entry = legacy is null ? null : ors.InterimSites.Find(e => e.SiteNumber == legacy.SiteNumber);
+            if (entry is null)
+                continue;
+            entry.SiteName = change.SiteName ?? entry.SiteName;
+            entry.Address ??= new PostalAddress();
+            entry.Address.Line1 = change.AddressLine1 ?? entry.Address.Line1;
+            entry.Address.Line2 = change.AddressLine2 ?? entry.Address.Line2;
+            entry.Address.TownOrCity = change.TownOrCity ?? entry.Address.TownOrCity;
+            entry.Address.Region = change.StateOrRegion ?? entry.Address.Region;
+            entry.Address.Postcode = change.Postcode ?? entry.Address.Postcode;
+            entry.Contact ??= new ContactPerson();
+            entry.Contact.FullName = change.ContactName ?? entry.Contact.FullName;
+            entry.Contact.Email = change.ContactEmail ?? entry.Contact.Email;
+            entry.Contact.Phone = change.ContactPhone ?? entry.Contact.Phone;
+        }
     }
 
     private static async Task GrantInModelAsync(
@@ -180,24 +265,7 @@ internal static class ChangeRequestGrant
     )
     {
         var applicationId = application.Id!.Value;
-        // The unit of work migrated the application's group before this ran, so each of these exists unless the
-        // migration recorded the group as a conflict; then nothing is granted, and the push fails until it is fixed.
-        var entity =
-            await stores.Applications.Versions.FindCurrentAsync(
-                Builders<ApplicationEntity>.Filter.Eq(a => a.EntityId, applicationId),
-                session,
-                cancellationToken
-            ) ?? throw new InvalidOperationException($"Application {applicationId} is not in the domain model.");
-        var registrationId =
-            entity.RegistrationId
-            ?? throw new InvalidOperationException($"Application {applicationId} has no Registration.");
-        var ors =
-            await stores.OverseasSites.Versions.FindCurrentAsync(
-                Builders<OverseasSiteEntity>.Filter.Eq(s => s.RegistrationId, registrationId)
-                    & Builders<OverseasSiteEntity>.Filter.Eq(s => s.OrsId, site.OrsId),
-                session,
-                cancellationToken
-            ) ?? throw new InvalidOperationException($"Registration {registrationId} has no ORS {site.OrsId}.");
+        var (entity, ors) = await FindInModelAsync(stores, applicationId, site.OrsId, session, cancellationToken);
         var accreditation =
             await FindAccreditationAsync(stores, entity, session, cancellationToken)
             ?? throw new InvalidOperationException($"Application {applicationId} has no Accreditation.");
@@ -230,8 +298,40 @@ internal static class ChangeRequestGrant
         }
     }
 
+    /// <summary>
+    /// The application and the ORS in the domain model. The unit of work migrated the application's group before the
+    /// grant ran, so each exists unless the migration recorded the group as a conflict; then nothing is granted, and
+    /// the push fails until it is fixed.
+    /// </summary>
+    internal static async Task<(ApplicationEntity Application, OverseasSiteEntity Ors)> FindInModelAsync(
+        ApplicationGroupStores stores,
+        ObjectId applicationId,
+        string? orsId,
+        IClientSessionHandle session,
+        CancellationToken cancellationToken
+    )
+    {
+        var entity =
+            await stores.Applications.Versions.FindCurrentAsync(
+                Builders<ApplicationEntity>.Filter.Eq(a => a.EntityId, applicationId),
+                session,
+                cancellationToken
+            ) ?? throw new InvalidOperationException($"Application {applicationId} is not in the domain model.");
+        var registrationId =
+            entity.RegistrationId
+            ?? throw new InvalidOperationException($"Application {applicationId} has no Registration.");
+        var ors =
+            await stores.OverseasSites.Versions.FindCurrentAsync(
+                Builders<OverseasSiteEntity>.Filter.Eq(s => s.RegistrationId, registrationId)
+                    & Builders<OverseasSiteEntity>.Filter.Eq(s => s.OrsId, orsId),
+                session,
+                cancellationToken
+            ) ?? throw new InvalidOperationException($"Registration {registrationId} has no ORS {orsId}.");
+        return (entity, ors);
+    }
+
     // The Accreditation the application points at, else the one it approved (unique on applicationId).
-    private static async Task<AccreditationEntity?> FindAccreditationAsync(
+    internal static async Task<AccreditationEntity?> FindAccreditationAsync(
         ApplicationGroupStores stores,
         ApplicationEntity entity,
         IClientSessionHandle session,
@@ -248,6 +348,12 @@ internal static class ChangeRequestGrant
             cancellationToken
         );
 }
+
+/// <summary>
+/// RA-782: what Case Management decided for an item: the date the granted change takes effect, and the push's
+/// <c>occurredAt</c>, which stamps what the grant writes.
+/// </summary>
+internal sealed record ChangeRequestDecision(DateTime ValidFrom, DateTime DecidedAt);
 
 /// <summary>
 /// RA-495: a change request or its accreditation application changed between read and write. In a transaction it

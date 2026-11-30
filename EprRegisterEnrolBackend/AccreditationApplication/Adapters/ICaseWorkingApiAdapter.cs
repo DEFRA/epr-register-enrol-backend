@@ -10,8 +10,8 @@ public interface ICaseWorkingApiAdapter
         CancellationToken cancellationToken = default
     );
 
-    // RA-492, RA-739: sends a submitted add-overseas-site change request to ManagementBe, which
-    // creates one work item per site. Returns the submission reference they share and each site's
+    // RA-492, RA-739: sends a submitted change request to ManagementBe as one submission (RA-767), which
+    // creates one work item per site, all or none. Returns the submission reference they share and each site's
     // own work item id and in-year change reference (format: see "Application reference" in
     // ManagementBe's docs/work-items.md). Throws HttpRequestException unless every submitted site
     // came back with a reference; the caller reopens the request on any failure.
@@ -41,6 +41,16 @@ public interface ICaseWorkingApiAdapter
         AccreditationApplicationModel application,
         QuerySubmitterContactDetails contactDetails,
         IReadOnlyList<string> sectionKeys,
+        CancellationToken cancellationToken = default
+    );
+
+    // RA-698: tells ManagementBe the operator has answered the regulator's query on an add-ORS item: the changed
+    // ORS and interim-site values, the new BES files, and who answered. Allowed to throw, and called before the
+    // item is saved as Updated, as ResumeFromQueryAsync is for an application.
+    Task<ResumeFromQueryResult> ResumeChangeRequestItemFromQueryAsync(
+        ChangeRequestSite item,
+        QuerySubmitterContactDetails contactDetails,
+        ChangeRequestQueryResponse response,
         CancellationToken cancellationToken = default
     );
 
@@ -77,8 +87,8 @@ public sealed record CaseWorkingSubmissionResult(string CaseReference, Guid? Wor
 
 // RA-739: ManagementBe's answer to a change request: the submission reference shared by its work
 // items, and one entry per submitted site, in the request's site order.
-// RA-682: a request holding adds and updates is sent as one submission per change type, so it has a submission
-// reference for each, in the order they were sent; SubmissionReference is the first, or null if there are none.
+// RA-767: a request is one submission, so SubmissionReferences holds its one reference. SubmissionReference is
+// the first, or null if there are none.
 public sealed record ChangeRequestSubmissionResult(
     IReadOnlyList<SiteWorkItemResult> Sites,
     IReadOnlyList<string> SubmissionReferences
@@ -89,6 +99,25 @@ public sealed record ChangeRequestSubmissionResult(
 
 // WorkItemId is null when ManagementBe's entry carried no usable id; the reference is what counts.
 public sealed record SiteWorkItemResult(int SiteId, string CaseReference, Guid? WorkItemId);
+
+// RA-698: what an operator's response to a queried item carries to ManagementBe. Site holds only the ORS values that
+// changed, keyed as the item's editable fields (siteName, addressLine1, ..., rejectedLoadsArrangements); each
+// interim site holds its siteId, siteNumber and only the values that changed. RemovedBesFileIds (optional, null or
+// empty when none) are BES files an earlier send of this round carried that the operator has since deleted (from
+// another tab): ManagementBe removes them from the site's evidence.
+public sealed record ChangeRequestQueryResponse(
+    DateTime SubmittedAt,
+    IReadOnlyDictionary<string, string?> Site,
+    IReadOnlyList<InterimSiteResponse> InterimSites,
+    IReadOnlyList<BesEvidenceFileModel> NewBesFiles,
+    IReadOnlyList<string>? RemovedBesFileIds = null
+);
+
+public sealed record InterimSiteResponse(
+    int SiteId,
+    string SiteNumber,
+    IReadOnlyDictionary<string, string?> Changes
+);
 
 public sealed record NotificationStatusResult(string? NotificationStatus, DateTime? SlaDueDate);
 

@@ -20,17 +20,25 @@ public static class OrsIdGenerator
 
     public static OrsIdGenerationResult GenerateNext(IEnumerable<string?> existingOrsIds)
     {
+        var next = Highest(existingOrsIds) + 1;
+        return next > MaxOrsId
+            ? new OrsIdGenerationResult(OrsId: null, CapacityExceeded: true)
+            : new OrsIdGenerationResult(next.ToString("D3"), CapacityExceeded: false);
+    }
+
+    /// <summary>Whether <paramref name="count"/> more ids can be generated after <paramref name="existingOrsIds"/>.</summary>
+    public static bool HasRoomFor(IEnumerable<string?> existingOrsIds, int count) =>
+        Highest(existingOrsIds) + count <= MaxOrsId;
+
+    private static int Highest(IEnumerable<string?> existingOrsIds)
+    {
         var max = 0;
         foreach (var id in existingOrsIds)
         {
             if (int.TryParse(id, out var parsed) && parsed > max)
                 max = parsed;
         }
-
-        var next = max + 1;
-        return next > MaxOrsId
-            ? new OrsIdGenerationResult(OrsId: null, CapacityExceeded: true)
-            : new OrsIdGenerationResult(next.ToString("D3"), CapacityExceeded: false);
+        return max;
     }
 }
 
