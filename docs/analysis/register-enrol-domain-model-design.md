@@ -1571,10 +1571,11 @@ proposal. No Accreditation exists for the prior year here, so `sourceAccreditati
   and someone needs to check with them. "Fixed once issued" below refers to this service's own
   `registration-number` route. Once this service is the source of truth for registrations, there is no seeding from
   ReEx at all.
-- **Legacy-only writers outside the request paths.** The RA-691 accreditation reference correction
-  (`AccreditationReferenceCorrectionMigration`, a one-off startup migration) writes the legacy application only.
-  It refuses to apply while `DualWrite` is on and runs as a dry run instead, so it is applied with the flag off,
-  before phase 3. Any other writer that bypasses the unit of work must do the same, with one former exception: the
+- **Legacy-only writers outside the request paths.** The RA-691 accreditation reference correction wrote the
+  legacy application only and refused to apply while `DualWrite` was on. It was removed by RA-785, whose
+  `AccreditationNumberCorrectionMigration` writes through the unit of work and corrects the model Accreditation's
+  number itself, since the sync never changes an existing Accreditation's number. Any other writer that bypasses the
+  unit of work must refuse to apply while `DualWrite` is on, with one former exception: the
   GetById backfills of `orgId` and `nation`. Both fields are mapped onto the model (the Organisation's number
   and the Registration's nation), so since v6.12 the backfill's write goes through the unit of work; the ReEx
   lookups stay outside it, and a read that has nothing to backfill still opens no transaction.

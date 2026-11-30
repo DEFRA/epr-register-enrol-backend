@@ -21,7 +21,7 @@ public sealed class ChangeRequestItemBackfillOptions
 // RA-697: gives the items of change requests stored before RA-697 the id and status every item now has. Those requests'
 // sites were stored with neither, so they read with the model's defaults: a new random ItemId on every read (no item
 // can be addressed by its id) and InProgress (wrong for a submitted request's items). One-off, like
-// AccreditationReferenceCorrectionMigration, and registered only with the in-year changes flag, like the change-request
+// the other startup migrations, and registered only with the in-year changes flag, like the change-request
 // store: with the flag off the collection is never touched.
 //
 // For each site missing an itemId and/or a status, sets only what is missing - an existing id or status (a decided
@@ -40,7 +40,7 @@ public sealed class ChangeRequestItemBackfillOptions
 // clobbered (that request is logged and left for the next run) and a copy read before the backfill, with its random
 // ids, can no longer be saved over it. UpdatedAt is left alone: this is not a change to the request.
 //
-// A BackgroundService like the RA-691 migration, so a Mongo failure here logs rather than crash-looping the host.
+// A BackgroundService like the other one-off migrations, so a Mongo failure here logs rather than crash-looping the host.
 public class ChangeRequestItemBackfill(
     IMongoDbClientFactory mongo,
     IOptions<ChangeRequestItemBackfillOptions> options,
