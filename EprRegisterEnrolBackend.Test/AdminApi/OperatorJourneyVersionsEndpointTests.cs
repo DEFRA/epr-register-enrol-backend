@@ -299,6 +299,16 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
         );
     }
 
+    // A query parameter is refused before the type is checked, on the organisations route too.
+    [Fact]
+    public async Task AQueryParameterOnTheOrganisationVersionsRoute_Is400_BeforeNotVersioned()
+    {
+        var (response, logs) = await GetLogged($"{Base}/organisations/{_world.Organisation}/versions?q=x");
+
+        await AssertProblem(response, HttpStatusCode.BadRequest, "unknown_parameter");
+        TheError(logs, "Admin Operator journey read").Properties["Code"].Should().Be("unknown_parameter");
+    }
+
     // ---- AC04: a record that does not exist is a 404 the caller can tell from a failure ----
 
     [Theory]

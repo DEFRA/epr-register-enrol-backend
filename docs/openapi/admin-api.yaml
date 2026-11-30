@@ -657,12 +657,18 @@ paths:
       operationId: listOperatorJourneyOrganisationVersions
       summary: Organisations are not versioned
       description: |
-        Organisations are overwritten in place, so they have no versions (RA-754 AC10). Always
-        `404` `not_versioned`, so a caller that asks is told so rather than given an empty list.
-        The Admin UI shows an organisation's document with no Versions tab and never calls this.
+        Organisations are overwritten in place, so they have no versions (RA-754 AC10). A caller that
+        asks is told so, `404` `not_versioned`, rather than given an empty list. Like every path here
+        it takes no query parameter: one is refused first, `400` `unknown_parameter`. The Admin UI
+        shows an organisation's document with no Versions tab and never calls this.
       parameters:
         - $ref: '#/components/parameters/EntityId'
       responses:
+        '400':
+          description: A query parameter was sent (`code` `unknown_parameter`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404':
@@ -1542,7 +1548,7 @@ components:
             formattedAddress: { type: string, x-personal-data: true }
             country: { type: string }
             contact: { $ref: '#/components/schemas/StoredContactPerson' }
-            status: { type: string, enum: [Proposed, Approved, Suspended] }
+            status: { type: string, enum: [Proposed, Active, Discarded] }
     OperatorJourneyOrganisationDocument:
       description: One `organisations` document, as stored. Not versioned, so it holds none of the version fields.
       type: object

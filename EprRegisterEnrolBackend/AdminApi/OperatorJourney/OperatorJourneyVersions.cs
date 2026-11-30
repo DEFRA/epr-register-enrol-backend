@@ -34,7 +34,6 @@ internal static class OperatorJourneyVersionReader
             throw new OperatorJourneyVersionUnreadableException(
                 entityId,
                 null,
-                IsCurrentElement,
                 current == 0
                     ? "the record has no current version."
                     : $"the record has {current} current versions, and only one is allowed."
@@ -53,7 +52,6 @@ internal static class OperatorJourneyVersionReader
                 : throw new OperatorJourneyVersionUnreadableException(
                     entityId,
                     id,
-                    prefix + name,
                     $"{prefix}{name} is missing or is not {expected}."
                 );
         T? Optional<T>(BsonDocument from, string name, Func<BsonValue, bool> accepts, Func<BsonValue, T> read, string expected)
@@ -66,7 +64,6 @@ internal static class OperatorJourneyVersionReader
                 throw new OperatorJourneyVersionUnreadableException(
                     entityId,
                     id,
-                    LastChangeElement + "." + name,
                     $"{LastChangeElement}.{name} is not {expected}."
                 );
             }
@@ -118,12 +115,10 @@ internal static class OperatorJourneyVersionReader
 public sealed class OperatorJourneyVersionUnreadableException(
     ObjectId entityId,
     ObjectId? versionId,
-    string element,
     string problem
 ) : Exception($"Record {entityId}{(versionId is { } id ? $" version {id}" : "")}: {problem}")
 {
     public ObjectId EntityId { get; } = entityId;
     public ObjectId? VersionId { get; } = versionId;
-    public string Element { get; } = element;
     public string Problem { get; } = problem;
 }
