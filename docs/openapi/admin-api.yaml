@@ -557,7 +557,7 @@ paths:
         `9999-12-31T23:59:59.999Z`, as stored. The `lastChange.changedBy` is a person's name or id
         when Case Management forwards one, so it is marked personal data.
 
-        A stored version with no `version`, `validFrom`, `validTo`, `isCurrent` or
+        A stored version with no `version`, `validFrom`, `validTo`, `isCurrent`, `status` or
         `lastChange.reason`, or a record with no current version or several, fails the request with
         `500` `invalid_stored_record`, logged at Error with the ids, rather than being listed with
         values made up.
@@ -1112,7 +1112,7 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidStoredVersions:
       description: |
-        A stored version lacks a value the list needs, or the record has no current version or more
+        A stored version lacks a value the list needs (`version`, `validFrom`, `validTo`, `isCurrent`, `status` or `lastChange.reason`), or the record has no current version or more
         than one (`code` `invalid_stored_record`). Logged at Error with the record's and version's
         ids. Quote the `traceId` to the delivery team.
       content:
@@ -1316,7 +1316,7 @@ components:
           description: Small, non-personal context such as the `orsId` or `siteNumber` concerned.
     OperatorJourneyVersion:
       type: object
-      required: [id, version, validFrom, validTo, isCurrent, lastChange]
+      required: [id, version, validFrom, validTo, isCurrent, status, lastChange]
       properties:
         id:
           type: string
@@ -1331,6 +1331,15 @@ components:
           format: date-time
           description: End of the version's period, exclusive. `9999-12-31T23:59:59.999Z` while current, as stored.
         isCurrent: { type: boolean }
+        status:
+          type: string
+          description: |
+            The record's stored `status` in this version, as stored (for an accreditation `Approved`,
+            `Suspended` or `Cancelled`; for the other types the enum of that type's search row). A
+            later version that changes something else keeps the status, so the date a status was
+            reached is the `validFrom` of the oldest version in the unbroken run of versions with
+            that status.
+          example: Approved
         lastChange: { $ref: '#/components/schemas/OperatorJourneyChange' }
     OperatorJourneyVersions:
       type: object
@@ -1354,6 +1363,7 @@ components:
             validFrom: '2026-11-01T10:00:00Z'
             validTo: '9999-12-31T23:59:59.999Z'
             isCurrent: true
+            status: Suspended
             lastChange:
               reason: Suspended
               changedBy: Sam Support
@@ -1365,6 +1375,7 @@ components:
             validFrom: '2026-10-01T09:00:00Z'
             validTo: '2026-11-01T10:00:00Z'
             isCurrent: false
+            status: Approved
             lastChange:
               reason: ApplicationApproved
               changedBy: null
