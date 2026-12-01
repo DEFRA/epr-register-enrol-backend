@@ -48,9 +48,6 @@ public class AccreditationApiMapperTests
             Web
         );
 
-    private static JsonElement Summary(AccreditationApplicationModel application) =>
-        JsonSerializer.SerializeToElement(AccreditationApiMapper.ToSummary(application), Web);
-
     [Fact]
     public void Reprocessor_CarriesItsIdentifyingFields()
     {
@@ -245,17 +242,47 @@ public class AccreditationApiMapperTests
         SearchItem(Application()).TryGetProperty("overseasSites", out _).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SearchItem_HasTheSameStatusTimelineAsTheSingleAccreditation(bool exporter)
+    {
+        var application = Application(exporter: exporter);
+
+        var item = SearchItem(application);
+
+        item.GetProperty("statusTimeline")
+            .GetRawText()
+            .Should()
+            .Be(Accreditation(application).GetProperty("statusTimeline").GetRawText());
+        var period = item.GetProperty("statusTimeline").EnumerateArray().Single();
+        period
+            .GetProperty("status")
+            .GetString()
+            .Should()
+            .Be(item.GetProperty("latestStatus").GetProperty("status").GetString());
+        period.GetProperty("effectiveToDate").ValueKind.Should().Be(JsonValueKind.Null);
+        item.TryGetProperty("statusHistory", out _).Should().BeFalse();
+    }
+
     [Fact]
     public void SearchItem_KeepsEveryFieldTheSummaryHad()
     {
         var application = ExporterWithSites();
 
         var item = SearchItem(application);
-        var summary = Summary(application);
+        var single = Accreditation(application);
 
-        foreach (var property in summary.EnumerateObject())
+        // Every summary field, whether sent or left out, is as getting the accreditation has it.
+        foreach (var property in typeof(AccreditationSummaryDto).GetProperties())
         {
-            item.GetProperty(property.Name).GetRawText().Should().Be(property.Value.GetRawText());
+            var name = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+            var inSearch = item.TryGetProperty(name, out var searched);
+            inSearch.Should().Be(single.TryGetProperty(name, out var got), name);
+            if (inSearch)
+            {
+                searched.GetRawText().Should().Be(got.GetRawText(), name);
+            }
         }
     }
 
@@ -346,9 +373,9 @@ public class AccreditationApiMapperTests
     }
 
     [Fact]
-    public void Summary_NeverCarriesSignatoriesOrHistory()
+    public void SearchItem_NeverCarriesSignatoriesOrHistory()
     {
-        var json = Summary(
+        var json = SearchItem(
             Application(configure: a =>
             {
                 a.Prns.PlannedTonnageBand = PlannedTonnageBand.UpTo500;
@@ -1016,9 +1043,9 @@ public class AccreditationApiMapperTests
     }
 
     [Fact]
-    public void Summary_HasALatestStatus_AndNoStatusString()
+    public void SearchItem_HasALatestStatus_AndNoStatusString()
     {
-        var json = Summary(Application());
+        var json = SearchItem(Application());
 
         json.TryGetProperty("status", out _).Should().BeFalse();
         var latest = json.GetProperty("latestStatus");
