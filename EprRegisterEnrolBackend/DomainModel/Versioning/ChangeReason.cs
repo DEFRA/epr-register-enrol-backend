@@ -67,8 +67,8 @@ public enum ChangeReason
     ChangeRequestGranted,
 
     /// <summary>
-    /// RA-676: Case Management approved withdrawing an accredited ORS from an Accreditation: the Accreditation
+    /// RA-676: Case Management granted the withdrawal of an approved ORS from an Accreditation: the Accreditation
     /// loses its entry for the ORS, and the ORS's interim sites are withdrawn.
     /// </summary>
-    ChangeRequestDeaccredited,
+    ChangeRequestWithdrawalGranted,
 }

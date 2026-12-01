@@ -189,7 +189,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             var site = ExporterSites.Single(s => s.SiteId == item.SiteId);
             site.IsNewSite.Should().BeFalse();
             (item.OrsId, item.SiteName).Should().Be((site.OrsId, site.SiteName));
-            // RA-676: a withdrawal, like an update, is of an accredited ORS.
+            // RA-676: a withdrawal, like an update, is of an approved ORS.
             var accreditedTypes = new[]
             {
                 AccreditationChangeRequest.UpdateOverseasSiteChangeType,

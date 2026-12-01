@@ -9,7 +9,7 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
-/// RA-676: grants a withdraw-overseas-site change request item: the accredited ORS is withdrawn from the accreditation
+/// RA-676: grants a withdraw-overseas-site change request item: the approved ORS is withdrawn from the accreditation
 /// as of the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
 /// selected and holds that date as its <c>validTo</c> (its answers and BES evidence stay, so the ORS can be added again);
 /// its interim sites are withdrawn, under this ORS only. In the domain model the Accreditation is written in a new
@@ -22,10 +22,10 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// removed twice, and a versioned update that changes nothing writes nothing. A future date is stored and not waited for,
 /// as an add-ORS grant stores a future <c>validFrom</c>: the ORS is Registered from the push.
 /// </remarks>
-internal static class ChangeRequestDeaccreditGrant
+internal static class ChangeRequestWithdrawGrant
 {
     private const string NotAccreditedMessage =
-        "The overseas site is no longer accredited on the accreditation, so its withdrawal cannot be granted.";
+        "The overseas site is no longer approved on the accreditation, so its withdrawal cannot be granted.";
 
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">The domain model lacks the application, Accreditation or ORS.</exception>
@@ -113,7 +113,7 @@ internal static class ChangeRequestDeaccreditGrant
             session,
             cancellationToken
         );
-        var change = ChangeInfo.Of(ChangeReason.ChangeRequestDeaccredited, applicationId, ors.OrsId);
+        var change = ChangeInfo.Of(ChangeReason.ChangeRequestWithdrawalGranted, applicationId, ors.OrsId);
 
         // The interim sites this grant withdrew, under this ORS only: an interim site shared with another ORS is that
         // ORS's own entry and is not touched (RA-676 Q7). One ORS version for all of them; a versioned update that

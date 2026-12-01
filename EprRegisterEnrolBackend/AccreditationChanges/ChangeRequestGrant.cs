@@ -56,9 +56,9 @@ internal static class ChangeRequestGrant
                 cancellationToken
             );
 
-        // RA-676: a withdrawal is granted by ChangeRequestDeaccreditGrant, from the date the caseworker entered.
+        // RA-676: a withdrawal is granted by ChangeRequestWithdrawGrant, from the date the caseworker entered.
         if (item.IsWithdrawal)
-            return await ChangeRequestDeaccreditGrant.ApplyAsync(
+            return await ChangeRequestWithdrawGrant.ApplyAsync(
                 changeRequest,
                 item,
                 decision.ValidFrom,
