@@ -137,23 +137,7 @@ public static class PaymentAdminEndpoints
         var all = new List<FilterDefinition<PaymentRecord>>();
 
         if (search.Text is { } text)
-        {
-            var contains = new BsonRegularExpression(Regex.Escape(text), "i");
-            var any = new List<FilterDefinition<PaymentRecord>>();
-            if (search.Searches(OperatorJourneySearch.IdField))
-                any.Add(f.Eq(p => p.PaymentId, text));
-            if (search.Searches("paymentReference"))
-                any.Add(f.Regex(p => p.PaymentReference, contains));
-            if (search.Searches("applicationReference"))
-                any.Add(f.Regex("applications.applicationReference", contains));
-            if (search.Searches("submissionReference"))
-                any.Add(f.Regex(p => p.SubmissionReference, contains));
-            if (search.Searches("organisation"))
-                any.Add(f.Eq(p => p.OrganisationId, text));
-            if (search.Searches("govUkPayPaymentId"))
-                any.Add(f.Eq("govUkPay.paymentId", text));
-            all.Add(any.Count == 0 ? f.Where(_ => false) : f.Or(any));
-        }
+            all.Add(TextMatch(search, text));
 
         if (search.Values<PaymentMethod>("method") is { Count: > 0 } methods)
             all.Add(f.In(p => p.Method, methods));
@@ -165,6 +149,24 @@ public static class PaymentAdminEndpoints
             all.Add(f.In(p => p.Paid, paid.Select(bool.Parse).Distinct()));
 
         return all.Count == 0 ? f.Empty : f.And(all);
+    }
+
+    // The free text matches any of the fields the search covers; with none, it matches nothing.
+    private static FilterDefinition<PaymentRecord> TextMatch(OperatorJourneySearch search, string text)
+    {
+        var f = Builders<PaymentRecord>.Filter;
+        var contains = new BsonRegularExpression(Regex.Escape(text), "i");
+        var fields = new (string Field, Func<FilterDefinition<PaymentRecord>> Filter)[]
+        {
+            (OperatorJourneySearch.IdField, () => f.Eq(p => p.PaymentId, text)),
+            ("paymentReference", () => f.Regex(p => p.PaymentReference, contains)),
+            ("applicationReference", () => f.Regex("applications.applicationReference", contains)),
+            ("submissionReference", () => f.Regex(p => p.SubmissionReference, contains)),
+            ("organisation", () => f.Eq(p => p.OrganisationId, text)),
+            ("govUkPayPaymentId", () => f.Eq("govUkPay.paymentId", text)),
+        };
+        var any = fields.Where(x => search.Searches(x.Field)).Select(x => x.Filter()).ToList();
+        return any.Count == 0 ? f.Where(_ => false) : f.Or(any);
     }
 }
 

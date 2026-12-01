@@ -62,7 +62,7 @@ public sealed class PaymentPersistenceTests : IDisposable
     [Fact]
     public void Creates_the_payments_collection_when_it_is_missing()
     {
-        var names = _factory.GetClient().GetDatabase(_databaseName).ListCollectionNames().ToList(Ct);
+        var names = _factory.GetClient().GetDatabase(_databaseName).ListCollectionNames(cancellationToken: Ct).ToList(Ct);
 
         names.Should().Contain(PaymentPersistence.CollectionName);
     }

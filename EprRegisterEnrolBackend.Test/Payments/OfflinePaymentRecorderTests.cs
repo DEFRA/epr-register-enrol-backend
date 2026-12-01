@@ -63,10 +63,7 @@ public class OfflinePaymentRecorderTests
         OfflinePaymentRecorder.RecordFromDulyMadeAsync(
             services ?? Services(),
             request,
-            _workItemId,
-            new DateOnly(2026, 12, 1),
-            "caseworker-1",
-            "Casey Worker",
+            new DulyMadePayment(_workItemId, new DateOnly(2026, 12, 1), "caseworker-1", "Casey Worker"),
             NullLogger.Instance,
             Ct
         );

@@ -13,14 +13,12 @@ public static class OfflinePaymentRecorder
     public static async Task RecordFromDulyMadeAsync(
         IServiceProvider services,
         AccreditationChangeRequest request,
-        Guid workItemId,
-        DateOnly paymentDate,
-        string? recordedById,
-        string? recordedByName,
+        DulyMadePayment dulyMade,
         ILogger logger,
         CancellationToken cancellationToken
     )
     {
+        var (workItemId, paymentDate, recordedById, recordedByName) = dulyMade;
         if (services.GetService<IPaymentPersistence>() is not { } payments)
             return;
         var item = request.Sites.SingleOrDefault(s => s.CaseManagementWorkItemId == workItemId);
@@ -112,3 +110,11 @@ public static class OfflinePaymentRecorder
             );
     }
 }
+
+/// <summary>What Case Management's duly-made push says about the payment: its date and who recorded it.</summary>
+public sealed record DulyMadePayment(
+    Guid WorkItemId,
+    DateOnly PaymentDate,
+    string? RecordedById,
+    string? RecordedByName
+);

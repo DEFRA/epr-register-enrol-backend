@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
@@ -20,8 +21,13 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
     public string? WalletType => Body["wallet_type"]?.GetValue<string>();
 
     public DateTime? CreatedDate =>
-        Body["created_date"]?.GetValue<string>() is { } s && DateTime.TryParse(s, out var d)
-            ? d.ToUniversalTime()
+        Body["created_date"]?.GetValue<string>() is { } s && DateTime.TryParse(
+            s,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out var d
+        )
+            ? d
             : null;
 }
 

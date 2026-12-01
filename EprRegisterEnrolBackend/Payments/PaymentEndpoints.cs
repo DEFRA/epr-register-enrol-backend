@@ -121,26 +121,10 @@ public static class PaymentEndpoints
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity);
 
         var previous = await PaymentsForAsync(allCharged, payments, ct);
-
-        // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
-        // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
-        foreach (var open in previous.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
-        {
-            if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
-                return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
-            await NotifyCaseManagementAsync(open, payments);
-            if (!open.Finished)
-                return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
-        }
-
-        // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
-        // or by bank transfer once Case Management duly made it), no card payment is started: RA-721 AC04 when it
-        // is all paid, and the rest goes by bank transfer when the regulator has started recording one.
-        var paidItems = allCharged.Count(s => PaymentRules.IsItemPaid(s, previous));
-        if (paidItems == allCharged.Count)
-            return Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle);
-        if (paidItems > 0)
-            return Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle);
+        if (await OpenAttemptRefusalAsync(previous, payments, ct) is { } openRefusal)
+            return openRefusal;
+        if (PaidRefusal(allCharged, previous) is { } paidRefusal)
+            return paidRefusal;
         var charged = allCharged;
 
         var amount = charged.Sum(s => s.ChargePence!.Value);
@@ -148,42 +132,8 @@ public static class PaymentEndpoints
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity);
 
         var token = NewToken();
-        var now = DateTime.UtcNow;
-        var description = Description(request, accreditation, charged.Count);
-        var payment = new PaymentRecord
-        {
-            PaymentId = Guid.NewGuid().ToString(),
-            OrganisationId = organisationId,
-            Purpose = "OrsChange",
-            Regulator = regulator,
-            SubmissionReference = request.SubmissionReference,
-            Attempt = previous.Count + 1,
-            Applications = charged
-                .Select(s => new PaymentApplication
-                {
-                    Legacy = new PaymentLegacyLink
-                    {
-                        RequestId = request.RequestId,
-                        ItemId = s.ItemId,
-                        RequestVersion = request.Version,
-                    },
-                    ApplicationReference = s.CaseManagementReference,
-                    WorkItemId = s.CaseManagementWorkItemId,
-                    Label = s.OrsId is null ? s.SiteName : $"{s.SiteName} ({s.OrsId})",
-                    ChargePence = s.ChargePence!.Value,
-                })
-                .ToList(),
-            AmountPence = amount,
-            PaymentReference = request.PaymentReference,
-            Description = description,
-            Method = PaymentMethod.GovUkPay,
-            Status = PaymentStatus.Created,
-            Finished = false,
-            Paid = false,
-            GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) },
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
+        var description = DescriptionFor(request, accreditation, charged.Count);
+        var payment = NewCardPayment(request, charged, regulator, previous.Count + 1, description, token, config);
 
         // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
         if (!await payments.Payments.InsertAsync(payment, ct))
@@ -234,9 +184,87 @@ public static class PaymentEndpoints
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
     }
 
+    // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
+    // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
+    private static async Task<IResult?> OpenAttemptRefusalAsync(
+        List<PaymentRecord> previous,
+        PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        foreach (var open in previous.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
+        {
+            if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
+                return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+            await NotifyCaseManagementAsync(open, payments);
+            if (!open.Finished)
+                return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
+        }
+        return null;
+    }
+
+    // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
+    // or by bank transfer once Case Management duly made it), no card payment is started: RA-721 AC04 when it
+    // is all paid, and the rest goes by bank transfer when the regulator has started recording one.
+    private static IResult? PaidRefusal(List<ChangeRequestSite> charged, List<PaymentRecord> previous)
+    {
+        var paidItems = charged.Count(s => PaymentRules.IsItemPaid(s, previous));
+        if (paidItems == charged.Count)
+            return Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle);
+        return paidItems > 0
+            ? Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle)
+            : null;
+    }
+
+    private static PaymentRecord NewCardPayment(
+        AccreditationChangeRequest request,
+        List<ChangeRequestSite> charged,
+        PaymentRegulator regulator,
+        int attempt,
+        string description,
+        string token,
+        GovPayConfig config
+    )
+    {
+        var now = DateTime.UtcNow;
+        return new PaymentRecord
+        {
+            PaymentId = Guid.NewGuid().ToString(),
+            OrganisationId = request.OrganisationId,
+            Purpose = "OrsChange",
+            Regulator = regulator,
+            SubmissionReference = request.SubmissionReference,
+            Attempt = attempt,
+            Applications = charged
+                .Select(s => new PaymentApplication
+                {
+                    Legacy = new PaymentLegacyLink
+                    {
+                        RequestId = request.RequestId,
+                        ItemId = s.ItemId,
+                        RequestVersion = request.Version,
+                    },
+                    ApplicationReference = s.CaseManagementReference,
+                    WorkItemId = s.CaseManagementWorkItemId,
+                    Label = s.OrsId is null ? s.SiteName : $"{s.SiteName} ({s.OrsId})",
+                    ChargePence = s.ChargePence!.Value,
+                })
+                .ToList(),
+            AmountPence = charged.Sum(s => s.ChargePence!.Value),
+            PaymentReference = request.PaymentReference,
+            Description = description,
+            Method = PaymentMethod.GovUkPay,
+            Status = PaymentStatus.Created,
+            Finished = false,
+            Paid = false,
+            GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) },
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+    }
+
     private static async Task<IResult> GetPayment(
         string organisationId,
-        string applicationId,
         string token,
         [AsParameters] PaymentServices payments,
         CancellationToken ct
@@ -404,7 +432,7 @@ public static class PaymentEndpoints
             _ => null,
         };
 
-    private static string Description(
+    private static string DescriptionFor(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation,
         int sites

@@ -139,10 +139,12 @@ public static class ChangeRequestStatusEndpoints
                     await EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder.RecordFromDulyMadeAsync(
                         httpContext.RequestServices,
                         known,
-                        workItemId,
-                        paymentDate,
-                        request.PaymentRecordedById,
-                        request.PaymentRecordedByName,
+                        new EprRegisterEnrolBackend.Payments.DulyMadePayment(
+                            workItemId,
+                            paymentDate,
+                            request.PaymentRecordedById,
+                            request.PaymentRecordedByName
+                        ),
                         logger,
                         CancellationToken.None
                     );
