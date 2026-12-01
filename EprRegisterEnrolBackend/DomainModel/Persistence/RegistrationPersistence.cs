@@ -22,6 +22,7 @@ public class RegistrationPersistence(
     )
     {
         var indexes = VersionedIndexes.Identity<RegistrationEntity>();
+        indexes.Add(VersionedIndexes.NewestFirst<RegistrationEntity>());
         indexes.Add(
             VersionedIndexes.ForeignKeyAsOf(
                 "organisationId_asof",
