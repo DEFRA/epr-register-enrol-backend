@@ -11,7 +11,7 @@ using FluentAssertions;
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
 /// <summary>
-/// RA-676: withdrawing an accredited ORS from the accreditation as an in-year change, alongside adds and updates in the
+/// RA-676: withdrawing an approved ORS from the accreditation as an in-year change, alongside adds and updates in the
 /// same request. Org 50025: ORSs 902501 (with interim sites), 902502 and 902503 are accredited; 902504 and 902505 are
 /// registered.
 /// </summary>

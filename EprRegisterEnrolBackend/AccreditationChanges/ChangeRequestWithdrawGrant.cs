@@ -22,7 +22,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// removed twice, and a versioned update that changes nothing writes nothing. A future date is stored and not waited for,
 /// as an add-ORS grant stores a future <c>validFrom</c>: the ORS is Registered from the push.
 /// </remarks>
-internal static class ChangeRequestDeaccreditGrant
+internal static class ChangeRequestWithdrawGrant
 {
     private const string NotAccreditedMessage =
         "The overseas site is no longer approved on the accreditation, so its withdrawal cannot be granted.";
@@ -113,7 +113,7 @@ internal static class ChangeRequestDeaccreditGrant
             session,
             cancellationToken
         );
-        var change = ChangeInfo.Of(ChangeReason.ChangeRequestDeaccredited, applicationId, ors.OrsId);
+        var change = ChangeInfo.Of(ChangeReason.ChangeRequestWithdrawalGranted, applicationId, ors.OrsId);
 
         // The interim sites this grant withdrew, under this ORS only: an interim site shared with another ORS is that
         // ORS's own entry and is not touched (RA-676 Q7). One ORS version for all of them; a versioned update that

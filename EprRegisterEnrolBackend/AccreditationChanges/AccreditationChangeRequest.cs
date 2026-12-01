@@ -23,7 +23,7 @@ public class AccreditationChangeRequest
     public const string UpdateOverseasSiteChangeType = "update-overseas-site";
 
     /// <summary>
-    /// RA-676: withdraws an accredited ORS, with its interim sites, from the accreditation. This withdrawal type is not
+    /// RA-676: withdraws an approved ORS, with its interim sites, from the accreditation. This withdrawal type is not
     /// the "Withdrawn" item status, which means a cancelled item. "remove-overseas-site" is left for RA-683.
     /// </summary>
     public const string WithdrawOverseasSiteChangeType = "withdraw-overseas-site";
@@ -233,7 +233,7 @@ public class ChangeRequestSite : ChangeRequestItem
     [JsonIgnore]
     public bool IsUpdate => ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
 
-    /// <summary>RA-676: a withdraw-overseas-site item withdraws an accredited ORS. It has no answers, evidence or charge.</summary>
+    /// <summary>RA-676: a withdraw-overseas-site item withdraws an approved ORS. It has no answers, evidence or charge.</summary>
     [BsonIgnore]
     [JsonIgnore]
     public bool IsWithdrawal => ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
@@ -516,7 +516,7 @@ public class AddChangeRequestSiteRequest
 
     /// <summary>
     /// RA-682: <c>add-overseas-site</c> (the default, RA-492's) to add a registered ORS, or
-    /// <c>update-overseas-site</c> to change an accredited ORS's details, or (RA-676) <c>withdraw-overseas-site</c> to withdraw it.
+    /// <c>update-overseas-site</c> to change an approved ORS's details, or (RA-676) <c>withdraw-overseas-site</c> to withdraw it.
     /// </summary>
     public string? ChangeType { get; set; }
 }

@@ -932,9 +932,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(orsBefore.Version, (await OrsAsync(UpdatedOrsId)).Version);
     }
 
-    // --- RA-676: withdrawing an accredited ORS ---------------------------------------------------------------------
+    // --- RA-676: withdrawing an approved ORS ---------------------------------------------------------------------
 
-    // The accredited ORS 001 with its interim sites, and a submitted withdrawal of it.
+    // The approved ORS 001 with its interim sites, and a submitted withdrawal of it.
     private async Task<AccreditationApplicationModel> SubmittedWithdrawalAsync()
     {
         var site = AccreditedSiteWithInterims();
@@ -1007,7 +1007,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var accreditation = await AccreditationEntityAsync(application);
         Assert.Equal(accreditationBefore.Version + 1, accreditation.Version);
         Assert.DoesNotContain(accreditation.AccreditationOverseasSites, e => e.OrsId == UpdatedOrsId);
-        Assert.Equal(ChangeReason.ChangeRequestDeaccredited, accreditation.LastChange.Reason);
+        Assert.Equal(ChangeReason.ChangeRequestWithdrawalGranted, accreditation.LastChange.Reason);
         var ors = await OrsAsync(UpdatedOrsId);
         Assert.Equal(OverseasSiteStatus.Active, ors.Status);
         Assert.Equal(orsBefore.EntityId, ors.EntityId);

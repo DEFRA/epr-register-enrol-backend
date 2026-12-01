@@ -200,7 +200,7 @@ public class ChangeRequestRulesTests
         status.IsActive().Should().Be(active);
     }
 
-    // --- RA-676: withdrawing an accredited ORS ---------------------------------------------------------------------
+    // --- RA-676: withdrawing an approved ORS ---------------------------------------------------------------------
 
     private static ChangeRequestSite Item(string changeType) =>
         new()
