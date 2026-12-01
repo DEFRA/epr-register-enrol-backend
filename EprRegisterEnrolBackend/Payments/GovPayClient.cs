@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 
@@ -96,7 +97,21 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
 
         using var response = await http.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
-        var body = string.IsNullOrWhiteSpace(text) ? new JsonObject() : JsonNode.Parse(text) as JsonObject ?? new JsonObject();
-        return new GovPayResponse((int)response.StatusCode, body);
+        if (string.IsNullOrWhiteSpace(text))
+            return new GovPayResponse((int)response.StatusCode, new JsonObject());
+        try
+        {
+            return new GovPayResponse((int)response.StatusCode, JsonNode.Parse(text) as JsonObject ?? new JsonObject());
+        }
+        catch (JsonException ex)
+        {
+            // An HTML error page from GOV.UK Pay or a proxy in front of it: an upstream failure, as an unreachable
+            // GOV.UK Pay is, so callers fall back the same way.
+            throw new HttpRequestException(
+                $"GOV.UK Pay answered HTTP {(int)response.StatusCode} with a body that isn't JSON",
+                ex,
+                response.StatusCode
+            );
+        }
     }
 }

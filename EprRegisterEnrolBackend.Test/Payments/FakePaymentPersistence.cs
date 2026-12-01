@@ -44,6 +44,12 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
             return Task.FromResult(_payments.FirstOrDefault(p => p.GovUkPay?.ReturnTokenHash == tokenHash));
     }
 
+    public Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Task.FromResult(_payments.FirstOrDefault(p => p.PaymentId == paymentId));
+    }
+
     public Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default)
     {
         lock (_lock)

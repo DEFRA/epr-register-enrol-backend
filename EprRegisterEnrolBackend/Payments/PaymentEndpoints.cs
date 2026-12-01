@@ -121,6 +121,7 @@ public static class PaymentEndpoints
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity);
 
         var previous = await PaymentsForAsync(allCharged, payments, ct);
+        await ExpireOrphansAsync(previous, payments);
         if (await OpenAttemptRefusalAsync(previous, payments, ct) is { } openRefusal)
             return openRefusal;
         if (PaidRefusal(allCharged, previous) is { } paidRefusal)
@@ -194,10 +195,13 @@ public static class PaymentEndpoints
         CancellationToken ct
     )
     {
-        foreach (var open in previous.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
+        for (var i = 0; i < previous.Count; i++)
         {
-            if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
+            if (previous[i].Finished || previous[i].GovUkPay?.PaymentId is null)
+                continue;
+            if (await RefreshAsync(previous[i], PaymentHistorySources.Recheck, payments, ct) is not { } open)
                 return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+            previous[i] = open;
             await NotifyCaseManagementAsync(open, payments);
             if (!open.Finished)
                 return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
@@ -277,7 +281,7 @@ public static class PaymentEndpoints
             return Results.NotFound();
 
         if (!payment.Finished && payment.GovUkPay?.PaymentId is not null)
-            await RefreshAsync(payment, PaymentHistorySources.Return, payments, ct);
+            payment = await RefreshAsync(payment, PaymentHistorySources.Return, payments, ct) ?? payment;
 
         // Also retries any work item Case Management wasn't told about last time.
         await NotifyCaseManagementAsync(payment, payments);
@@ -285,10 +289,11 @@ public static class PaymentEndpoints
         return Results.Ok(ToView(payment));
     }
 
-    // Asks GOV.UK Pay for the payment's state and records it. A lost version check means someone else recorded
-    // a newer state; it is read again rather than overwritten.
-    // True once GOV.UK Pay has answered and the answer is recorded; false when it could not be asked.
-    private static async Task<bool> RefreshAsync(
+    // Asks GOV.UK Pay for the payment's state and records it. Answers the record as it is now saved, or null when
+    // GOV.UK Pay could not be asked. A lost version check means someone else recorded a newer state: that is read
+    // again rather than overwritten. A success refused because another payment already paid one of its items (a
+    // bank transfer recorded while this attempt was open) is kept, not as paid, and logged for a refund.
+    private static async Task<PaymentRecord?> RefreshAsync(
         PaymentRecord payment,
         string source,
         PaymentServices payments,
@@ -304,7 +309,7 @@ public static class PaymentEndpoints
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(ex, "GOV.UK Pay could not be reached to check payment {PaymentId}", payment.PaymentId);
-            return false;
+            return null;
         }
         if (!response.IsSuccess)
         {
@@ -313,13 +318,46 @@ public static class PaymentEndpoints
                 response.HttpStatus,
                 payment.PaymentId
             );
-            return false;
+            return null;
         }
 
+        var readVersion = payment.Version;
         Apply(payment, response, source);
-        if (!await payments.Payments.UpdateAsync(payment, CancellationToken.None))
+        if (await payments.Payments.UpdateAsync(payment, CancellationToken.None))
+            return payment;
+
+        var stored = await payments.Payments.GetAsync(payment.PaymentId, CancellationToken.None);
+        if (stored is null || stored.Version != readVersion || !payment.Paid)
+        {
             logger.LogWarning("Payment {PaymentId} changed while it was being checked", payment.PaymentId);
-        return true;
+            return stored;
+        }
+
+        payment.Paid = false;
+        logger.LogError(
+            "GOV.UK Pay took payment {PaymentId} ({GovUkPayId}) for applications already paid another way; it needs a refund",
+            payment.PaymentId,
+            payment.GovUkPay!.PaymentId
+        );
+        return await payments.Payments.UpdateAsync(payment, CancellationToken.None)
+            ? payment
+            : await payments.Payments.GetAsync(payment.PaymentId, CancellationToken.None);
+    }
+
+    // An attempt saved but never given a GOV.UK Pay id (the call failed in a way that wasn't recorded, or the
+    // service stopped mid-request) has no payment to ask about. No money can have been taken, as the operator was
+    // never sent to GOV.UK Pay, so once the call must be over it is closed and the operator can pay again.
+    private static readonly TimeSpan OrphanAfter = TimeSpan.FromMinutes(2);
+
+    private static async Task ExpireOrphansAsync(List<PaymentRecord> records, PaymentServices payments)
+    {
+        var cutoff = DateTime.UtcNow - OrphanAfter;
+        foreach (var orphan in records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is null && p.CreatedAt < cutoff))
+        {
+            var logger = payments.LoggerFactory.CreateLogger(typeof(PaymentEndpoints));
+            logger.LogWarning("Payment {PaymentId} was never given a GOV.UK Pay id; closing it", orphan.PaymentId);
+            await FailAsync(orphan, null, payments, logger, PaymentHistorySources.Orphaned);
+        }
     }
 
     // RA-834: once GOV.UK Pay has confirmed the payment, each work item it covers is marked as paid by card in Case
@@ -402,7 +440,8 @@ public static class PaymentEndpoints
         PaymentRecord payment,
         GovPayResponse? response,
         PaymentServices payments,
-        ILogger logger
+        ILogger logger,
+        string source = PaymentHistorySources.Create
     )
     {
         payment.Status = PaymentStatus.Error;
@@ -411,7 +450,7 @@ public static class PaymentEndpoints
             new PaymentHistoryEntry
             {
                 At = DateTime.UtcNow,
-                Source = PaymentHistorySources.Create,
+                Source = source,
                 Status = PaymentStatus.Error,
                 GovUkPay = response is null
                     ? null
@@ -450,7 +489,8 @@ public static class PaymentEndpoints
 
     /// <summary>
     /// RA-777: where a submitted request's charge stands. <c>State</c> is one of NotCharged, Outstanding,
-    /// InProgress, Paid or Unknown (an open card attempt GOV.UK Pay couldn't be asked about). <c>CardLimitPence</c>
+    /// InProgress, PayingByBankTransfer, Paid or Unknown (an open card attempt GOV.UK Pay couldn't be asked about).
+    /// <c>CardLimitPence</c>
     /// is the configured card limit, so the frontend offers card by the same limit this service enforces.
     /// </summary>
     public sealed record RequestPaymentView(
@@ -518,12 +558,17 @@ public static class PaymentEndpoints
         var charged = PaymentRules.ChargedItems(request);
         var records = await PaymentsForAsync(charged, payments, ct);
         var unknown = false;
+        await ExpireOrphansAsync(records, payments);
         if (verify)
-            foreach (var open in records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
+            for (var i = 0; i < records.Count; i++)
             {
-                if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
+                if (records[i].Finished || records[i].GovUkPay?.PaymentId is null)
+                    continue;
+                if (await RefreshAsync(records[i], PaymentHistorySources.Recheck, payments, ct) is { } open)
+                    records[i] = open;
+                else
                     unknown = true;
-                await NotifyCaseManagementAsync(open, payments);
+                await NotifyCaseManagementAsync(records[i], payments);
             }
 
         var items = charged

@@ -95,6 +95,15 @@ public class GovPayClientTests
     }
 
     [Fact]
+    public async Task Treats_a_body_that_is_not_JSON_as_GOV_UK_Pay_being_unavailable()
+    {
+        var act = () =>
+            Client(new Handler(HttpStatusCode.BadGateway, "<html><body>Bad gateway</body></html>")).GetPaymentAsync("x", Ct);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+    }
+
+    [Fact]
     public async Task Refuses_to_call_GOV_UK_Pay_without_an_API_key()
     {
         var act = () => Client(new Handler(HttpStatusCode.OK, "{}"), apiKey: " ").GetPaymentAsync("x", Ct);

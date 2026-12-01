@@ -11,6 +11,8 @@ public interface IPaymentPersistence
 
     Task<PaymentRecord?> GetByReturnTokenHashAsync(string tokenHash, CancellationToken ct = default);
 
+    Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default);
+
     /// <summary>Every payment that includes the change request item, newest first.</summary>
     Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default);
 
@@ -85,6 +87,9 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
 
     public async Task<PaymentRecord?> GetByReturnTokenHashAsync(string tokenHash, CancellationToken ct = default) =>
         await Collection.Find(Filter.Eq(p => p.GovUkPay!.ReturnTokenHash, tokenHash)).FirstOrDefaultAsync(ct);
+
+    public async Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default) =>
+        await Collection.Find(Filter.Eq(p => p.PaymentId, paymentId)).FirstOrDefaultAsync(ct);
 
     public Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default) =>
         Collection

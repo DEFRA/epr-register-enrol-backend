@@ -354,6 +354,67 @@ public sealed class PaymentEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_closes_an_attempt_that_was_never_given_a_GOV_UK_Pay_id_and_starts_a_new_one()
+    {
+        Client();
+        var request = Seed(Charged);
+        var orphan = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Created, finished: false, govUkPayId: null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var closed = _payments.All.Single(p => p.PaymentId == orphan.PaymentId);
+        closed.Status.Should().Be(PaymentStatus.Error);
+        closed.Finished.Should().BeTrue();
+        closed.History.Should().ContainSingle(h => h.Source == PaymentHistorySources.Orphaned);
+        _govPay.Created.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Create_still_refuses_while_an_attempt_without_a_GOV_UK_Pay_id_may_be_being_made()
+    {
+        Client();
+        var request = Seed(Charged);
+        var recent = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Created, finished: false, govUkPayId: null);
+        recent.CreatedAt = DateTime.UtcNow;
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Status_shows_an_orphaned_attempt_as_outstanding_so_the_operator_can_pay_again()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Created, finished: false, govUkPayId: null);
+
+        (await Status(request)).GetProperty("state").GetString().Should().Be("Outstanding");
+    }
+
+    [Fact]
+    public async Task A_card_success_for_an_item_already_paid_by_bank_transfer_is_kept_unpaid_and_not_told_to_Case_Management()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.Offline, PaymentStatus.Received, finished: true, govUkPayId: null);
+        var card = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        (await Status(request, verify: true)).GetProperty("state").GetString().Should().Be("Paid");
+
+        var stored = _payments.All.Single(p => p.PaymentId == card.PaymentId);
+        stored.Status.Should().Be(PaymentStatus.Succeeded);
+        stored.Finished.Should().BeTrue();
+        stored.Paid.Should().BeFalse();
+        await _factory!
+            .MockCaseWorkingAdapter.DidNotReceive()
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Create_starts_a_new_attempt_after_one_that_failed()
     {
         Client();

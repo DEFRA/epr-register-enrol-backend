@@ -189,4 +189,7 @@ public static class PaymentHistorySources
     public const string Return = "Return";
     public const string Recheck = "Recheck";
     public const string DulyMade = "DulyMade";
+
+    /// <summary>An attempt saved but never given a GOV.UK Pay id, closed so the operator can try again.</summary>
+    public const string Orphaned = "Orphaned";
 }
