@@ -352,6 +352,8 @@ public class HttpCaseWorkingApiAdapter(
         {
             TypeId = site.ChangeType,
             SiteId = site.SiteId,
+            // RA-681: an add's ORS is registered, and isn't approved until the add is granted.
+            Selected = false,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
             Country = effective.Country,
@@ -1188,8 +1190,7 @@ public class HttpCaseWorkingApiAdapter(
     // Serialised in declaration order, which re-accreditation's payload has always had; nulls are dropped by
     // JsonOptions, so a field one case type leaves unset is not sent at all.
     // Re-accreditation only: IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
-    // Re-accreditation and ORS updates: Selected (RA-681: on an update it sets Case Management's
-    // "approved"/"registered" label). An add leaves it unset: its ORS isn't approved until the add is granted.
+    // All of them: Selected (RA-681: on an ORS update it sets Case Management's "approved"/"registered" label).
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {

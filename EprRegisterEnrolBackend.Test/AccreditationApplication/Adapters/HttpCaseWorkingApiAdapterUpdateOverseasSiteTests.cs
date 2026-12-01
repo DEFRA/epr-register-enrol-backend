@@ -173,9 +173,9 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
     }
 
     // RA-681: Case Management names an update's ORS "approved" or "registered" from its site's selected flag, so an
-    // update sends its ORS's own. An add's ORS isn't approved until it is granted, so it sends none.
+    // update sends its ORS's own. An add's ORS isn't approved until it is granted, so it sends false.
     [Fact]
-    public async Task Only_an_update_is_sent_with_its_selected_flag()
+    public async Task Every_site_is_sent_with_its_selected_flag()
     {
         ChangeRequestRules.FindSite(Accreditation, 902504)!.Selected.Should().BeFalse();
         ChangeRequestRules.FindSite(Accreditation, 902501)!.Selected.Should().BeTrue();
@@ -195,14 +195,9 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         handler
             .Bodies.Single()["payload"]!["sites"]!
             .AsArray()
-            .Select(s => (s!["typeId"]!.GetValue<string>(), s["selected"]?.GetValue<bool>()))
+            .Select(s => (s!["typeId"]!.GetValue<string>(), s["selected"]!.GetValue<bool>()))
             .Should()
-            .Equal(("add-overseas-site", null), ("update-overseas-site", true));
-        handler
-            .Bodies.Single()["payload"]!["sites"]![0]!.AsObject()
-            .ContainsKey("selected")
-            .Should()
-            .BeFalse();
+            .Equal(("add-overseas-site", false), ("update-overseas-site", true));
     }
 
     [Fact]
