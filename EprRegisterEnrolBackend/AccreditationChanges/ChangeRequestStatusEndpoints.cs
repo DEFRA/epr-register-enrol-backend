@@ -123,12 +123,28 @@ public static class ChangeRequestStatusEndpoints
 
             try
             {
-                return await unitOfWork.RunAsync(
+                var result = await unitOfWork.RunAsync(
                     Operation,
                     known.ApplicationId ?? "",
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );
+                // RA-834: after the item is saved, a duly make that recorded a payment date records the offline
+                // payment, unless the item was already paid by card.
+                if (
+                    push.MappedStatus == ChangeItemStatus.DulyMade
+                    && request.PaymentDate is { } paymentDate
+                    && result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }
+                )
+                    await EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder.RecordFromDulyMadeAsync(
+                        httpContext.RequestServices,
+                        known,
+                        workItemId,
+                        paymentDate,
+                        logger,
+                        CancellationToken.None
+                    );
+                return result;
             }
             catch (ChangeRequestWriteConflictException)
             {

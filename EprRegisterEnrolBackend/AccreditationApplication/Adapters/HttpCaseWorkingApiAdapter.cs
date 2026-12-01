@@ -734,6 +734,51 @@ public class HttpCaseWorkingApiAdapter(
         }
     }
 
+    public async Task<bool> RecordCardPaymentAsync(
+        Guid workItemId,
+        CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError(
+                "CaseWorking API URL is not configured. Cannot record a card payment for workItemId={WorkItemId}.",
+                workItemId
+            );
+            return false;
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/{workItemId}/card-payment";
+        var body = new
+        {
+            amountPence = payment.AmountPence,
+            totalPaidPence = payment.TotalPaidPence,
+            paymentReference = payment.PaymentReference,
+            paidAt = payment.PaidAt,
+            govUkPayPaymentId = payment.GovUkPayPaymentId,
+        };
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Post, endpoint, body, "gov-uk-pay", "GOV.UK Pay");
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            var result = await client.SendAsync(request, cancellationToken);
+            if (!result.IsSuccessStatusCode)
+            {
+                var responseBody = await result.Content.ReadAsStringAsync(cancellationToken);
+                LogManagementBeError(LogLevel.Error, (int)result.StatusCode, endpoint, responseBody);
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, FailedToReachManagementBe, endpoint);
+            return false;
+        }
+    }
+
     public async Task<WithdrawResult> WithdrawApplicationAsync(
         AccreditationApplicationModel application,
         QuerySubmitterContactDetails contactDetails,

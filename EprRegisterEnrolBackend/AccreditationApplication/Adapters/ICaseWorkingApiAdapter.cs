@@ -54,6 +54,14 @@ public interface ICaseWorkingApiAdapter
         CancellationToken cancellationToken = default
     );
 
+    // RA-834: tells ManagementBe GOV.UK Pay has confirmed a card payment covering this work item. Never throws:
+    // false when it could not be told, for the caller to log and try again later.
+    Task<bool> RecordCardPaymentAsync(
+        Guid workItemId,
+        CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    );
+
     // Courtesy notification fired after a new ORS or interim site is saved (RA-294 AC05 /
     // RA-297 AC04) — not part of the save transaction, so like GetNotificationStatusAsync this
     // must never throw. siteNumber is only populated when siteType == "interim".
@@ -131,3 +139,12 @@ public enum WithdrawResult
     Refused,
     Failed,
 }
+
+/// <summary>RA-834: a confirmed GOV.UK Pay card payment, as ManagementBe records it on one work item.</summary>
+public sealed record CardPaymentNotice(
+    int AmountPence,
+    int TotalPaidPence,
+    string? PaymentReference,
+    DateTime PaidAt,
+    string GovUkPayPaymentId
+);

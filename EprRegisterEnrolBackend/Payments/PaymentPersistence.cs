@@ -1,0 +1,158 @@
+using EprRegisterEnrolBackend.Utils.Mongo;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace EprRegisterEnrolBackend.Payments;
+
+public interface IPaymentPersistence
+{
+    /// <summary>False when the one-payment-per-application or one-attempt-at-a-time rule refuses it.</summary>
+    Task<bool> InsertAsync(PaymentRecord payment, CancellationToken ct = default);
+
+    Task<PaymentRecord?> GetByReturnTokenHashAsync(string tokenHash, CancellationToken ct = default);
+
+    /// <summary>Every payment that includes the change request item, newest first.</summary>
+    Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default);
+
+    /// <summary>Replaces the payment if its version hasn't moved since the read; false otherwise.</summary>
+    Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default);
+}
+
+/// <summary>
+/// RA-834: the <c>payments</c> collection. The collection is created if it does not exist, then its indexes are
+/// made, when this is first built; <see cref="AccreditationApplication.Startup.MongoIndexInitializerService"/> builds it
+/// at startup, so a deploy creates the collection before any payment is taken.
+/// </summary>
+public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersistence
+{
+    public const string CollectionName = "payments";
+    internal const string OnePaidPaymentPerItemIndex = "one_paid_payment_per_item";
+    internal const string OneOpenAttemptPerItemIndex = "one_open_attempt_per_item";
+
+    public PaymentPersistence(IMongoDbClientFactory connectionFactory, ILoggerFactory loggerFactory)
+        : base(connectionFactory, EnsureCollection(connectionFactory, loggerFactory), loggerFactory) { }
+
+    private static FilterDefinitionBuilder<PaymentRecord> Filter => Builders<PaymentRecord>.Filter;
+
+    // Runs before the base constructor makes the indexes: checks the collection exists and creates it if not.
+    private static string EnsureCollection(IMongoDbClientFactory factory, ILoggerFactory loggerFactory)
+    {
+        var database = factory.GetCollection<BsonDocument>(CollectionName).Database;
+        using var cursor = database.ListCollectionNames(
+            new ListCollectionNamesOptions { Filter = new BsonDocument("name", CollectionName) }
+        );
+        if (cursor.Any())
+            return CollectionName;
+
+        try
+        {
+            database.CreateCollection(CollectionName);
+            loggerFactory
+                .CreateLogger<PaymentPersistence>()
+                .LogInformation("Created the {Collection} collection", CollectionName);
+        }
+        catch (MongoCommandException ex) when (ex.CodeName == "NamespaceExists")
+        {
+            // Another instance created it first.
+        }
+        return CollectionName;
+    }
+
+    public async Task<bool> InsertAsync(PaymentRecord payment, CancellationToken ct = default)
+    {
+        try
+        {
+            await Collection.InsertOneAsync(payment, cancellationToken: ct);
+            return true;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return false;
+        }
+    }
+
+    public async Task<PaymentRecord?> GetByReturnTokenHashAsync(string tokenHash, CancellationToken ct = default) =>
+        await Collection.Find(Filter.Eq(p => p.GovUkPay!.ReturnTokenHash, tokenHash)).FirstOrDefaultAsync(ct);
+
+    public Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default) =>
+        Collection
+            .Find(Filter.ElemMatch(p => p.Applications, a => a.Legacy.ItemId == itemId))
+            .SortByDescending(p => p.CreatedAt)
+            .ToListAsync(ct);
+
+    public async Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default)
+    {
+        var readVersion = payment.Version;
+        payment.Version = readVersion + 1;
+        payment.UpdatedAt = DateTime.UtcNow;
+        try
+        {
+            var result = await Collection.ReplaceOneAsync(
+                Filter.Eq(p => p.PaymentId, payment.PaymentId) & Filter.Eq(p => p.Version, readVersion),
+                payment,
+                cancellationToken: ct
+            );
+            if (result.MatchedCount == 1)
+                return true;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            // Another payment for one of these applications succeeded first.
+        }
+        payment.Version = readVersion;
+        return false;
+    }
+
+    protected override List<CreateIndexModel<PaymentRecord>> DefineIndexes(
+        IndexKeysDefinitionBuilder<PaymentRecord> builder
+    ) =>
+        [
+            new(builder.Ascending(p => p.PaymentId), new CreateIndexOptions { Name = "by_payment_id", Unique = true }),
+            new(
+                builder.Ascending("govUkPay.paymentId"),
+                new CreateIndexOptions<PaymentRecord>
+                {
+                    Name = "by_gov_uk_pay_payment_id",
+                    Unique = true,
+                    PartialFilterExpression = Filter.Type("govUkPay.paymentId", BsonType.String),
+                }
+            ),
+            new(
+                builder.Ascending("govUkPay.returnTokenHash"),
+                new CreateIndexOptions<PaymentRecord>
+                {
+                    Name = "by_return_token_hash",
+                    Unique = true,
+                    PartialFilterExpression = Filter.Type("govUkPay.returnTokenHash", BsonType.String),
+                }
+            ),
+            new(
+                builder.Ascending(p => p.SubmissionReference).Descending(p => p.CreatedAt),
+                new CreateIndexOptions { Name = "by_submission_newest_first" }
+            ),
+            new(builder.Ascending("applications.workItemId"), new CreateIndexOptions { Name = "by_work_item" }),
+            new(builder.Ascending("applications.model.entityId"), new CreateIndexOptions { Name = "by_model_application" }),
+            // RA-721 AC04 / RA-777 AC04: no application is paid twice, by any mix of GOV.UK Pay and offline. A unique
+            // index on an array field is enforced across documents.
+            new(
+                builder.Ascending("applications.legacy.itemId"),
+                new CreateIndexOptions<PaymentRecord>
+                {
+                    Name = OnePaidPaymentPerItemIndex,
+                    Unique = true,
+                    PartialFilterExpression = Filter.Eq(p => p.Paid, true),
+                }
+            ),
+            // RA-777 AC05: no second attempt while one is still running for any of its applications. Keyed with
+            // `finished` too, so its key pattern differs from the index above.
+            new(
+                builder.Ascending("applications.legacy.itemId").Ascending(p => p.Finished),
+                new CreateIndexOptions<PaymentRecord>
+                {
+                    Name = OneOpenAttemptPerItemIndex,
+                    Unique = true,
+                    PartialFilterExpression = Filter.Eq(p => p.Finished, false),
+                }
+            ),
+        ];
+}

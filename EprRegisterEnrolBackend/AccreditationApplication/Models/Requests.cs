@@ -261,6 +261,10 @@ public class StatusChangedFromCaseManagementRequest
     // records one. The change request route grants an add-ORS site from it, and refuses an approved push
     // without it; the accreditation application route ignores it.
     public DateOnly? EffectiveDate { get; set; }
+
+    // RA-834: on a duly make, the payment date Case Management recorded (entered for a bank transfer, or the card
+    // payment's). The change request route records an offline payment from it when the item isn't paid yet.
+    public DateOnly? PaymentDate { get; set; }
 }
 
 // RA-448: GenerateOrUpdateRegistrationNumber's request. (RA-690: the accreditation-number

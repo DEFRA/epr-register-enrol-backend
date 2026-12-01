@@ -1,0 +1,22 @@
+namespace EprRegisterEnrolBackend.Payments;
+
+/// <summary>RA-834: GOV.UK Pay settings, from the <c>GovPay</c> section. The API key is the CDP secret GOV_PAY__API_KEY.</summary>
+public class GovPayConfig
+{
+    public const string SectionName = "GovPay";
+    public const string ApiKeyConfigKey = "GOV_PAY:API_KEY";
+
+    /// <summary>The same for test and live; the key decides which account is used.</summary>
+    public string BaseUrl { get; set; } = "https://publicapi.payments.service.gov.uk";
+
+    /// <summary>The operator frontend's public base URL, to build the return URL from. Not secret.</summary>
+    public string FrontendBaseUrl { get; set; } = "";
+
+    /// <summary>The most that may be paid by card, per regulator (EA and NRW both £5,000).</summary>
+    public int CardLimitPence { get; set; } = 500_000;
+
+    /// <summary>Recorded on each payment: test or live.</summary>
+    public string Account { get; set; } = "test";
+
+    public string ApiKey { get; set; } = "";
+}

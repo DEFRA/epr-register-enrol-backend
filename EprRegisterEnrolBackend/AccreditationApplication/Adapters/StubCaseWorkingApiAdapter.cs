@@ -362,4 +362,18 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
 
         return material.Length <= 2 ? material : material[..2];
     }
+
+    public Task<bool> RecordCardPaymentAsync(
+        Guid workItemId,
+        CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    )
+    {
+        logger.LogInformation(
+            "Stub CaseWorkingApiAdapter: card payment {GovUkPayPaymentId} recorded for workItemId={WorkItemId}",
+            payment.GovUkPayPaymentId,
+            workItemId
+        );
+        return Task.FromResult(true);
+    }
 }

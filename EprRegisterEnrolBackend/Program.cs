@@ -14,6 +14,7 @@ using EprRegisterEnrolBackend.CdpUploader.Services;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.Organisation.Endpoints;
+using EprRegisterEnrolBackend.Payments;
 using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.ReEx.Config;
 using EprRegisterEnrolBackend.Registrations;
@@ -152,6 +153,8 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
             builder.Configuration.GetSection(ChangeRequestItemBackfillOptions.SectionName)
         );
         builder.Services.AddHostedService<ChangeRequestItemBackfill>();
+        // RA-834: GOV.UK Pay card payments for submitted change requests, and the payments collection.
+        builder.Services.AddPayments(builder.Configuration);
     }
     builder.Services.ConfigureHttpJsonOptions(options =>
         options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
@@ -556,6 +559,8 @@ static WebApplication SetupApplication(WebApplication app)
         app.UseAccreditationChangeEndpoints();
         // RA-495: Case Management's status pushes for the work items change requests raise.
         app.UseChangeRequestStatusEndpoints();
+        // RA-834: pay a submitted change request through GOV.UK Pay.
+        app.UsePaymentEndpoints();
     }
 
     if (app.Environment.IsDevelopment())

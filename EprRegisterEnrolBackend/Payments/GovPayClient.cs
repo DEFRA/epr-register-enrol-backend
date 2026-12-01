@@ -1,0 +1,96 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
+
+namespace EprRegisterEnrolBackend.Payments;
+
+/// <summary>A GOV.UK Pay response: its HTTP status and body. Not redacted; redact before storing.</summary>
+public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
+{
+    public bool IsSuccess => HttpStatus is >= 200 and < 300;
+
+    public string? PaymentId => Body["payment_id"]?.GetValue<string>();
+    public string? NextUrl => Body["_links"]?["next_url"]?["href"]?.GetValue<string>();
+    public string? Status => Body["state"]?["status"]?.GetValue<string>();
+    public bool Finished => Body["state"]?["finished"]?.GetValue<bool>() ?? false;
+    public string? Code => Body["state"]?["code"]?.GetValue<string>();
+    public string? Message => Body["state"]?["message"]?.GetValue<string>();
+    public int? Amount => Body["amount"]?.GetValue<int>();
+    public string? WalletType => Body["wallet_type"]?.GetValue<string>();
+
+    public DateTime? CreatedDate =>
+        Body["created_date"]?.GetValue<string>() is { } s && DateTime.TryParse(s, out var d)
+            ? d.ToUniversalTime()
+            : null;
+}
+
+public interface IGovPayClient
+{
+    /// <summary>POST /v1/payments.</summary>
+    Task<GovPayResponse> CreatePaymentAsync(
+        int amountPence,
+        string reference,
+        string description,
+        string returnUrl,
+        CancellationToken ct
+    );
+
+    /// <summary>GET /v1/payments/{paymentId}.</summary>
+    Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct);
+}
+
+/// <summary>RA-834: GOV.UK Pay's public API, authenticated with the account's API key.</summary>
+public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGovPayClient
+{
+    private readonly GovPayConfig _config = options.Value;
+
+    public Task<GovPayResponse> CreatePaymentAsync(
+        int amountPence,
+        string reference,
+        string description,
+        string returnUrl,
+        CancellationToken ct
+    ) =>
+        SendAsync(
+            HttpMethod.Post,
+            "v1/payments",
+            JsonContent.Create(
+                new
+                {
+                    amount = amountPence,
+                    reference,
+                    description,
+                    return_url = returnUrl,
+                    language = "en",
+                }
+            ),
+            ct
+        );
+
+    public Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
+
+    private async Task<GovPayResponse> SendAsync(
+        HttpMethod method,
+        string path,
+        HttpContent? content,
+        CancellationToken ct
+    )
+    {
+        if (string.IsNullOrWhiteSpace(_config.ApiKey))
+            throw new InvalidOperationException("GOV.UK Pay is not configured: GOV_PAY__API_KEY is not set.");
+
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(_config.BaseUrl.TrimEnd('/') + "/"), path))
+        {
+            Content = content,
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        using var response = await http.SendAsync(request, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        var body = string.IsNullOrWhiteSpace(text) ? new JsonObject() : JsonNode.Parse(text) as JsonObject ?? new JsonObject();
+        return new GovPayResponse((int)response.StatusCode, body);
+    }
+}
