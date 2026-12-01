@@ -583,6 +583,32 @@ public class AccreditationApiEndpointTests : IDisposable
         }
     }
 
+    // RA-831: a search item has the accreditation's timeline, without its history.
+    [Fact]
+    public async Task Search_GivesEachAccreditationTheStatusTimelineOfTheSingleAccreditation()
+    {
+        await Seed();
+
+        var item = (await Json(await Get("/v1/accreditations")))
+            .GetProperty("items")
+            .EnumerateArray()
+            .Single();
+        var single = await Json(await Get(AccreditationPath));
+
+        item.GetProperty("statusTimeline")
+            .GetRawText()
+            .Should()
+            .Be(single.GetProperty("statusTimeline").GetRawText());
+        item.GetProperty("statusTimeline")
+            .EnumerateArray()
+            .Last()
+            .GetProperty("status")
+            .GetString()
+            .Should()
+            .Be(item.GetProperty("latestStatus").GetProperty("status").GetString());
+        item.TryGetProperty("statusHistory", out _).Should().BeFalse();
+    }
+
     private static IEnumerable<JsonElement> RecordsWithAHistory(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Array)
@@ -1063,6 +1089,7 @@ public class AccreditationApiEndpointTests : IDisposable
                 "wasteProcessingType",
                 "latestStatus",
                 "tonnageBand",
+                "statusTimeline",
                 "overseasSites"
             );
     }

@@ -215,12 +215,13 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     // path) rather than on whichever request first resolves the singleton.
     builder.Services.AddHostedService<MongoIndexInitializerService>();
 
-    // RA-691: one-off correction of three incorrectly generated accreditation references.
-    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<AccreditationReferenceCorrectionOptions>(
-        builder.Configuration.GetSection(AccreditationReferenceCorrectionOptions.SectionName)
+    // RA-785: corrects one accreditation number (issued wrongly, or changed at the regulator's
+    // request), given in config, so a correction needs no release. Off by default; Mode DryRun
+    // logs and writes nothing - see the class comment.
+    builder.Services.Configure<AccreditationNumberCorrectionOptions>(
+        builder.Configuration.GetSection(AccreditationNumberCorrectionOptions.SectionName)
     );
-    builder.Services.AddHostedService<AccreditationReferenceCorrectionMigration>();
+    builder.Services.AddHostedService<AccreditationNumberCorrectionMigration>();
 
     // RA-764: one-off rename of organisation 500069 on its 2027 accreditation data.
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
@@ -228,14 +229,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         builder.Configuration.GetSection(OrganisationNameCorrectionOptions.SectionName)
     );
     builder.Services.AddHostedService<OrganisationNameCorrectionMigration>();
-
-    // RA-784: one-off backfill of last year's accreditation number onto 2027 applications that don't
-    // hold one, from the 2026 public register. It never replaces a number already held.
-    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<LastYearsAccreditationBackfillOptions>(
-        builder.Configuration.GetSection(LastYearsAccreditationBackfillOptions.SectionName)
-    );
-    builder.Services.AddHostedService<LastYearsAccreditationBackfillMigration>();
 
     // RA-788: one-off find-and-delete of duplicate draft accreditation applications (INC2560371).
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
