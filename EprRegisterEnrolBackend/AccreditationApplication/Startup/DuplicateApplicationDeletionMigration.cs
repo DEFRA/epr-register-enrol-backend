@@ -47,7 +47,7 @@ public sealed class DuplicateApplicationDeletionOptions
 // application has never been submitted to case management. There is no backup copy: a restore
 // comes from the CDP backup.
 //
-// Group: live (not Withdrawn) applications are grouped on organisationId, organisationName,
+// Group: live (not Withdrawn or Rejected) applications are grouped on organisationId, organisationName,
 // registrationId, materialType and year. Records with different registration references still
 // group. A record with organisationId, organisationName or registrationId null or empty is not
 // grouped (counted as ungrouped-missing-key). Groups of one are not duplicates.
@@ -135,9 +135,9 @@ public class DuplicateApplicationDeletionMigration(
     private static FilterDefinitionBuilder<AccreditationApplicationModel> Filters =>
         Builders<AccreditationApplicationModel>.Filter;
 
-    // Live: not Withdrawn.
+    // Live: not withdrawn or refused (RA-765).
     private static FilterDefinition<AccreditationApplicationModel> Live =>
-        Filters.Ne(a => a.ApplicationStatus, ApplicationStatus.Withdrawn);
+        Filters.Nin(a => a.ApplicationStatus, ApplicationStatusExtensions.NotLive);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
