@@ -100,7 +100,7 @@ public class HttpCaseWorkingApiAdapter(
 
     // RA-492: an in-year change request. Only called when AccreditationChanges:SubmitToCaseManagement is on, and
     // ManagementBe must register each work-item type the request holds (add-overseas-site, RA-682's
-    // update-overseas-site, RA-676's deaccredit-overseas-site) before that flag is switched on.
+    // update-overseas-site, RA-676's withdraw-overseas-site) before that flag is switched on.
     // RA-739: ManagementBe splits a submission into one work item per site, in one transaction, and answers
     // { submissionReference, workItems: [{ siteId, id, applicationReference }] }: each site's in-year change reference
     // (format: see "Application reference" in ManagementBe's docs/work-items.md) and the SUB reference they share.
@@ -261,14 +261,14 @@ public class HttpCaseWorkingApiAdapter(
     /// <summary>
     /// RA-767: the submission's work item type. A request holding any add is an add-ORS submission; one holding only
     /// updates (or withdrawals with updates) is an update-ORS submission. RA-676: one holding only withdrawals is a
-    /// deaccredit-ORS submission. Each site names its own type in the payload.
+    /// withdraw-ORS submission. Each site names its own type in the payload.
     /// </summary>
     internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest)
     {
         if (changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable))
             return AccreditationChangeRequest.AddOverseasSiteChangeType;
-        return changeRequest.Sites.TrueForAll(site => site.IsDeaccredit)
-            ? AccreditationChangeRequest.DeaccreditOverseasSiteChangeType
+        return changeRequest.Sites.TrueForAll(site => site.IsWithdrawal)
+            ? AccreditationChangeRequest.WithdrawOverseasSiteChangeType
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
@@ -321,7 +321,7 @@ public class HttpCaseWorkingApiAdapter(
         // defect, not something to send.
         // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
         // evidence or charge (ChargePence is 0, as for every item that isn't an add).
-        if (site.IsDeaccredit)
+        if (site.IsWithdrawal)
             return CaseManagementSiteFrom(
                 ors
                     ?? throw new InvalidOperationException(
@@ -1210,7 +1210,7 @@ public class HttpCaseWorkingApiAdapter(
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {
-        // RA-767: a change request site's own work item type (add-, update- or deaccredit-overseas-site). Absent for
+        // RA-767: a change request site's own work item type (add-, update- or withdraw-overseas-site). Absent for
         // re-accreditation.
         public string? TypeId { get; init; }
         public required int SiteId { get; init; }

@@ -197,14 +197,14 @@ public class ChangeRequestRulesTests
 
     private const string Add = AccreditationChangeRequest.AddOverseasSiteChangeType;
     private const string Update = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-    private const string Deaccredit = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
+    private const string Withdraw = AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
 
     [Theory]
-    [InlineData(Deaccredit, Deaccredit)]
-    [InlineData(Update, Deaccredit, Update)]
+    [InlineData(Withdraw, Withdraw)]
+    [InlineData(Update, Withdraw, Update)]
     [InlineData(Update, Update, Update)]
-    [InlineData(Add, Add, Deaccredit, Update)]
-    [InlineData(Add, Add, Deaccredit)]
+    [InlineData(Add, Add, Withdraw, Update)]
+    [InlineData(Add, Add, Withdraw)]
     public void RequestChangeType_FollowsTheItems(string expected, params string[] items)
     {
         ChangeRequestRules.RequestChangeType(RequestOf(items)).Should().Be(expected);
@@ -213,8 +213,8 @@ public class ChangeRequestRulesTests
     [Fact]
     public void RequestChangeType_ReopenedWithdrawalRequestThatGainedAnAddIsAnAdd()
     {
-        var request = RequestOf(Deaccredit, Add);
-        request.ChangeType = Deaccredit;
+        var request = RequestOf(Withdraw, Add);
+        request.ChangeType = Withdraw;
 
         ChangeRequestRules.RequestChangeType(request).Should().Be(Add);
     }
@@ -222,8 +222,8 @@ public class ChangeRequestRulesTests
     [Fact]
     public void IsChargeable_AWithdrawalIsFree()
     {
-        ChangeRequestRules.IsChargeable(Item(Deaccredit)).Should().BeFalse();
-        ChangeRequestRules.ChargeableSites(RequestOf(Deaccredit, Deaccredit)).Should().Be(0);
+        ChangeRequestRules.IsChargeable(Item(Withdraw)).Should().BeFalse();
+        ChangeRequestRules.ChargeableSites(RequestOf(Withdraw, Withdraw)).Should().Be(0);
     }
 
     [Fact]
@@ -233,9 +233,9 @@ public class ChangeRequestRulesTests
         accredited.Selected = true;
         var registered = Site(country: "France");
 
-        ChangeRequestRules.MissingFields(accredited, Item(Deaccredit)).Should().BeEmpty();
-        ChangeRequestRules.MissingFields(registered, Item(Deaccredit)).Should().Equal("withdrawSite");
-        ChangeRequestRules.MissingFields(null, Item(Deaccredit)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(accredited, Item(Withdraw)).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(registered, Item(Withdraw)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(null, Item(Withdraw)).Should().Equal("withdrawSite");
         ChangeRequestRules.MissingFieldMessages.Should().ContainKey("withdrawSite");
     }
 

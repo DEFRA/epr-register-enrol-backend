@@ -34,7 +34,7 @@ public class DevChangeRequestSeedService(
 {
     private const string Add = AccreditationChangeRequest.AddOverseasSiteChangeType;
     private const string Update = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-    private const string Deaccredit = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
+    private const string Withdraw = AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
     private const string Tonnage =AccreditationChangeRequest.UpgradeTonnageBandChangeType;
 
     private sealed record ItemSeed(
@@ -97,7 +97,7 @@ public class DevChangeRequestSeedService(
     // request, so the ids of the requests above don't move.
     private static readonly RequestSeed[] ExporterWithdrawalRequests =
     [
-        new(Deaccredit, 4, 20, [Ors("003", ChangeItemStatus.Rejected)]),
+        new(Withdraw, 4, 20, [Ors("003", ChangeItemStatus.Rejected)]),
     ];
 
     // RA-697: org 50021's, on DevExporterAccreditationSeedService's registered ORS records.

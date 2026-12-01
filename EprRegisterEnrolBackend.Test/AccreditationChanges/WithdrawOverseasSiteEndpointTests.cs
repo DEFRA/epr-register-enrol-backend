@@ -15,10 +15,10 @@ namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 /// same request. Org 50025: ORSs 902501 (with interim sites), 902502 and 902503 are accredited; 902504 and 902505 are
 /// registered.
 /// </summary>
-public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
+public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
 {
     private const int Year = 2026;
-    private const string DeaccreditType = "deaccredit-overseas-site";
+    private const string WithdrawType = "withdraw-overseas-site";
     private const string UpdateType = "update-overseas-site";
     private static readonly string Org = DevExporterOrg.InYearUpdate.OrganisationId;
     private static readonly string AppId =
@@ -34,7 +34,7 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
     private readonly AccreditationApplicationModel _accreditation =
         DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, Year);
 
-    public DeaccreditOverseasSiteEndpointTests()
+    public WithdrawOverseasSiteEndpointTests()
     {
         _factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
         _factory.FakePersistence.Seed(_accreditation);
@@ -51,7 +51,7 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
         await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
 
     private Task<HttpResponseMessage> Withdraw(int siteId) =>
-        _client.PostAsJsonAsync(Sites, new { siteId, changeType = DeaccreditType }, Ct);
+        _client.PostAsJsonAsync(Sites, new { siteId, changeType = WithdrawType }, Ct);
 
     private Task<HttpResponseMessage> StartUpdate(int siteId) =>
         _client.PostAsJsonAsync(Sites, new { siteId, changeType = UpdateType }, Ct);
@@ -72,13 +72,13 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var view = await Json(response);
         var site = SiteIn(view, 902501);
-        site.GetProperty("changeType").GetString().Should().Be(DeaccreditType);
+        site.GetProperty("changeType").GetString().Should().Be(WithdrawType);
         site.GetProperty("status").GetString().Should().Be("InProgress");
         site.GetProperty("missingFields").GetArrayLength().Should().Be(0);
         site.GetProperty("isComplete").GetBoolean().Should().BeTrue();
         site.GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
         site.GetProperty("besEvidenceUploadAllowed").GetBoolean().Should().BeFalse();
-        view.GetProperty("changeType").GetString().Should().Be(DeaccreditType);
+        view.GetProperty("changeType").GetString().Should().Be(WithdrawType);
         view.GetProperty("charge").GetProperty("chargeableSites").GetInt32().Should().Be(0);
         view.GetProperty("charge").GetProperty("totalPence").GetInt32().Should().Be(0);
     }
@@ -112,7 +112,7 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
         (await Withdraw(902501)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await Withdraw(902502)).StatusCode.Should().Be(HttpStatusCode.Created);
         (await StartUpdate(902502)).StatusCode.Should().Be(HttpStatusCode.Conflict);
-        _factory.FakeChangeRequests.All.Single().Sites.Select(s => s.ChangeType).Should().Equal(UpdateType, DeaccreditType);
+        _factory.FakeChangeRequests.All.Single().Sites.Select(s => s.ChangeType).Should().Equal(UpdateType, WithdrawType);
     }
 
     [Fact]
@@ -142,7 +142,7 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var stored = _factory.FakeChangeRequests.All.Single();
         stored.Status.Should().Be(ChangeRequestStatus.Submitted);
-        stored.ChangeType.Should().Be(DeaccreditType);
+        stored.ChangeType.Should().Be(WithdrawType);
         stored.ChargePence.Should().Be(0);
         stored.PaymentReference.Should().BeNull();
         stored.Sites.Should().OnlyContain(s => s.ChargePence == 0 && s.Status == ChangeItemStatus.Submitted);
@@ -174,8 +174,8 @@ public sealed class DeaccreditOverseasSiteEndpointTests : IDisposable
         submitted.StatusCode.Should().Be(HttpStatusCode.OK);
         var stored = _factory.FakeChangeRequests.All.Single();
         stored.ChangeType.Should().Be("add-overseas-site");
-        stored.Sites.Single(s => s.IsDeaccredit).ChargePence.Should().Be(0);
-        stored.Sites.Single(s => !s.IsDeaccredit).ChargePence.Should().BeGreaterThan(0);
+        stored.Sites.Single(s => s.IsWithdrawal).ChargePence.Should().Be(0);
+        stored.Sites.Single(s => !s.IsWithdrawal).ChargePence.Should().BeGreaterThan(0);
     }
 
     [Fact]

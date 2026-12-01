@@ -455,11 +455,11 @@ public static class AccreditationChangeEndpoints
         if (InvalidChangeType(changeType) is { } invalid)
             return invalid;
         var isUpdate = changeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-        var isDeaccredit = changeType == AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
+        var isWithdrawal = changeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
 
         var site = ChangeRequestRules.FindSite(accreditation!, body.SiteId);
         // RA-676: a withdrawal, like an update, is of an approved ORS.
-        if (SiteStateProblem(site, isUpdate, isDeaccredit) is { } stateProblem)
+        if (SiteStateProblem(site, isUpdate, isWithdrawal) is { } stateProblem)
             return stateProblem;
 
         var requests = await services.Requests.ListAsync(
@@ -504,32 +504,32 @@ public static class AccreditationChangeEndpoints
         changeType
             is AccreditationChangeRequest.AddOverseasSiteChangeType
                 or AccreditationChangeRequest.UpdateOverseasSiteChangeType
-                or AccreditationChangeRequest.DeaccreditOverseasSiteChangeType
+                or AccreditationChangeRequest.WithdrawOverseasSiteChangeType
             ? null
             : Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
                     [nameof(AddChangeRequestSiteRequest.ChangeType)] =
                     [
-                        $"ChangeType must be {AccreditationChangeRequest.AddOverseasSiteChangeType}, {AccreditationChangeRequest.UpdateOverseasSiteChangeType} or {AccreditationChangeRequest.DeaccreditOverseasSiteChangeType}.",
+                        $"ChangeType must be {AccreditationChangeRequest.AddOverseasSiteChangeType}, {AccreditationChangeRequest.UpdateOverseasSiteChangeType} or {AccreditationChangeRequest.WithdrawOverseasSiteChangeType}.",
                     ],
                 }
             );
 
     // 404 for a site the GET view does not list (unknown, or never registered), so a client
     // cannot tell the two apart; 409 for a listed site that cannot be added in its state.
-    private static IResult? SiteStateProblem(OverseasSiteModel? site, bool isUpdate, bool isDeaccredit)
+    private static IResult? SiteStateProblem(OverseasSiteModel? site, bool isUpdate, bool isWithdrawal)
     {
         var status = site is null ? null : ChangeRequestRules.AccreditationStatus(site);
         if (status is null)
             return Results.NotFound();
         var accredited = status == SiteAccreditationStatus.Accredited;
-        var needsApproved = isUpdate || isDeaccredit;
+        var needsApproved = isUpdate || isWithdrawal;
         if (!needsApproved && accredited)
             return Results.Conflict("This overseas site is already approved.");
         if (isUpdate && !accredited)
             return Results.Conflict("Only an approved overseas site's details can be changed.");
-        if (isDeaccredit && !accredited)
+        if (isWithdrawal && !accredited)
             return Results.Conflict("Only an approved overseas site can be withdrawn.");
         return null;
     }
@@ -630,7 +630,7 @@ public static class AccreditationChangeEndpoints
         if (draft.IsFixed(requestSite))
             return Results.Conflict(ItemFixedMessage);
         // RA-676: a withdrawal holds no answers or details; the only thing to do with it is remove it from the request.
-        if (requestSite.IsDeaccredit)
+        if (requestSite.IsWithdrawal)
             return Results.Conflict("A withdrawal has nothing to change. Remove it from the request instead.");
         if (requestSite.IsUpdate)
             return await PatchUpdateAsync(body, requestSite, draft, accreditation!, services);
@@ -930,7 +930,7 @@ public static class AccreditationChangeEndpoints
         if (draft.IsFixed(requestSite))
             return Results.Conflict(ItemFixedMessage);
         // RA-676: a withdrawal takes no evidence.
-        if (requestSite.IsDeaccredit)
+        if (requestSite.IsWithdrawal)
             return Results.UnprocessableEntity("A withdrawal does not take evidence of broadly equivalent standards.");
 
         // 422, as the other request rules here: a site inside the EU or OECD, or whose conditions

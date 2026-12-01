@@ -9,7 +9,7 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
-/// RA-676: grants a deaccredit-overseas-site change request item: the accredited ORS is withdrawn from the accreditation
+/// RA-676: grants a withdraw-overseas-site change request item: the accredited ORS is withdrawn from the accreditation
 /// as of the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
 /// selected and holds that date as its <c>validTo</c> (its answers and BES evidence stay, so the ORS can be added again);
 /// its interim sites are withdrawn, under this ORS only. In the domain model the Accreditation is written in a new

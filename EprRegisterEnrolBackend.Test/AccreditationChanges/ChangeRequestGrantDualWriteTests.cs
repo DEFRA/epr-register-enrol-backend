@@ -943,7 +943,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var inserted = await Requests.InsertAsync(
             new AccreditationChangeRequest
             {
-                ChangeType = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+                ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
                 OrganisationId = OrganisationId,
                 ApplicationId = accreditation.Id.ToString(),
                 RegistrationId = ReExRegistrationId,
@@ -955,7 +955,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
                 [
                     new ChangeRequestSite
                     {
-                        ChangeType = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+                        ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
                         SiteId = 1,
                         OrsId = UpdatedOrsId,
                         SiteName = site.SiteName,

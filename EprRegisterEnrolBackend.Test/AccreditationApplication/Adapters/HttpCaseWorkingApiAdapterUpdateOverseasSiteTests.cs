@@ -141,7 +141,7 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         var ors = ChangeRequestRules.FindSite(Accreditation, siteId)!;
         return new ChangeRequestSite
         {
-            ChangeType = AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+            ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
             SiteId = siteId,
             OrsId = orsId,
             SiteName = ors.SiteName,
@@ -149,10 +149,10 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         };
     }
 
-    // RA-676: a withdrawal-only request is one free deaccredit submission; each site is sent as the ORS stands, with its
+    // RA-676: a withdrawal-only request is one free withdraw-ORS submission; each site is sent as the ORS stands, with its
     // interim sites, and nothing else.
     [Fact]
-    public async Task A_withdrawal_only_request_is_one_free_deaccredit_submission_with_the_ORS_and_its_interim_sites()
+    public async Task A_withdrawal_only_request_is_one_free_withdraw_submission_with_the_ORS_and_its_interim_sites()
     {
         var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0020", (902501, "IYC-ORS-2026-00020"))));
         var request = Request(Withdrawal(902501, "001"));
@@ -160,15 +160,15 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
 
         var result = await AdapterFor(handler).SubmitChangeRequestAsync(request, Accreditation, Ct);
 
-        AdapterSubmissionTypeId(request).Should().Be("deaccredit-overseas-site");
+        AdapterSubmissionTypeId(request).Should().Be("withdraw-overseas-site");
         var body = handler.Bodies.Should().ContainSingle().Subject;
-        body["typeId"]!.GetValue<string>().Should().Be("deaccredit-overseas-site");
+        body["typeId"]!.GetValue<string>().Should().Be("withdraw-overseas-site");
         var payload = body["payload"]!.AsObject();
         payload["operatorRequestId"]!.GetValue<string>().Should().Be(request.RequestId);
         payload.ContainsKey("paymentReference").Should().BeFalse();
         payload["chargePence"]!.GetValue<int>().Should().Be(0);
         var site = payload["sites"]![0]!;
-        site["typeId"]!.GetValue<string>().Should().Be("deaccredit-overseas-site");
+        site["typeId"]!.GetValue<string>().Should().Be("withdraw-overseas-site");
         site["orsId"]!.GetValue<string>().Should().Be("001");
         site["siteName"]!.GetValue<string>().Should().Be(ors.SiteName);
         site["chargePence"]!.GetValue<int>().Should().Be(0);
@@ -201,7 +201,7 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         var sites = handler.Bodies.Single()["payload"]!["sites"]!.AsArray();
         sites.Select(s => (s!["orsId"]!.GetValue<string>(), s["typeId"]!.GetValue<string>(), s["chargePence"]!.GetValue<int>()))
             .Should()
-            .Equal(("004", "add-overseas-site", 32800), ("001", "deaccredit-overseas-site", 0));
+            .Equal(("004", "add-overseas-site", 32800), ("001", "withdraw-overseas-site", 0));
     }
 
     [Fact]

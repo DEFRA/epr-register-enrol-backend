@@ -84,7 +84,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .BeEquivalentTo(
                 AccreditationChangeRequest.AddOverseasSiteChangeType,
                 AccreditationChangeRequest.UpdateOverseasSiteChangeType,
-                AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+                AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
                 AccreditationChangeRequest.UpgradeTonnageBandChangeType
             );
         items.Select(i => i.ItemId).Should().OnlyHaveUniqueItems();
@@ -193,7 +193,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             var accreditedTypes = new[]
             {
                 AccreditationChangeRequest.UpdateOverseasSiteChangeType,
-                AccreditationChangeRequest.DeaccreditOverseasSiteChangeType,
+                AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
             };
             if (site.Selected)
                 item.ChangeType.Should().BeOneOf(accreditedTypes);

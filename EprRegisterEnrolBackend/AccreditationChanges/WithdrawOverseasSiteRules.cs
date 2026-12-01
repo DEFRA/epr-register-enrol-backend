@@ -3,12 +3,12 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
-/// RA-676 rules for a deaccredit-overseas-site item, which withdraws an accredited ORS, with its interim sites, from the
-/// accreditation. Operators see "Withdraw"; the code says deaccredit because "Withdrawn" already means a cancelled item.
+/// RA-676 rules for a withdraw-overseas-site item, which withdraws an accredited ORS, with its interim sites, from the
+/// accreditation. Not the "Withdrawn" item status, which means a cancelled item.
 /// The item holds no answers, evidence or charge, so the only thing it can be missing is an ORS still accredited. The
 /// rules every item shares (charging, grouping, the view) stay in <see cref="ChangeRequestRules"/>.
 /// </summary>
-public static class DeaccreditOverseasSiteRules
+public static class WithdrawOverseasSiteRules
 {
     /// <summary>The key a withdrawal is reported under when its ORS is no longer accredited.</summary>
     public const string NotAccredited = "withdrawSite";

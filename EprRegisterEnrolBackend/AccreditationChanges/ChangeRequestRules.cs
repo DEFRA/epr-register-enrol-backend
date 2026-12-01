@@ -34,7 +34,7 @@ public static class ChangeRequestRules
             [Site] =
                 "This overseas reprocessing site is no longer approved, so its details can't be changed. "
                 + "Remove it from the request.",
-            [DeaccreditOverseasSiteRules.NotAccredited] = DeaccreditOverseasSiteRules.NotAccreditedMessage,
+            [WithdrawOverseasSiteRules.NotAccredited] = WithdrawOverseasSiteRules.NotAccreditedMessage,
         };
 
     /// <summary>
@@ -215,14 +215,14 @@ public static class ChangeRequestRules
             return request.ChangeType;
         // RA-676: a request holding only withdrawals is a withdrawal; one holding only withdrawals and updates is an
         // update. Neither is charged.
-        if (request.Sites.All(s => s.IsDeaccredit))
-            return AccreditationChangeRequest.DeaccreditOverseasSiteChangeType;
-        if (request.Sites.All(s => s.IsUpdate || s.IsDeaccredit))
+        if (request.Sites.All(s => s.IsWithdrawal))
+            return AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+        if (request.Sites.All(s => s.IsUpdate || s.IsWithdrawal))
             return AccreditationChangeRequest.UpdateOverseasSiteChangeType;
         // A request without adds that was reopened and then had an ORS added is an add-ORS request now.
         return request.ChangeType
             is AccreditationChangeRequest.UpdateOverseasSiteChangeType
-                or AccreditationChangeRequest.DeaccreditOverseasSiteChangeType
+                or AccreditationChangeRequest.WithdrawOverseasSiteChangeType
             ? AccreditationChangeRequest.AddOverseasSiteChangeType
             : request.ChangeType;
     }
@@ -231,8 +231,8 @@ public static class ChangeRequestRules
     {
         if (requestSite.IsUpdate)
             return UpdateOverseasSiteRules.MissingFields(site, requestSite);
-        if (requestSite.IsDeaccredit)
-            return DeaccreditOverseasSiteRules.MissingFields(site);
+        if (requestSite.IsWithdrawal)
+            return WithdrawOverseasSiteRules.MissingFields(site);
 
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -332,7 +332,7 @@ public static class ChangeRequestRules
                     requestSite.Answers,
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
-                    !requestSite.IsUpdate && !requestSite.IsDeaccredit && IsBesEvidenceRequired(site, effective),
+                    !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective),
                     requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
@@ -345,7 +345,7 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                    !requestSite.IsDeaccredit && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
+                    !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site)
                 );
             })

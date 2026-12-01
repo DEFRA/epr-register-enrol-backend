@@ -57,7 +57,7 @@ internal static class ChangeRequestGrant
             );
 
         // RA-676: a withdrawal is granted by ChangeRequestDeaccreditGrant, from the date the caseworker entered.
-        if (item.IsDeaccredit)
+        if (item.IsWithdrawal)
             return await ChangeRequestDeaccreditGrant.ApplyAsync(
                 changeRequest,
                 item,
