@@ -29,7 +29,7 @@ public static class PaymentEndpoints
     private const string InProgress = "A payment for this request is already in progress.";
     private const string CouldNotStart = "The payment could not be started. Try again.";
     private const string PayingByBankTransfer =
-        "Your regulator has started recording a bank transfer for this request, so the rest must be paid by bank transfer too.";
+        "Your regulator is recording your bank transfer for this request, so it cannot be paid by card.";
     private const string CannotConfirm = "The status of an earlier payment cannot be confirmed right now. Try again later.";
 
     // Problem titles the frontend tells apart.

@@ -1,3 +1,6 @@
+using EprRegisterEnrolBackend.Utils.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace EprRegisterEnrolBackend.Payments;
 
 public static class PaymentServiceCollectionExtensions
@@ -31,7 +34,12 @@ public static class PaymentServiceCollectionExtensions
         services.AddSingleton<IPaymentPersistence, PaymentPersistence>();
         services.AddScoped<PaymentLifecycle>();
         services.AddScoped<OfflinePaymentRecorder>();
-        services.AddHttpClient<IGovPayClient, GovPayClient>(client => client.Timeout = TimeSpan.FromSeconds(15));
+        // GOV.UK Pay is on the internet, so in CDP it is reached through the platform's outbound proxy (HTTP_PROXY);
+        // with none set, as locally, it is called directly.
+        services.TryAddTransient<ProxyHttpMessageHandler>();
+        services
+            .AddHttpClient<IGovPayClient, GovPayClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();
         return services;
     }
 }
