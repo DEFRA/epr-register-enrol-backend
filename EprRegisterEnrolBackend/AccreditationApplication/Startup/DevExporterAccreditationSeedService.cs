@@ -11,8 +11,9 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 
 // RA-425: local manual testing and the fe-tests stack only. Gives each dedicated exporter
-// (DevExporterOrg: stub orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697 and 50026 to 50029 for RA-765, Plastic) an Approved accreditation for
-// the current calendar year, and its registration an Approved current version in the domain model,
+// (DevExporterOrg: stub orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and
+// 50026 to 50029 for RA-765, Plastic) its DevExporterOrg.Applications (by default one Approved for the
+// current year), and its registration an Approved current version in the domain model,
 // so the frontend's material dashboard, manage page and overseas-sites page show content. Development-only, registered with DevSeedData:Enabled
 // (the local compose stack, alongside the RA-690 Delta Green seeds) or with ConfigKey alone (the
 // fe-tests stack, whose other specs must not see the Delta Green data).
