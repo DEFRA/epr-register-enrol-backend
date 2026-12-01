@@ -740,6 +740,21 @@ public class FakeOrganisationPersistence
                     [.. Enumerable.Range(902701, 17).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
                 )
             );
+            // RA-600: registered ORSs to run the payment journeys again and again.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.PaymentJourneys,
+                    [.. Enumerable.Range(902801, 21).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                )
+            );
+            // RA-600: one org per manual payment test scenario.
+            foreach (var scenario in DevExporterOrg.PaymentScenarios)
+                _store.Add(
+                    DevExporterOrganisation(
+                        scenario.Org,
+                        [.. scenario.SiteIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                    )
+                );
         }
 
         // RA-512: perftest fixtures, generated (not hand-written) because 200

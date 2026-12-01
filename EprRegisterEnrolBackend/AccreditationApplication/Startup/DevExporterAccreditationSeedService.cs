@@ -59,7 +59,7 @@ public class DevExporterAccreditationSeedService(
 
     // Each dedicated exporter's ORSs, by the year they are accredited from.
     private static readonly Dictionary<DevExporterOrg, Func<int, List<OverseasSiteModel>>> SitesFor =
-        new()
+        new Dictionary<DevExporterOrg, Func<int, List<OverseasSiteModel>>>
         {
             [DevExporterOrg.Manage] = OverseasSites,
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
@@ -67,7 +67,25 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
-        };
+            [DevExporterOrg.PaymentJourneys] = PaymentJourneysOverseasSites,
+        }
+            .Concat(
+                DevExporterOrg.PaymentScenarios.Select(scenario =>
+                    KeyValuePair.Create<DevExporterOrg, Func<int, List<OverseasSiteModel>>>(
+                        scenario.Org,
+                        year =>
+                            ManyRegisteredSites(
+                                year,
+                                scenario.FirstSiteId,
+                                scenario.Accredited + scenario.Registered,
+                                "Test Site",
+                                "Test Estate",
+                                scenario.Accredited
+                            )
+                    )
+                )
+            )
+            .ToDictionary();
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
@@ -642,24 +660,39 @@ public class DevExporterAccreditationSeedService(
 
     // RA-834 spike (org 50027): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
     // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9027xx.
-    internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year)
+    internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
+        ManyRegisteredSites(year, 902700, 17, "Over Limit Site", "Dock Estate");
+
+    // RA-600 (org 50028): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9028xx.
+    internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
+        ManyRegisteredSites(year, 902800, 21, "Journey Site", "Wharf Estate");
+
+    // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
+    private static List<OverseasSiteModel> ManyRegisteredSites(
+        int year,
+        int firstSiteId,
+        int count,
+        string namePrefix,
+        string estate,
+        int accredited = 1
+    )
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
         string[] countries = ["France", "Germany", "Spain", "Italy", "Netherlands", "Belgium", "Poland", "Portugal"];
         var models = Enumerable
-            .Range(1, 17)
+            .Range(1, count)
             .Select(i =>
             {
                 var country = countries[(i - 1) % countries.Length];
-                var siteId = 902700 + i;
+                var siteId = firstSiteId + i;
                 return InYearChangeOrs(
                     Ors(
                         siteId,
                         i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
-                        $"Over Limit Site {i:D2} ({country})",
-                        $"{siteId} Dock Estate",
+                        $"{namePrefix} {i:D2} ({country})",
+                        $"{siteId} {estate}",
                         country,
-                        i == 1 ? accreditedFrom : null,
+                        i <= accredited ? accreditedFrom : null,
                         []
                     ),
                     isEu: true,

@@ -157,6 +157,55 @@ internal sealed class DevExporterOrg
         Postcode = "RM18 7AA",
     };
 
+    /// <summary>
+    /// RA-600: an Approved exporter with twenty registered ORSs, so card and bank transfer journeys (declined,
+    /// cancelled, failed, paid) can be run again and again without freeing sites in Case Management.
+    /// </summary>
+    internal static readonly DevExporterOrg PaymentJourneys = new()
+    {
+        OrgId = 50028,
+        Name = "Payment Journeys Exports Ltd",
+        TradingName = "Payment Journeys Exports",
+        Email = "info@paymentjourneysexports.co.uk",
+        CompaniesHouseNumber = "12345028",
+        AddressLine1 = "28 Wharf Road",
+        Town = "Ipswich",
+        Postcode = "IP3 0AA",
+    };
+
+    /// <summary>
+    /// RA-600: manual test orgs, one per payment scenario, each named for its scenario. <c>Accredited</c> ORSs can be
+    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9035xx.
+    /// </summary>
+    internal static readonly IReadOnlyList<PaymentScenario> PaymentScenarios =
+    [
+        new(Scenario(50030, "Pay Test A One Paid Card Ltd"), Accredited: 1, Registered: 1),
+        new(Scenario(50031, "Pay Test B One Paid Bank Ltd"), Accredited: 1, Registered: 1),
+        new(Scenario(50032, "Pay Test C One Free Ltd"), Accredited: 1, Registered: 0),
+        new(Scenario(50033, "Pay Test D Mixed Card Ltd"), Accredited: 3, Registered: 5),
+        new(Scenario(50034, "Pay Test E Mixed Bank Ltd"), Accredited: 3, Registered: 5),
+        new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 20),
+    ];
+
+    internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered)
+    {
+        internal int FirstSiteId => 900000 + ((Org.OrgId - 50000) * 100);
+        internal IEnumerable<int> SiteIds => Enumerable.Range(FirstSiteId + 1, Accredited + Registered);
+    }
+
+    private static DevExporterOrg Scenario(int orgId, string name) =>
+        new()
+        {
+            OrgId = orgId,
+            Name = name,
+            TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
+            Email = $"info@paytest{orgId}.co.uk",
+            CompaniesHouseNumber = $"123{orgId}",
+            AddressLine1 = $"{orgId - 50000} Test Street",
+            Town = "Reading",
+            Postcode = "RG1 1AA",
+        };
+
     internal static readonly IReadOnlyList<DevExporterOrg> All =
     [
         Manage,
@@ -167,6 +216,8 @@ internal sealed class DevExporterOrg
         InYearUpdate,
         InYearMixed,
         OverCardLimit,
+        PaymentJourneys,
+        .. PaymentScenarios.Select(s => s.Org),
     ];
 
     private DevExporterOrg() { }
