@@ -15,6 +15,8 @@ public static class OfflinePaymentRecorder
         AccreditationChangeRequest request,
         Guid workItemId,
         DateOnly paymentDate,
+        string? recordedById,
+        string? recordedByName,
         ILogger logger,
         CancellationToken cancellationToken
     )
@@ -82,6 +84,8 @@ public static class OfflinePaymentRecorder
             {
                 Channel = "BankTransfer",
                 ReceivedDate = paidAt,
+                RecordedBy = recordedById,
+                RecordedByName = recordedByName,
                 RecordedVia = "RegulatorFrontend",
                 DulyMadeAt = now,
             },
@@ -94,6 +98,7 @@ public static class OfflinePaymentRecorder
                     Status = PaymentStatus.Received,
                 },
             ],
+            InitiatedBy = recordedById,
             CreatedAt = now,
             UpdatedAt = now,
         };

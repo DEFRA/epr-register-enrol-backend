@@ -16,6 +16,18 @@ public interface IPaymentPersistence
 
     /// <summary>Replaces the payment if its version hasn't moved since the read; false otherwise.</summary>
     Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default);
+
+    /// <summary>RA-834: the admin search: a page of payments matching <paramref name="filter"/>, newest first.</summary>
+    Task<(List<PaymentRecord> Items, long Total)> PageAsync(
+        FilterDefinition<PaymentRecord> filter,
+        long skip,
+        int limit,
+        TimeSpan? maxTime,
+        CancellationToken ct = default
+    );
+
+    /// <summary>RA-834: one payment as stored, for the admin detail view.</summary>
+    Task<BsonDocument?> GetStoredAsync(string paymentId, TimeSpan? maxTime, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -103,11 +115,41 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
         return false;
     }
 
+    public async Task<(List<PaymentRecord> Items, long Total)> PageAsync(
+        FilterDefinition<PaymentRecord> filter,
+        long skip,
+        int limit,
+        TimeSpan? maxTime,
+        CancellationToken ct = default
+    )
+    {
+        var total = await Collection.CountDocumentsAsync(filter, new CountOptions { MaxTime = maxTime }, ct);
+        var items = await Collection
+            .Find(filter, new FindOptions { MaxTime = maxTime })
+            .SortByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.Id)
+            .Skip((int)skip)
+            .Limit(limit)
+            .ToListAsync(ct);
+        return (items, total);
+    }
+
+    public async Task<BsonDocument?> GetStoredAsync(string paymentId, TimeSpan? maxTime, CancellationToken ct = default) =>
+        await Collection
+            .Database.GetCollection<BsonDocument>(CollectionName)
+            .Find(Builders<BsonDocument>.Filter.Eq("paymentId", paymentId), new FindOptions { MaxTime = maxTime })
+            .FirstOrDefaultAsync(ct);
+
     protected override List<CreateIndexModel<PaymentRecord>> DefineIndexes(
         IndexKeysDefinitionBuilder<PaymentRecord> builder
     ) =>
         [
             new(builder.Ascending(p => p.PaymentId), new CreateIndexOptions { Name = "by_payment_id", Unique = true }),
+            // RA-834: the admin listing, newest first.
+            new(
+                builder.Descending(p => p.CreatedAt).Descending(p => p.Id),
+                new CreateIndexOptions { Name = "by_newest_first" }
+            ),
             new(
                 builder.Ascending("govUkPay.paymentId"),
                 new CreateIndexOptions<PaymentRecord>

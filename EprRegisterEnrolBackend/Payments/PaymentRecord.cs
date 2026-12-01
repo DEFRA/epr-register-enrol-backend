@@ -141,6 +141,7 @@ public class OfflinePaymentDetails
     public DateTime ReceivedDate { get; set; }
     public string? Comments { get; set; }
     public string? RecordedBy { get; set; }
+    public string? RecordedByName { get; set; }
     public string? RecordedVia { get; set; }
     public DateTime DulyMadeAt { get; set; }
 }

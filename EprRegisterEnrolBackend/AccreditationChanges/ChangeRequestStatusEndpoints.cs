@@ -141,6 +141,8 @@ public static class ChangeRequestStatusEndpoints
                         known,
                         workItemId,
                         paymentDate,
+                        request.PaymentRecordedById,
+                        request.PaymentRecordedByName,
                         logger,
                         CancellationToken.None
                     );
