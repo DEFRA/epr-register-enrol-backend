@@ -55,6 +55,12 @@ public enum ChangeReason
     AccreditationNumberAdded,
 
     /// <summary>
+    /// RA-785: an Accreditation issued the wrong number was given the right one by the accreditation number correction.
+    /// The details hold <c>from</c>, <c>to</c> and the ticket as <c>reason</c>.
+    /// </summary>
+    AccreditationNumberCorrected,
+
+    /// <summary>
     /// An Application version written before the model held createdAt
     /// was given it from the legacy document (RA-706).
     /// </summary>
