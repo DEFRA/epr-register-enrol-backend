@@ -16,9 +16,6 @@ public static class AccreditationApiMapper
 {
     private const string Approved = "approved";
 
-    public static AccreditationSummaryDto ToSummary(AccreditationApplicationModel application) =>
-        Summary(application, StatusHistory(application));
-
     // RA-647: a record that cannot be addressed by its business references (organisation number,
     // registration number, accreditation number) cannot honour the contract, so it is dropped from
     // the response and logged, and the rest of the page is still served. The persistence query
@@ -49,13 +46,14 @@ public static class AccreditationApiMapper
         return summaries;
     }
 
-    // RA-802: the summary plus the overseas sites, built by the code the single-accreditation
-    // response uses, so the two cannot drift apart.
+    // RA-802, RA-831: the summary plus the status timeline and the overseas sites, built by the code
+    // the single-accreditation response uses, so the two cannot drift apart.
     private static AccreditationSearchItemDto ToSearchItem(
         AccreditationApplicationModel application
     )
     {
-        var summary = ToSummary(application);
+        var history = StatusHistory(application);
+        var summary = Summary(application, history);
         return new AccreditationSearchItemDto
         {
             OrganisationNumber = summary.OrganisationNumber,
@@ -67,6 +65,7 @@ public static class AccreditationApiMapper
             WasteProcessingType = summary.WasteProcessingType,
             LatestStatus = summary.LatestStatus,
             TonnageBand = summary.TonnageBand,
+            StatusTimeline = StatusTimelineBuilder.Build(history),
             OverseasSites = OverseasSitesFor(application),
         };
     }
