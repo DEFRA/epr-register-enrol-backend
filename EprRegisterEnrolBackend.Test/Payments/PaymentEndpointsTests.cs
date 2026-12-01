@@ -1,0 +1,651 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DevSeed;
+using EprRegisterEnrolBackend.Payments;
+using EprRegisterEnrolBackend.Test.AccreditationChanges;
+using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+
+namespace EprRegisterEnrolBackend.Test.Payments;
+
+// RA-600: paying for a submitted in-year change by card through GOV.UK Pay (a fake here), returning from it, and the
+// payment status the operator's pages read. Org 50019's seeded accreditation, with requests seeded straight into the
+// change-request store.
+public sealed class PaymentEndpointsTests : IDisposable
+{
+    private const int Year = 2026;
+    private static readonly string Org = DevExporterOrg.InYearChange.OrganisationId;
+    private static readonly string AppId = DevExporterAccreditationSeedService
+        .ApplicationIdFor(DevExporterOrg.InYearChange, Year)
+        .ToString();
+    private static readonly string Base = $"/api/v1/accreditation-changes/{Org}/{AppId}";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakePaymentPersistence _payments = new();
+    private readonly FakeGovPayClient _govPay = new();
+    private PaymentTestFactory? _factory;
+    private HttpClient? _client;
+
+    public void Dispose()
+    {
+        _client?.Dispose();
+        _factory?.Dispose();
+    }
+
+    private sealed class PaymentTestFactory(FakePaymentPersistence payments, FakeGovPayClient govPay, int cardLimitPence)
+        : AccreditationChangeTestFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("GovPay:FrontendBaseUrl", "http://frontend.test");
+            builder.UseSetting("GovPay:CardLimitPence", cardLimitPence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IPaymentPersistence>(payments);
+                services.AddSingleton<IGovPayClient>(govPay);
+            });
+        }
+    }
+
+    private HttpClient Client(Nation nation = Nation.England, int cardLimitPence = 500_000)
+    {
+        _factory = new PaymentTestFactory(_payments, _govPay, cardLimitPence);
+        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        accreditation.Nation = nation;
+        _factory.FakePersistence.Seed(accreditation);
+        _factory
+            .MockCaseWorkingAdapter.RecordCardPaymentAsync(
+                Arg.Any<Guid>(),
+                Arg.Any<CardPaymentNotice>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+        _client = _factory.CreateClient();
+        return _client;
+    }
+
+    private AccreditationChangeRequest Seed(params (int Charge, ChangeItemStatus Status)[] items) =>
+        Seed(ChangeRequestStatus.Submitted, items);
+
+    private AccreditationChangeRequest Seed(
+        ChangeRequestStatus status,
+        params (int Charge, ChangeItemStatus Status)[] items
+    )
+    {
+        var request = new AccreditationChangeRequest
+        {
+            OrganisationId = Org,
+            ApplicationId = AppId,
+            MaterialType = MaterialType.Plastic,
+            Year = Year,
+            Status = status,
+            PaymentReference = "PR/PK/EXP/50019",
+            Sites =
+            [
+                .. items.Select(
+                    (item, i) =>
+                        new ChangeRequestSite
+                        {
+                            SiteId = 901910 + i,
+                            OrsId = $"00{i + 5}",
+                            SiteName = $"Site {i + 1}",
+                            Status = item.Status,
+                            ChargePence = item.Charge,
+                            CaseManagementReference = $"IYC-ORS-2026-0000{i + 1}",
+                            CaseManagementWorkItemId = Guid.NewGuid(),
+                        }
+                ),
+            ],
+        };
+        request.SetSubmissionReferences(["SUB-2026-0001"]);
+        _factory!.FakeChangeRequests.Seed(request);
+        return request;
+    }
+
+    private static (int, ChangeItemStatus) Charged => (32800, ChangeItemStatus.Submitted);
+    private static (int, ChangeItemStatus) Free => (0, ChangeItemStatus.Submitted);
+
+    private PaymentRecord SeedPayment(
+        AccreditationChangeRequest request,
+        PaymentMethod method,
+        PaymentStatus status,
+        bool finished,
+        int itemCount = 1,
+        string? govUkPayId = "govpay-seeded"
+    )
+    {
+        var payment = new PaymentRecord
+        {
+            PaymentId = Guid.NewGuid().ToString(),
+            OrganisationId = Org,
+            Purpose = "OrsChange",
+            Regulator = new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
+            Applications =
+            [
+                .. request
+                    .Sites.Take(itemCount)
+                    .Select(s => new PaymentApplication
+                    {
+                        Legacy = new PaymentLegacyLink { RequestId = request.RequestId, ItemId = s.ItemId },
+                        ApplicationReference = s.CaseManagementReference,
+                        WorkItemId = s.CaseManagementWorkItemId,
+                        ChargePence = s.ChargePence ?? 0,
+                    }),
+            ],
+            AmountPence = 32800 * itemCount,
+            Method = method,
+            Status = status,
+            Finished = finished,
+            Paid = PaymentStatusRules.IsPaid(status),
+            GovUkPay =
+                method == PaymentMethod.GovUkPay
+                    ? new GovUkPayDetails { Account = "test", ReturnTokenHash = $"sha256:{Guid.NewGuid()}", PaymentId = govUkPayId }
+                    : null,
+            CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+            UpdatedAt = DateTime.UtcNow.AddMinutes(-5),
+        };
+        _payments.Seed(payment);
+        return payment;
+    }
+
+    private Task<HttpResponseMessage> Create(AccreditationChangeRequest request) =>
+        _client!.PostAsync($"{Base}/requests/{request.RequestId}/payments", null, Ct);
+
+    private static async Task<string?> ProblemTitle(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("title").GetString();
+
+    private string ReturnToken() => _govPay.Created[^1].ReturnUrl.Split('/')[^1];
+
+    // --- Creating a card payment (RA-719) ---
+
+    [Fact]
+    public async Task Create_starts_a_GOV_UK_Pay_payment_for_the_whole_charge_and_records_it()
+    {
+        Client();
+        var request = Seed(Charged, Charged, Free);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<PaymentEndpoints.CreatePaymentResponse>(Json, Ct);
+        body!.NextUrl.Should().Be(FakeGovPayClient.NextUrl);
+        var (amount, reference, description, returnUrl) = _govPay.Created.Single();
+        amount.Should().Be(65600);
+        reference.Should().Be("PR/PK/EXP/50019");
+        description.Should().Contain("add 2 new overseas reprocessing sites").And.Contain("£328 each");
+        returnUrl.Should().StartWith($"http://frontend.test/accreditation/manage-overseas-sites/{AppId}/payment/return/");
+
+        var payment = _payments.All.Single();
+        payment.Status.Should().Be(PaymentStatus.Created);
+        payment.Applications.Select(a => a.ApplicationReference)
+            .Should()
+            .Equal("IYC-ORS-2026-00001", "IYC-ORS-2026-00002");
+        payment.GovUkPay!.PaymentId.Should().Be("govpay1");
+        payment.GovUkPay.ReturnTokenHash.Should().Be(PaymentEndpoints.Hash(ReturnToken()));
+        payment.SubmissionReference.Should().Be("SUB-2026-0001");
+        payment.Attempt.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Create_is_404_for_a_request_that_is_not_submitted()
+    {
+        Client();
+        var request = Seed(ChangeRequestStatus.InProgress, Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client!.PostAsync($"{Base}/requests/unknown/payments", null, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Create_refuses_a_request_with_nothing_to_pay()
+    {
+        Client();
+        var request = Seed(Free, (32800, ChangeItemStatus.Rejected), (32800, ChangeItemStatus.Withdrawn));
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(Nation.Scotland)]
+    [InlineData(Nation.NorthernIreland)]
+    public async Task Create_refuses_a_regulator_GOV_UK_Pay_does_not_serve(Nation nation)
+    {
+        Client(nation);
+        var request = Seed(Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_charges_NRW_operators_too()
+    {
+        Client(Nation.Wales);
+        var request = Seed(Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _payments.All.Single().Regulator.Code.Should().Be("NRW");
+    }
+
+    [Fact]
+    public async Task Create_refuses_a_charge_over_the_configured_card_limit()
+    {
+        Client(cardLimitPence: 50000);
+        var request = Seed(Charged, Charged);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_refuses_a_request_already_paid()
+    {
+        Client();
+        var request = Seed(Charged, Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Succeeded, finished: true, itemCount: 2);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
+    }
+
+    [Fact]
+    public async Task Create_refuses_card_once_a_bank_transfer_is_being_recorded_for_part_of_it()
+    {
+        Client();
+        var request = Seed(Charged, Charged);
+        SeedPayment(request, PaymentMethod.Offline, PaymentStatus.Received, finished: true, govUkPayId: null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.PayingByBankTransferTitle);
+    }
+
+    [Fact]
+    public async Task Create_counts_an_item_duly_made_with_no_payment_record_as_paid()
+    {
+        Client();
+        var request = Seed((32800, ChangeItemStatus.DulyMade), Charged);
+
+        var response = await Create(request);
+
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.PayingByBankTransferTitle);
+    }
+
+    [Fact]
+    public async Task Create_refuses_while_an_earlier_attempt_is_still_in_progress_with_GOV_UK_Pay()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.InProgressTitle);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_refuses_when_GOV_UK_Pay_cannot_say_how_an_earlier_attempt_ended()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.GetThrows = new HttpRequestException("down");
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+    }
+
+    [Fact]
+    public async Task Create_refuses_when_GOV_UK_Pay_answers_an_error_about_an_earlier_attempt()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.GetHttpStatus = 500;
+
+        (await ProblemTitle(await Create(request))).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+    }
+
+    [Fact]
+    public async Task Create_finds_an_earlier_attempt_that_succeeded_records_it_and_tells_Case_Management()
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        var response = await Create(request);
+
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
+        var stored = _payments.All.Single(p => p.PaymentId == earlier.PaymentId);
+        stored.Status.Should().Be(PaymentStatus.Succeeded);
+        stored.Applications.Single().CaseManagementNotifiedAt.Should().NotBeNull();
+        await _factory!
+            .MockCaseWorkingAdapter.Received(1)
+            .RecordCardPaymentAsync(
+                request.Sites[0].CaseManagementWorkItemId!.Value,
+                Arg.Is<CardPaymentNotice>(n => n.AmountPence == 32800 && n.PaymentReference == null),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task Create_starts_a_new_attempt_after_one_that_failed()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("failed", "P0010", null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _payments.All.Should().HaveCount(2);
+        _payments.All.Single(p => p.Status == PaymentStatus.Declined).Finished.Should().BeTrue();
+        _payments.All.Single(p => p.Status == PaymentStatus.Created).Attempt.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Create_marks_the_attempt_an_error_when_GOV_UK_Pay_cannot_be_reached()
+    {
+        Client();
+        var request = Seed(Charged);
+        _govPay.CreateThrows = new HttpRequestException("down");
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var payment = _payments.All.Single();
+        payment.Status.Should().Be(PaymentStatus.Error);
+        payment.Finished.Should().BeTrue();
+        payment.Paid.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Create_marks_the_attempt_an_error_when_GOV_UK_Pay_refuses_it()
+    {
+        Client();
+        var request = Seed(Charged);
+        _govPay.CreateHttpStatus = 422;
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var payment = _payments.All.Single();
+        payment.Status.Should().Be(PaymentStatus.Error);
+        payment.History.Single().GovUkPay!.HttpStatus.Should().Be(422);
+    }
+
+    // --- Returning from GOV.UK Pay (RA-720) ---
+
+    private async Task<JsonElement> Return(string token)
+    {
+        var response = await _client!.GetAsync($"{Base}/payments/{token}", Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+    }
+
+    [Theory]
+    [InlineData("success", null, "Succeeded", true)]
+    [InlineData("failed", "P0010", "Declined", false)]
+    [InlineData("failed", "P0020", "Expired", false)]
+    [InlineData("failed", "P0030", "CancelledByUser", false)]
+    [InlineData("cancelled", "P0040", "CancelledByService", false)]
+    [InlineData("error", "P0050", "Error", false)]
+    [InlineData("started", null, "InProgress", false)]
+    public async Task Return_asks_GOV_UK_Pay_how_it_ended_and_records_it(
+        string state,
+        string? code,
+        string expected,
+        bool paid
+    )
+    {
+        Client();
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = (state, code, 32800);
+
+        var view = await Return(ReturnToken());
+
+        view.GetProperty("status").GetString().Should().Be(expected);
+        view.GetProperty("paid").GetBoolean().Should().Be(paid);
+        view.GetProperty("requestId").GetString().Should().Be(request.RequestId);
+        view.GetProperty("applications")[0].GetProperty("itemId").GetGuid().Should().Be(request.Sites[0].ItemId);
+        var stored = _payments.All.Single();
+        stored.Status.ToString().Should().Be(expected);
+        stored.GovUkPay!.LastResponse!.Contains("email").Should().BeFalse();
+        stored.History.Should().Contain(h => h.Source == PaymentHistorySources.Return);
+    }
+
+    [Fact]
+    public async Task Return_tells_Case_Management_about_each_work_item_once_paid()
+    {
+        Client();
+        var request = Seed(Charged, Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 65600);
+
+        await Return(ReturnToken());
+
+        foreach (var site in request.Sites)
+            await _factory!
+                .MockCaseWorkingAdapter.Received(1)
+                .RecordCardPaymentAsync(
+                    site.CaseManagementWorkItemId!.Value,
+                    Arg.Is<CardPaymentNotice>(n =>
+                        n.AmountPence == 32800 && n.TotalPaidPence == 65600 && n.PaymentReference == "PR/PK/EXP/50019"
+                    ),
+                    Arg.Any<CancellationToken>()
+                );
+        _payments.All.Single().Applications.Should().OnlyContain(a => a.CaseManagementNotifiedAt != null);
+    }
+
+    [Fact]
+    public async Task Return_tries_Case_Management_again_on_the_next_read_when_it_could_not_be_told()
+    {
+        Client();
+        _factory!
+            .MockCaseWorkingAdapter.RecordCardPaymentAsync(
+                Arg.Any<Guid>(),
+                Arg.Any<CardPaymentNotice>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(false, true);
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 32800);
+
+        await Return(ReturnToken());
+        _payments.All.Single().Applications[0].CaseManagementNotifiedAt.Should().BeNull();
+        await Return(ReturnToken());
+
+        _payments.All.Single().Applications[0].CaseManagementNotifiedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Return_never_counts_less_than_the_full_charge_as_paid()
+    {
+        Client();
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 100);
+
+        var view = await Return(ReturnToken());
+
+        view.GetProperty("status").GetString().Should().Be("Error");
+        view.GetProperty("paid").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Return_leaves_the_payment_as_it_was_when_GOV_UK_Pay_cannot_be_reached()
+    {
+        Client();
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.GetThrows = new TaskCanceledException();
+
+        var view = await Return(ReturnToken());
+
+        view.GetProperty("status").GetString().Should().Be("Created");
+    }
+
+    [Fact]
+    public async Task Return_is_404_for_an_unknown_token_or_another_organisation()
+    {
+        Client();
+        var request = Seed(Charged);
+        await Create(request);
+
+        (await _client!.GetAsync($"{Base}/payments/not-a-token", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.GetAsync($"/api/v1/accreditation-changes/50018/{AppId}/payments/{ReturnToken()}", Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+    }
+
+    // --- Payment status (RA-777) ---
+
+    private async Task<JsonElement> Status(AccreditationChangeRequest request, bool verify = false)
+    {
+        var response = await _client!.GetAsync(
+            $"{Base}/requests/{request.RequestId}/payment-status?verify={(verify ? "true" : "false")}",
+            Ct
+        );
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+    }
+
+    [Fact]
+    public async Task Status_of_an_unpaid_request_is_outstanding_with_its_items_and_the_card_limit()
+    {
+        Client(cardLimitPence: 400_000);
+        var request = Seed(Charged, Charged, Free);
+
+        var status = await Status(request);
+
+        status.GetProperty("state").GetString().Should().Be("Outstanding");
+        status.GetProperty("chargedPence").GetInt32().Should().Be(65600);
+        status.GetProperty("outstandingPence").GetInt32().Should().Be(65600);
+        status.GetProperty("cardLimitPence").GetInt32().Should().Be(400_000);
+        status.GetProperty("items").GetArrayLength().Should().Be(2);
+        status.GetProperty("cardPayment").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Status_of_a_free_request_is_not_charged()
+    {
+        Client();
+        var request = Seed(Free);
+
+        (await Status(request)).GetProperty("state").GetString().Should().Be("NotCharged");
+    }
+
+    [Fact]
+    public async Task Status_of_a_paid_request_is_paid_with_its_card_payment()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Succeeded, finished: true);
+
+        var status = await Status(request);
+
+        status.GetProperty("state").GetString().Should().Be("Paid");
+        status.GetProperty("items")[0].GetProperty("paidBy").GetString().Should().Be("GovUkPay");
+        status.GetProperty("cardPayment").GetProperty("paid").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Status_of_a_request_partly_paid_by_bank_transfer_is_paying_by_bank_transfer()
+    {
+        Client();
+        var request = Seed(Charged, Charged);
+        SeedPayment(request, PaymentMethod.Offline, PaymentStatus.Received, finished: true, govUkPayId: null);
+
+        var status = await Status(request);
+
+        status.GetProperty("state").GetString().Should().Be("PayingByBankTransfer");
+        status.GetProperty("paidPence").GetInt32().Should().Be(32800);
+        status.GetProperty("outstandingPence").GetInt32().Should().Be(32800);
+    }
+
+    [Fact]
+    public async Task Status_shows_an_open_attempt_in_progress_without_asking_GOV_UK_Pay()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.GetThrows = new InvalidOperationException("GOV.UK Pay should not be asked");
+
+        (await Status(request)).GetProperty("state").GetString().Should().Be("InProgress");
+    }
+
+    [Fact]
+    public async Task Status_with_verify_asks_GOV_UK_Pay_and_is_unknown_when_it_cannot()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.GetThrows = new HttpRequestException("down");
+
+        (await Status(request, verify: true)).GetProperty("state").GetString().Should().Be("Unknown");
+    }
+
+    [Fact]
+    public async Task Status_with_verify_records_an_attempt_that_has_since_succeeded()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        (await Status(request, verify: true)).GetProperty("state").GetString().Should().Be("Paid");
+    }
+
+    [Fact]
+    public async Task Status_is_404_for_a_request_that_is_not_submitted()
+    {
+        Client();
+
+        (await _client!.GetAsync($"{Base}/requests/unknown/payment-status", Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Statuses_lists_every_submitted_request()
+    {
+        Client();
+        var paid = Seed(Charged);
+        SeedPayment(paid, PaymentMethod.GovUkPay, PaymentStatus.Succeeded, finished: true);
+        Seed(Charged);
+        Seed(ChangeRequestStatus.InProgress, Charged);
+
+        var response = await _client!.GetAsync($"{Base}/payment-status", Ct);
+
+        var statuses = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        statuses.EnumerateArray().Select(s => s.GetProperty("state").GetString())
+            .Should()
+            .BeEquivalentTo(["Paid", "Outstanding"]);
+    }
+}

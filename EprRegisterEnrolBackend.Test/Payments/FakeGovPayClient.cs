@@ -1,0 +1,77 @@
+using System.Text.Json.Nodes;
+using EprRegisterEnrolBackend.Payments;
+
+namespace EprRegisterEnrolBackend.Test.Payments;
+
+// GOV.UK Pay for endpoint tests: answers as the real API does, or fails as a test tells it to.
+public sealed class FakeGovPayClient : IGovPayClient
+{
+    public const string NextUrl = "https://card.payments.service.gov.uk/secure/test";
+
+    public List<(int Amount, string Reference, string Description, string ReturnUrl)> Created { get; } = [];
+
+    // The state GET /v1/payments/{id} answers with, by GOV.UK Pay payment id; "created" when not set.
+    public Dictionary<string, (string Status, string? Code, int? Amount)> States { get; } = [];
+
+    public Exception? CreateThrows { get; set; }
+    public int? CreateHttpStatus { get; set; }
+    public Exception? GetThrows { get; set; }
+    public int? GetHttpStatus { get; set; }
+
+    private int _next;
+
+    public Task<GovPayResponse> CreatePaymentAsync(
+        int amountPence,
+        string reference,
+        string description,
+        string returnUrl,
+        CancellationToken ct
+    )
+    {
+        if (CreateThrows is not null)
+            throw CreateThrows;
+        Created.Add((amountPence, reference, description, returnUrl));
+        if (CreateHttpStatus is { } status)
+            return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = "P0900" }));
+        var id = $"govpay{++_next}";
+        return Task.FromResult(
+            new GovPayResponse(
+                201,
+                new JsonObject
+                {
+                    ["payment_id"] = id,
+                    ["amount"] = amountPence,
+                    ["created_date"] = "2026-12-01T10:00:00.000Z",
+                    ["state"] = new JsonObject { ["status"] = "created", ["finished"] = false },
+                    ["return_url"] = returnUrl,
+                    ["_links"] = new JsonObject { ["next_url"] = new JsonObject { ["href"] = NextUrl } },
+                }
+            )
+        );
+    }
+
+    public Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct)
+    {
+        if (GetThrows is not null)
+            throw GetThrows;
+        if (GetHttpStatus is { } status)
+            return Task.FromResult(new GovPayResponse(status, new JsonObject()));
+        var (state, code, amount) = States.GetValueOrDefault(paymentId, ("created", null, null));
+        var stateNode = new JsonObject { ["status"] = state, ["finished"] = state is not ("created" or "started" or "submitted") };
+        if (code is not null)
+            stateNode["code"] = code;
+        return Task.FromResult(
+            new GovPayResponse(
+                200,
+                new JsonObject
+                {
+                    ["payment_id"] = paymentId,
+                    ["amount"] = amount ?? 32800,
+                    ["email"] = "payer@example.com",
+                    ["card_details"] = new JsonObject { ["last_digits_card_number"] = "1111", ["cardholder_name"] = "A Payer" },
+                    ["state"] = stateNode,
+                }
+            )
+        );
+    }
+}
