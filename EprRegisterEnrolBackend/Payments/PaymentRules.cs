@@ -1,0 +1,61 @@
+using EprRegisterEnrolBackend.AccreditationChanges;
+
+namespace EprRegisterEnrolBackend.Payments;
+
+/// <summary>
+/// RA-777, RA-721: what a submitted request still owes. Shared by the card payment, which charges only that, and by
+/// the payment status the operator's pages show.
+/// </summary>
+public static class PaymentRules
+{
+    /// <summary>
+    /// The request's charged items that still need paying for: a charge, and neither refused nor withdrawn (an item
+    /// refused before it was paid for is never paid).
+    /// </summary>
+    public static List<ChangeRequestSite> ChargedItems(AccreditationChangeRequest request) =>
+        request
+            .Sites.Where(s =>
+                s.ChargePence is > 0
+                && s.Status is not (ChangeItemStatus.Rejected or ChangeItemStatus.Withdrawn or ChangeItemStatus.InProgress)
+            )
+            .ToList();
+
+    /// <summary>The paid payment that covers the item, if any.</summary>
+    public static PaymentRecord? PaidBy(ChangeRequestItem item, IEnumerable<PaymentRecord> payments) =>
+        payments
+            .Where(p => p.Paid && p.Applications.Exists(a => a.Legacy.ItemId == item.ItemId))
+            .OrderBy(p => p.PaidAt ?? p.CreatedAt)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Paid when a payment covers it, or once Case Management has duly made or granted it: duly making needs the
+    /// payment, and items duly made before payments were recorded have no payment record.
+    /// </summary>
+    public static bool IsItemPaid(ChangeRequestItem item, IEnumerable<PaymentRecord> payments) =>
+        item.Status is ChangeItemStatus.DulyMade or ChangeItemStatus.Approved || PaidBy(item, payments) is not null;
+
+    /// <summary>
+    /// RA-777: the request's payment state, for the operator's pages. Not a GOV.UK Pay status: it sums up every
+    /// payment for the request's items, card and bank transfer, which no single payment record says. NotCharged,
+    /// Paid, PayingByBankTransfer (the regulator has recorded a bank transfer for some items, so the rest are paid
+    /// that way too: a request is never part card, part bank transfer), Unknown (an open card attempt GOV.UK Pay
+    /// couldn't be asked about), InProgress (an open card attempt) or Outstanding.
+    /// </summary>
+    public static string State(
+        IReadOnlyCollection<PaymentEndpoints.ItemPaymentView> items,
+        IEnumerable<PaymentRecord> payments,
+        bool unknown
+    )
+    {
+        if (items.Count == 0)
+            return "NotCharged";
+        var paid = items.Count(i => i.Paid);
+        if (paid == items.Count)
+            return "Paid";
+        if (paid > 0)
+            return "PayingByBankTransfer";
+        if (unknown)
+            return "Unknown";
+        return payments.Any(p => !p.Finished) ? "InProgress" : "Outstanding";
+    }
+}

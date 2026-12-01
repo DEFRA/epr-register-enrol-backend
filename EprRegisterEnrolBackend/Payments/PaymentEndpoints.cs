@@ -28,6 +28,15 @@ public static class PaymentEndpoints
     private const string AlreadyPaid = "This request has already been paid.";
     private const string InProgress = "A payment for this request is already in progress.";
     private const string CouldNotStart = "The payment could not be started. Try again.";
+    private const string PayingByBankTransfer =
+        "Your regulator has started recording a bank transfer for this request, so the rest must be paid by bank transfer too.";
+    private const string CannotConfirm = "The status of an earlier payment cannot be confirmed right now. Try again later.";
+
+    // Problem titles the frontend tells apart.
+    internal const string AlreadyPaidTitle = "already-paid";
+    internal const string InProgressTitle = "payment-in-progress";
+    internal const string StatusUnknownTitle = "payment-status-unknown";
+    internal const string PayingByBankTransferTitle = "paying-by-bank-transfer";
 
     public static void UsePaymentEndpoints(this IEndpointRouteBuilder app)
     {
@@ -40,6 +49,8 @@ public static class PaymentEndpoints
 
         group.MapPost("requests/{requestId}/payments", CreatePayment);
         group.MapGet("payments/{token}", GetPayment);
+        group.MapGet("requests/{requestId}/payment-status", GetRequestPaymentStatus);
+        group.MapGet("payment-status", GetPaymentStatuses);
     }
 
     internal sealed record PaymentServices(
@@ -65,10 +76,16 @@ public static class PaymentEndpoints
         string RegulatorCode,
         DateTime? PaidAt,
         DateTime CreatedAt,
-        IReadOnlyList<PaymentApplicationView> Applications
+        IReadOnlyList<PaymentApplicationView> Applications,
+        string? RequestId
     );
 
-    public sealed record PaymentApplicationView(string? Label, string? ApplicationReference, int ChargePence);
+    public sealed record PaymentApplicationView(
+        string? Label,
+        string? ApplicationReference,
+        int ChargePence,
+        Guid ItemId
+    );
 
     private static async Task<IResult> CreatePayment(
         string organisationId,
@@ -96,36 +113,39 @@ public static class PaymentEndpoints
         if (request is null || request.Status != ChangeRequestStatus.Submitted)
             return Results.NotFound();
 
-        var charged = request.Sites.Where(s => s.ChargePence is > 0).ToList();
-        if (charged.Count == 0)
+        var allCharged = PaymentRules.ChargedItems(request);
+        if (allCharged.Count == 0)
             return Problem(NothingToPay, StatusCodes.Status409Conflict);
 
         if (RegulatorFor(accreditation!.Nation) is not { } regulator)
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity);
 
+        var previous = await PaymentsForAsync(allCharged, payments, ct);
+
+        // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
+        // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
+        foreach (var open in previous.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
+        {
+            if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
+                return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+            await NotifyCaseManagementAsync(open, payments);
+            if (!open.Finished)
+                return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
+        }
+
+        // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
+        // or by bank transfer once Case Management duly made it), no card payment is started: RA-721 AC04 when it
+        // is all paid, and the rest goes by bank transfer when the regulator has started recording one.
+        var paidItems = allCharged.Count(s => PaymentRules.IsItemPaid(s, previous));
+        if (paidItems == allCharged.Count)
+            return Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle);
+        if (paidItems > 0)
+            return Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle);
+        var charged = allCharged;
+
         var amount = charged.Sum(s => s.ChargePence!.Value);
         if (amount > config.CardLimitPence)
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity);
-
-        var previous = new List<PaymentRecord>();
-        foreach (var site in charged)
-            previous.AddRange(await payments.Payments.ListForItemAsync(site.ItemId, ct));
-        previous = previous.DistinctBy(p => p.PaymentId).ToList();
-        if (previous.Exists(p => p.Paid))
-            return Problem(AlreadyPaid, StatusCodes.Status409Conflict);
-
-        // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
-        foreach (var open in previous.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
-        {
-            await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct);
-            if (open.Paid)
-            {
-                await NotifyCaseManagementAsync(open, payments);
-                return Problem(AlreadyPaid, StatusCodes.Status409Conflict);
-            }
-            if (!open.Finished)
-                return Problem(InProgress, StatusCodes.Status409Conflict);
-        }
 
         var token = NewToken();
         var now = DateTime.UtcNow;
@@ -237,7 +257,8 @@ public static class PaymentEndpoints
 
     // Asks GOV.UK Pay for the payment's state and records it. A lost version check means someone else recorded
     // a newer state; it is read again rather than overwritten.
-    private static async Task RefreshAsync(
+    // True once GOV.UK Pay has answered and the answer is recorded; false when it could not be asked.
+    private static async Task<bool> RefreshAsync(
         PaymentRecord payment,
         string source,
         PaymentServices payments,
@@ -253,7 +274,7 @@ public static class PaymentEndpoints
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(ex, "GOV.UK Pay could not be reached to check payment {PaymentId}", payment.PaymentId);
-            return;
+            return false;
         }
         if (!response.IsSuccess)
         {
@@ -262,12 +283,13 @@ public static class PaymentEndpoints
                 response.HttpStatus,
                 payment.PaymentId
             );
-            return;
+            return false;
         }
 
         Apply(payment, response, source);
         if (!await payments.Payments.UpdateAsync(payment, CancellationToken.None))
             logger.LogWarning("Payment {PaymentId} changed while it was being checked", payment.PaymentId);
+        return true;
     }
 
     // RA-834: once GOV.UK Pay has confirmed the payment, each work item it covers is marked as paid by card in Case
@@ -396,6 +418,131 @@ public static class PaymentEndpoints
         return text.Length <= 255 ? text : text[..255];
     }
 
+    /// <summary>
+    /// RA-777: where a submitted request's charge stands. <c>State</c> is one of NotCharged, Outstanding,
+    /// InProgress, Paid or Unknown (an open card attempt GOV.UK Pay couldn't be asked about). <c>CardLimitPence</c>
+    /// is the configured card limit, so the frontend offers card by the same limit this service enforces.
+    /// </summary>
+    public sealed record RequestPaymentView(
+        string RequestId,
+        string? SubmissionReference,
+        string? PaymentReference,
+        string State,
+        int ChargedPence,
+        int PaidPence,
+        int OutstandingPence,
+        IReadOnlyList<ItemPaymentView> Items,
+        PaymentView? CardPayment,
+        int CardLimitPence
+    );
+
+    public sealed record ItemPaymentView(
+        Guid ItemId,
+        string? ApplicationReference,
+        string? Label,
+        int ChargePence,
+        bool Paid,
+        string? PaidBy
+    );
+
+    // RA-777 AC07: verify=true asks GOV.UK Pay about any open attempt first (the pay page); the dashboard leaves it
+    // false and shows an open attempt as in progress.
+    private static async Task<IResult> GetRequestPaymentStatus(
+        string organisationId,
+        string applicationId,
+        string requestId,
+        bool? verify,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments
+    )
+    {
+        var request = (
+            await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken)
+        ).FirstOrDefault(r => r.RequestId == requestId && r.Status == ChangeRequestStatus.Submitted);
+        if (request is null)
+            return Results.NotFound();
+        return Results.Ok(await RequestPaymentAsync(request, verify == true, payments, changes.CancellationToken));
+    }
+
+    private static async Task<IResult> GetPaymentStatuses(
+        string organisationId,
+        string applicationId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments
+    )
+    {
+        var requests = await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken);
+        var views = new List<RequestPaymentView>();
+        foreach (var request in requests.Where(r => r.Status == ChangeRequestStatus.Submitted))
+            views.Add(await RequestPaymentAsync(request, false, payments, changes.CancellationToken));
+        return Results.Ok(views);
+    }
+
+    private static async Task<RequestPaymentView> RequestPaymentAsync(
+        AccreditationChangeRequest request,
+        bool verify,
+        PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        var charged = PaymentRules.ChargedItems(request);
+        var records = await PaymentsForAsync(charged, payments, ct);
+        var unknown = false;
+        if (verify)
+            foreach (var open in records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null))
+            {
+                if (!await RefreshAsync(open, PaymentHistorySources.Recheck, payments, ct))
+                    unknown = true;
+                await NotifyCaseManagementAsync(open, payments);
+            }
+
+        var items = charged
+            .Select(s =>
+            {
+                var paidBy = PaymentRules.PaidBy(s, records);
+                return new ItemPaymentView(
+                    s.ItemId,
+                    s.CaseManagementReference,
+                    s.OrsId is null ? s.SiteName : $"{s.SiteName} ({s.OrsId})",
+                    s.ChargePence!.Value,
+                    PaymentRules.IsItemPaid(s, records),
+                    paidBy?.Method.ToString()
+                );
+            })
+            .ToList();
+        var chargedPence = items.Sum(i => i.ChargePence);
+        var paidPence = items.Where(i => i.Paid).Sum(i => i.ChargePence);
+        var state = PaymentRules.State(items, records, unknown);
+        var card = records
+            .Where(p => p.Paid && p.Method == PaymentMethod.GovUkPay)
+            .OrderByDescending(p => p.PaidAt)
+            .FirstOrDefault();
+        return new RequestPaymentView(
+            request.RequestId,
+            request.SubmissionReference,
+            request.PaymentReference,
+            state,
+            chargedPence,
+            paidPence,
+            chargedPence - paidPence,
+            items,
+            card is null ? null : ToView(card),
+            payments.Config.Value.CardLimitPence
+        );
+    }
+
+    private static async Task<List<PaymentRecord>> PaymentsForAsync(
+        IEnumerable<ChangeRequestItem> items,
+        PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        var records = new List<PaymentRecord>();
+        foreach (var item in items)
+            records.AddRange(await payments.Payments.ListForItemAsync(item.ItemId, ct));
+        return records.DistinctBy(p => p.PaymentId).ToList();
+    }
+
     private static PaymentView ToView(PaymentRecord p) =>
         new(
             p.PaymentId,
@@ -410,11 +557,15 @@ public static class PaymentEndpoints
             p.Regulator.Code,
             p.PaidAt,
             p.CreatedAt,
-            p.Applications.Select(a => new PaymentApplicationView(a.Label, a.ApplicationReference, a.ChargePence))
-                .ToList()
+            p.Applications.Select(a =>
+                    new PaymentApplicationView(a.Label, a.ApplicationReference, a.ChargePence, a.Legacy.ItemId)
+                )
+                .ToList(),
+            p.Applications.FirstOrDefault()?.Legacy.RequestId
         );
 
-    private static IResult Problem(string detail, int status) => Results.Problem(detail: detail, statusCode: status);
+    private static IResult Problem(string detail, int status, string? title = null) =>
+        Results.Problem(detail: detail, statusCode: status, title: title);
 
     private static string NewToken() => Base64Url(RandomNumberGenerator.GetBytes(32));
 

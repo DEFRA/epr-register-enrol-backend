@@ -155,6 +155,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         builder.Services.AddHostedService<ChangeRequestItemBackfill>();
         // RA-834: GOV.UK Pay card payments for submitted change requests, and the payments collection.
         builder.Services.AddPayments(builder.Configuration);
+        builder.Services.AddInYearCharges(builder.Configuration);
     }
     builder.Services.ConfigureHttpJsonOptions(options =>
         options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase

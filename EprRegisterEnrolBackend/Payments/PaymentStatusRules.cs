@@ -1,6 +1,18 @@
 namespace EprRegisterEnrolBackend.Payments;
 
-/// <summary>RA-720: GOV.UK Pay's state mapped to our status, and our status to DWT's canonical code.</summary>
+/// <summary>
+/// RA-720: the three ways a payment's outcome is described, each for a different reader.
+/// <list type="bullet">
+/// <item><c>govUkPay.state</c> on the record is GOV.UK Pay's own state and code, kept verbatim so support can see
+/// exactly what GOV.UK Pay said.</item>
+/// <item><c>status</c> (<see cref="PaymentStatus"/>) is that state and code read as one value, the one our rules
+/// and the Admin UI filter on. Bank transfers, which GOV.UK Pay never sees, are <c>Received</c>.</item>
+/// <item><see cref="Canonical"/> is Digital Waste Tracking's coarser code (payment_succeeded, payment_failed,
+/// payment_cancelled, payment_in_progress), so reporting across Defra's GOV.UK Pay services reads the same
+/// whichever service took the payment (GOV.UK Pay architecture doc).</item>
+/// </list>
+/// What the operator sees (declined, cancelled, failed) comes from <c>status</c>, per the designs.
+/// </summary>
 public static class PaymentStatusRules
 {
     public static PaymentStatus FromGovUkPay(string? status, string? code) =>

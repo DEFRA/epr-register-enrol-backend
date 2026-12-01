@@ -208,12 +208,30 @@ public static class ChangeRequestRules
         return missing;
     }
 
-    public static ChargeView Charge(int chargeableSites) =>
-        new(
-            chargeableSites,
-            AccreditationChargeCalculator.OverseasSiteFeePencePerSite,
-            AccreditationChargeCalculator.CalculateInYearOverseasSitesChargePence(chargeableSites)
-        );
+    /// <summary>
+    /// RA-717: the charge per overseas site added, from <see cref="InYearChargesConfig"/> at startup; the long-standing
+    /// £328 until then (and in tests).
+    /// </summary>
+    public static int OverseasSiteChargePence { get; set; } = AccreditationChargeCalculator.OverseasSiteFeePencePerSite;
+
+    public static ChargeView Charge(int chargeableSites)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(chargeableSites);
+        return new(chargeableSites, OverseasSiteChargePence, OverseasSiteChargePence * chargeableSites);
+    }
+
+    /// <summary>
+    /// The request's charge: as stored when it was submitted, so a later price change never alters what an operator
+    /// was asked to pay; worked out at today's price while it is a draft.
+    /// </summary>
+    public static ChargeView ChargeFor(AccreditationChangeRequest request)
+    {
+        var stored = request.Sites.Where(s => IsChargeable(s) && s.ChargePence is not null).ToList();
+        if (request.Status == ChangeRequestStatus.InProgress || stored.Count == 0)
+            return Charge(ChargeableSites(request));
+        var perSite = stored.Select(s => s.ChargePence!.Value).FirstOrDefault(p => p > 0);
+        return new(stored.Count, perSite, stored.Sum(s => s.ChargePence!.Value));
+    }
 
     public static OverseasSiteModel? FindSite(AccreditationApplicationModel accreditation, int siteId) =>
         accreditation.OverseasSites?.Sites.FirstOrDefault(s => s.SiteId == siteId);
@@ -320,7 +338,7 @@ public static class ChangeRequestRules
             request.SubmittedBy,
             sites,
             sites.Count > 0 && sites.All(s => s.IsComplete),
-            Charge(ChargeableSites(request)),
+            ChargeFor(request),
             request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(tonnage) : null
         );
     }
