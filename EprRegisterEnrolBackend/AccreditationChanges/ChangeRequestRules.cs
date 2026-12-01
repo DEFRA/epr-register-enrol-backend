@@ -79,7 +79,8 @@ public static class ChangeRequestRules
     /// RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn. It keeps its
     /// answers, which are offered again, and editable, when it is added back.
     /// </summary>
-    public static bool IsWithdrawn(OverseasSiteModel site) => site is { Selected: false, ValidTo: not null };
+    public static bool IsWithdrawn(OverseasSiteModel site) =>
+        DomainModel.Migration.LegacyApplicationMapper.IsWithdrawn(site);
 
     // The ORS's own value wins once it holds one (it is locked), else the request's answer; a withdrawn ORS's own value
     // is only the default for an answer the operator hasn't given.

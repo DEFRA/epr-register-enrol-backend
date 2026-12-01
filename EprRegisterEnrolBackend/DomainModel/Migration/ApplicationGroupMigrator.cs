@@ -843,6 +843,8 @@ public sealed class ApplicationGroupMigrator(
             var differing = plan
                 .Holdings.Where(h =>
                     _pendingIds.Contains(h.ApplicationId)
+                    // RA-676: a withdrawn site's entry serves its own date, so it cannot differ.
+                    && !LegacyApplicationMapper.IsWithdrawn(h.Site)
                     && SiteApprovalDate.Parse(h.Site.ValidFrom) is { } held
                     && held != served
                 )
