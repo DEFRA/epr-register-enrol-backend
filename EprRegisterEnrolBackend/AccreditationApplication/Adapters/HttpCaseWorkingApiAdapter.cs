@@ -320,21 +320,25 @@ public class HttpCaseWorkingApiAdapter(
         // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
         // defect, not something to send.
         // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
-        // evidence or charge (ChargePence is 0, as for every item that isn't an add).
+        // evidence or charge (ChargePence is 0, as for every item that isn't an add). RA-681: it sends the ORS's
+        // selected flag, as adds and updates do; only an approved ORS can be withdrawn, so it is true.
         if (site.IsWithdrawal)
-            return CaseManagementSiteFrom(
+        {
+            var withdrawn =
                 ors
-                    ?? throw new InvalidOperationException(
-                        $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
-                    )
-            ) with
+                ?? throw new InvalidOperationException(
+                    $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
+                );
+            return CaseManagementSiteFrom(withdrawn) with
             {
                 TypeId = site.ChangeType,
                 SiteId = site.SiteId,
                 OrsId = site.OrsId,
                 SiteName = site.SiteName,
                 ChargePence = site.ChargePence ?? 0,
+                Selected = withdrawn.Selected,
             };
+        }
         if (site.IsUpdate)
             return CaseManagementSiteFrom(
                 ors

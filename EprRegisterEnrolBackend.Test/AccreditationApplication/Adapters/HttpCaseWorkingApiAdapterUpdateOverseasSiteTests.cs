@@ -172,6 +172,9 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         site["orsId"]!.GetValue<string>().Should().Be("001");
         site["siteName"]!.GetValue<string>().Should().Be(ors.SiteName);
         site["chargePence"]!.GetValue<int>().Should().Be(0);
+        // RA-681: the ORS's selected flag, true: only an approved ORS can be withdrawn.
+        ors.Selected.Should().BeTrue();
+        site["selected"]!.GetValue<bool>().Should().BeTrue();
         site["interimSites"]!.AsArray().Should().HaveCount(InterimSiteCount(ors)).And.NotBeEmpty();
         site.AsObject().ContainsKey("previous").Should().BeFalse();
         site.AsObject().ContainsKey("proposed").Should().BeFalse();
