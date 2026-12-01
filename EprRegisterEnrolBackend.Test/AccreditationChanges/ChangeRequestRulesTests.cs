@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.Utils;
 using FluentAssertions;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
@@ -132,6 +133,31 @@ public class ChangeRequestRulesTests
 
         ChangeRequestRules
             .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { ConditionsOfExport = conditionsOfExport })
+            .Should()
+            .Be(required);
+    }
+
+    // RA-676: a withdrawn ORS added again may change its country, and the grant reclassifies it, so the rule
+    // classifies the country the request leaves it in, not the stored flags.
+    [Theory]
+    [InlineData("Germany", "India", true)]
+    [InlineData("India", "Germany", false)]
+    [InlineData("India", "India", true)]
+    [InlineData("India", null, true)]
+    public void BesEvidence_ClassifiesTheCountryTheRequestLeavesTheSiteIn(
+        string heldCountry,
+        string? answered,
+        bool required
+    )
+    {
+        var site = Site(
+            heldCountry,
+            isEu: CountryClassifications.IsEu(heldCountry),
+            isOecd: CountryClassifications.IsOecd(heldCountry)
+        );
+
+        ChangeRequestRules
+            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { Country = answered })
             .Should()
             .Be(required);
     }

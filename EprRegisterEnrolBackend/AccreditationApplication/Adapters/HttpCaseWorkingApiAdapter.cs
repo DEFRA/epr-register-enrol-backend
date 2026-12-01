@@ -315,10 +315,6 @@ public class HttpCaseWorkingApiAdapter(
     )
     {
         var ors = ChangeRequestRules.FindSite(accreditation, site.SiteId);
-        // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its
-        // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
-        // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
-        // defect, not something to send.
         // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
         // evidence or charge (ChargePence is 0, as for every item that isn't an add). RA-681: it sends the ORS's
         // selected flag, as adds and updates do; only an approved ORS can be withdrawn, so it is true.
@@ -339,6 +335,10 @@ public class HttpCaseWorkingApiAdapter(
                 Selected = withdrawn.Selected,
             };
         }
+        // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its
+        // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
+        // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
+        // defect, not something to send.
         if (site.IsUpdate)
             return CaseManagementSiteFrom(
                 ors
@@ -1210,7 +1210,8 @@ public class HttpCaseWorkingApiAdapter(
 
     // Serialised in declaration order, which re-accreditation's payload has always had; nulls are dropped by
     // JsonOptions, so a field one case type leaves unset is not sent at all.
-    // Re-accreditation only: Selected, IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
+    // Selected is sent for every case type that has one: re-accreditation, and adds, updates and withdrawals of an ORS.
+    // Re-accreditation only: IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {

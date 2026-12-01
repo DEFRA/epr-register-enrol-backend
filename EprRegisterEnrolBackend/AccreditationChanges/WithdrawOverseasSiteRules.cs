@@ -3,20 +3,20 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
-/// RA-676 rules for a withdraw-overseas-site item, which withdraws an accredited ORS, with its interim sites, from the
+/// RA-676 rules for a withdraw-overseas-site item, which withdraws an approved ORS, with its interim sites, from the
 /// accreditation. Not the "Withdrawn" item status, which means a cancelled item.
-/// The item holds no answers, evidence or charge, so the only thing it can be missing is an ORS still accredited. The
+/// The item holds no answers, evidence or charge, so the only thing it can be missing is an ORS still approved. The
 /// rules every item shares (charging, grouping, the view) stay in <see cref="ChangeRequestRules"/>.
 /// </summary>
 public static class WithdrawOverseasSiteRules
 {
-    /// <summary>The key a withdrawal is reported under when its ORS is no longer accredited.</summary>
+    /// <summary>The key a withdrawal is reported under when its ORS is no longer approved.</summary>
     public const string NotAccredited = "withdrawSite";
 
     public const string NotAccreditedMessage =
         "This overseas reprocessing site is no longer approved, so it can't be withdrawn. Remove it from the request.";
 
-    /// <summary>A withdrawal is complete while its ORS is still accredited on the accreditation.</summary>
+    /// <summary>A withdrawal is complete while its ORS is still approved on the accreditation.</summary>
     public static List<string> MissingFields(OverseasSiteModel? site) =>
         site is not null
         && ChangeRequestRules.AccreditationStatus(site) == SiteAccreditationStatus.Accredited

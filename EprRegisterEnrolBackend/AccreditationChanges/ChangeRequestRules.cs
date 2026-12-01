@@ -166,7 +166,16 @@ public static class ChangeRequestRules
     public static bool IsBesEvidenceRequired(
         OverseasSiteModel? site,
         ChangeRequestSiteAnswers effective
-    ) => site is { IsEu: false, IsOecd: false } && effective.ConditionsOfExport != true;
+    ) => site is not null && !IsInEuOrOecd(site, effective) && effective.ConditionsOfExport != true;
+
+    // RA-676: a withdrawn ORS added again may change its country, and the grant then reclassifies it, so the rule
+    // classifies the country the request will leave it in. A country that is the ORS's own keeps its stored flags.
+    private static bool IsInEuOrOecd(OverseasSiteModel site, ChangeRequestSiteAnswers effective) =>
+        string.IsNullOrWhiteSpace(effective.Country)
+        || string.Equals(effective.Country, site.Country, StringComparison.OrdinalIgnoreCase)
+            ? site.IsEu || site.IsOecd
+            : EprRegisterEnrolBackend.Utils.CountryClassifications.IsEu(effective.Country)
+                || EprRegisterEnrolBackend.Utils.CountryClassifications.IsOecd(effective.Country);
 
     public static bool HasCleanBesEvidence(BesEvidenceModel? evidence)
     {
