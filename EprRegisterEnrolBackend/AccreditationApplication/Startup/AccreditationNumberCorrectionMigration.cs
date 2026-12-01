@@ -4,7 +4,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
-using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -111,7 +111,9 @@ public partial class AccreditationNumberCorrectionMigration(
     // A{yy}{agency and process}{org}{sequence}{material}, such as A27ER9999990456PL, with the codes the issuer uses.
     // [0-9] rather than \d, which also matches non-ASCII digits.
     [GeneratedRegex(
-        "^A(?<year>[0-9]{2})(?<agencyAndProcess>[ESWN][RX])[0-9]{6}[0-9]{4}(?<material>"
+        "^A(?<year>[0-9]{2})(?<agencyAndProcess>"
+            + AccreditationNumberRules.AgencyAndProcessCodes
+            + ")[0-9]{6}[0-9]{4}(?<material>"
             + AccreditationNumberRules.IssuedMaterialCodes
             + ")$",
         RegexOptions.None,
@@ -125,9 +127,17 @@ public partial class AccreditationNumberCorrectionMigration(
 
     private sealed record Correction(string Ticket, string OldNumber, string NewNumber);
 
-    // What planning found: an application to correct, or the outcome that ends the run.
-    private sealed record Plan(AccreditationApplicationModel? Target, RunResult Stop = RunResult.DryRun)
+    // What planning found: an application to correct, or the outcome that ends the run. Exactly one is set.
+    private sealed record Plan
     {
+        private Plan(AccreditationApplicationModel? target, RunResult? stop) => (Target, Stop) = (target, stop);
+
+        public AccreditationApplicationModel? Target { get; }
+
+        public RunResult? Stop { get; }
+
+        public static Plan Correct(AccreditationApplicationModel target) => new(target, null);
+
         public static Plan StopWith(RunResult outcome) => new(null, outcome);
     }
 
@@ -177,9 +187,10 @@ public partial class AccreditationNumberCorrectionMigration(
 
         var persistence = serviceProvider.GetRequiredService<IAccreditationApplicationPersistence>();
         var plan = await PlanAsync(persistence, correction, cancellationToken);
-        if (plan.Target is not { } target)
-            return plan.Stop;
+        if (plan.Stop is { } stop)
+            return stop;
 
+        var target = plan.Target!;
         if (!apply)
         {
             LogTarget(LogLevel.Information, "DRY RUN would correct", correction, target);
@@ -234,21 +245,23 @@ public partial class AccreditationNumberCorrectionMigration(
         }
 
         var modelProblem = await ModelProblemAsync(correction, target.Id!.Value, cancellationToken);
-        return modelProblem is null ? new Plan(target) : Abort(correction, modelProblem);
+        return modelProblem is null ? Plan.Correct(target) : Abort(correction, modelProblem);
     }
 
     // The domain model's view, read outside a transaction: what the write would find, so the dry run sees it too.
-    // Null when the model is not registered here (no model data) or agrees.
+    // Null when the model agrees, or its schema isn't set up here (DomainModel:ExpandEnabled off, so there is no model
+    // data). The schema's own persistence is checked, not ApplicationGroupStores, which is registered only once
+    // dual-write or a later phase is on: model data can outlive those flags being switched off.
     private async Task<string?> ModelProblemAsync(
         Correction correction,
         ObjectId applicationId,
         CancellationToken cancellationToken
     )
     {
-        if (serviceProvider.GetService<ApplicationGroupStores>() is not { } stores)
+        if (serviceProvider.GetService<IVersionedPersistence<AccreditationEntity>>() is not { } accreditations)
             return null;
 
-        var versions = stores.Accreditations.Versions;
+        var versions = accreditations.Versions;
         var own = await versions.FindCurrentAsync(
             Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, applicationId),
             cancellationToken: cancellationToken
@@ -287,7 +300,13 @@ public partial class AccreditationNumberCorrectionMigration(
 
     private Plan Abort(Correction correction, string reason)
     {
-        logger.LogError("{Ticket} ABORTED, nothing written: {Reason}", correction.Ticket, reason);
+        logger.LogError(
+            "{Ticket} ABORTED, nothing written ({OldNumber} -> {NewNumber}): {Reason}",
+            correction.Ticket,
+            correction.OldNumber,
+            correction.NewNumber,
+            reason
+        );
         return Plan.StopWith(RunResult.Aborted);
     }
 
@@ -385,8 +404,8 @@ public partial class AccreditationNumberCorrectionMigration(
         CancellationToken cancellationToken
     )
     {
-        var stores = serviceProvider.GetRequiredService<ApplicationGroupStores>();
-        var accreditation = await stores.Accreditations.Versions.FindCurrentAsync(
+        var accreditations = serviceProvider.GetRequiredService<IVersionedPersistence<AccreditationEntity>>();
+        var accreditation = await accreditations.Versions.FindCurrentAsync(
             Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, applicationId),
             session,
             cancellationToken
@@ -410,7 +429,7 @@ public partial class AccreditationNumberCorrectionMigration(
         }
 
         accreditation.AccreditationNumber = correction.NewNumber;
-        await stores.Accreditations.Versions.UpdateAsync(
+        await accreditations.Versions.UpdateAsync(
             accreditation,
             accreditation.Version,
             new ChangeInfo

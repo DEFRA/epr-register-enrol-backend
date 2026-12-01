@@ -88,17 +88,22 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         string? confirmedBy = Reviewer,
         IDualWriteUnitOfWork? unitOfWork = null,
         ApplicationGroupStores? stores = null,
-        IAccreditationApplicationPersistence? persistence = null
+        IAccreditationApplicationPersistence? persistence = null,
+        bool? dualWrite = null
     )
     {
         var services = new ServiceCollection();
         services.AddSingleton(persistence ?? _persistence);
         services.AddSingleton(unitOfWork ?? new LegacyOnlyUnitOfWork());
+        // As in the app: Expand registers the model's persistences, and DomainModel:DualWrite says which unit of
+        // work is in use.
         if (stores is not null)
         {
-            services.AddSingleton(stores);
+            services.AddSingleton(stores.Accreditations);
             services.AddSingleton(
-                Options.Create(new DomainModelConfig { DualWrite = unitOfWork is DualWriteUnitOfWork })
+                Options.Create(
+                    new DomainModelConfig { DualWrite = dualWrite ?? unitOfWork is DualWriteUnitOfWork }
+                )
             );
         }
         return new Migration(
@@ -543,6 +548,77 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         Logged(LogLevel.Error)
             .Should()
             .ContainSingle(m => m.StartsWith("RA-785 ABORTED") && m.Contains("holds A27ER9999990555PL, not " + OldNumber));
+    }
+
+    private Task SetModelNumberAsync(ObjectId applicationId, string number) =>
+        ModelAccreditations.UpdateOneAsync(
+            a => a.IsCurrent && a.ApplicationId == applicationId,
+            Builders<AccreditationEntity>.Update.Set(a => a.AccreditationNumber, number),
+            cancellationToken: Ct
+        );
+
+    // Another Accreditation already holding the new number would break the model's global uniqueness: planning sees
+    // it, even when no legacy application holds the number.
+    [Fact]
+    public async Task A_model_accreditation_already_holding_the_new_number_aborts()
+    {
+        var (unitOfWork, stores) = DualWrite();
+        var id = await SeedAsync(Application());
+        var other = await SeedAsync(Application("A27ER9999990789PL", other: 1));
+        await MigrateAsync(unitOfWork, id);
+        await MigrateAsync(unitOfWork, other);
+        await SetModelNumberAsync(other, NewNumber);
+        var before = await SnapshotAsync();
+
+        var result = await CreateMigration(unitOfWork: unitOfWork, stores: stores).RunAsync(Ct);
+
+        result.Should().Be(Migration.RunResult.Aborted);
+        (await SnapshotAsync()).Should().Equal(before);
+        Logged(LogLevel.Error)
+            .Should()
+            .ContainSingle(m => m.StartsWith("RA-785 ABORTED") && m.Contains("already holds " + NewNumber));
+    }
+
+    // The model changing between planning and the write is caught inside the transaction: the write throws, and the
+    // unit of work rolls the legacy write back too, so the two never disagree.
+    [Fact]
+    public async Task A_model_accreditation_changed_after_planning_rolls_the_whole_write_back()
+    {
+        var (unitOfWork, stores) = DualWrite();
+        var id = await SeedAsync(Application());
+        await MigrateAsync(unitOfWork, id);
+        var racing = new BeforeRealWorkUnitOfWork(
+            unitOfWork,
+            () => SetModelNumberAsync(id, "A27ER9999990555PL")
+        );
+
+        var result = await CreateMigration(mode: "Apply", unitOfWork: racing, stores: stores, dualWrite: true)
+            .RunAsync(Ct);
+
+        result.Should().Be(Migration.RunResult.NotWritten);
+        var application = await ReadAsync(id);
+        application.AccreditationReference.Should().Be(OldNumber);
+        application.PreviousAccreditationNumbers.Should().BeEmpty();
+        (await ModelAccreditations.Find(a => a.IsCurrent && a.ApplicationId == id).SingleAsync(Ct))
+            .AccreditationNumber.Should()
+            .Be("A27ER9999990555PL");
+        Logged(LogLevel.Error).Should().Contain(m => m.Contains("now holds A27ER9999990555PL, not " + OldNumber));
+        Logged(LogLevel.Error).Should().Contain(m => m.Contains("rolled back"));
+    }
+
+    // Runs something just before handing the work to the real unit of work: after planning, before the transaction.
+    private sealed class BeforeRealWorkUnitOfWork(IDualWriteUnitOfWork inner, Func<Task> before) : IDualWriteUnitOfWork
+    {
+        public async Task<IResult> RunAsync(
+            string operation,
+            string applicationId,
+            Func<IClientSessionHandle?, CancellationToken, Task<IResult>> work,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await before();
+            return await inner.RunAsync(operation, applicationId, work, cancellationToken);
+        }
     }
 
     // Runs something just before the work, to change the record between planning and writing.

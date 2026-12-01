@@ -52,6 +52,9 @@ public static partial class AccreditationNumberRules
     // Every material code issued. GL is never issued: glass is always GR or GO.
     internal const string IssuedMaterialCodes = "ST|WO|AL|FB|PA|PL|GR|GO";
 
+    // The agency (England, Scotland, Wales, Northern Ireland) and process type (reprocessor, exporter) letters.
+    internal const string AgencyAndProcessCodes = "[ESWN][RX]";
+
     /// <summary>Which rule applies, from the year of the operator's latest accreditation.</summary>
     public static AccreditationNumberCase CaseFor(int yearAppliedFor, int? latestAccreditedYear) =>
         latestAccreditedYear switch
@@ -206,7 +209,7 @@ public static partial class AccreditationNumberRules
     // material is replaced anyway. [0-9] rather than \d, which also matches non-ASCII digits.
     // S6444: explicit timeout.
     [GeneratedRegex(
-        "^[RA][0-9]{2}[ESWN][RX][0-9]{6}[0-9]{4}(" + IssuedMaterialCodes + "|GL)$",
+        "^[RA][0-9]{2}" + AgencyAndProcessCodes + "[0-9]{6}[0-9]{4}(" + IssuedMaterialCodes + "|GL)$",
         RegexOptions.None,
         matchTimeoutMilliseconds: 100
     )]
