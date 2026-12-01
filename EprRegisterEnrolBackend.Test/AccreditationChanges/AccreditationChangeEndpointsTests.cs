@@ -44,7 +44,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
     public AccreditationChangeEndpointsTests()
     {
-        _factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        _factory = new AccreditationChangeTestFactory();
         _factory.FakePersistence.Seed(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year));
         _client = _factory.CreateClient();
     }
@@ -318,7 +318,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     {
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.OverseasSites!.Sites.Single(s => s.SiteId == 901912).OrsId = orsId;
-        using var factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        using var factory = new AccreditationChangeTestFactory();
         factory.FakePersistence.Seed(accreditation);
         using var client = factory.CreateClient();
 
@@ -898,7 +898,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task Submit_Complete_MarksSubmittedWithoutCaseManagementAndKeepsTheSitePending()
+    public async Task Submit_Complete_MarksSubmittedAndKeepsTheSitePending()
     {
         await AddSite(901910);
 
@@ -916,13 +916,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         stored.ChargePence.Should().Be(32800);
         stored.PaymentReference.Should().Be("PAY-1");
         stored.SubmittedAt.Should().NotBeNull();
-        // Flag off: no references, which the operator sees as "Not applicable".
-        stored.SubmissionReference.Should().BeNull();
-        stored.Sites.Single().CaseManagementReference.Should().BeNull();
-        stored.Sites.Single().CaseManagementWorkItemId.Should().BeNull();
-        SiteIn(submitted, 901910).GetProperty("caseManagementReference").ValueKind.Should().Be(JsonValueKind.Null);
-        await _factory.MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
-            .SubmitChangeRequestAsync(default!, default!, Ct);
+        SiteIn(submitted, 901910).GetProperty("caseManagementReference").GetString().Should().Be("IYC-ORS-2026-00001");
 
         // AC08: the existing registration association stays; the site is shown as pending.
         var view = await Get();
@@ -1249,7 +1243,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     }
 }
 
-// The hand-off flag switched on.
+// Submit's hand-off to Case Management.
 public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 {
     private const int Year = 2026;
@@ -1262,7 +1256,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private readonly AccreditationChangeTestFactory _factory = new(submitToCaseManagement: true);
+    private readonly AccreditationChangeTestFactory _factory = new();
     private readonly HttpClient _client;
 
     public AccreditationChangeCaseManagementHandOffTests()
@@ -1292,7 +1286,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         new([new SiteWorkItemResult(901910, site.Reference, site.WorkItemId)], ["SUB-2026-0001"]);
 
     [Fact]
-    public async Task Submit_FlagOn_SendsTheRequestToCaseManagementAndStoresItsReference()
+    public async Task Submit_SendsTheRequestToCaseManagementAndStoresItsReference()
     {
         var workItemId = Guid.NewGuid();
         _factory
@@ -1607,7 +1601,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
 
     public AccreditationChangeCaseManagementHttpTests()
     {
-        _factory = new(submitToCaseManagement: true, caseManagement: _managementBe);
+        _factory = new(caseManagement: _managementBe);
         _factory.FakePersistence.Seed(_accreditation);
         _client = _factory.CreateClient();
     }
