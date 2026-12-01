@@ -127,8 +127,8 @@ public class AccreditationApplicationModel
 
     // This year's accreditation numbers the application held before its current one. RA-448's
     // regenerate path wrote it until RA-690 removed it; AccreditationNumberCorrectionMigration
-    // (RA-785) writes it now. AccreditationNumberIssuer treats these as held, so a replaced
-    // number is never issued again.
+    // (RA-785) writes it now. AccreditationNumberIssuer avoids these when it draws a new
+    // sequence; a continuous renewal's number is fixed by last year's, so that path doesn't.
     public List<string> PreviousAccreditationNumbers { get; set; } = [];
 
     public SubmittedByModel? SubmittedBy { get; set; }

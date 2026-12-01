@@ -50,7 +50,7 @@ public static partial class AccreditationNumberRules
     internal const int MaxSequenceAttempts = 50;
 
     // Every material code issued. GL is never issued: glass is always GR or GO.
-    private const string IssuedMaterialCodes = "ST|WO|AL|FB|PA|PL|GR|GO";
+    internal const string IssuedMaterialCodes = "ST|WO|AL|FB|PA|PL|GR|GO";
 
     /// <summary>Which rule applies, from the year of the operator's latest accreditation.</summary>
     public static AccreditationNumberCase CaseFor(int yearAppliedFor, int? latestAccreditedYear) =>

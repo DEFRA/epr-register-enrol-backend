@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
@@ -35,42 +36,50 @@ public sealed class AccreditationNumberCorrectionOptions
     public string? NewNumber { get; set; }
 
     /// <summary>
-    /// Whoever reviewed this environment's dry run. Required for <c>Apply</c>. Not logged (it is a person's name): the
-    /// authorisation is recorded in cdp-app-config's history.
+    /// Whoever reviewed this environment's dry run. Required for <c>Apply</c>. Not logged: the authorisation is
+    /// recorded in cdp-app-config's history.
     /// </summary>
     public string? SpotCheckConfirmedBy { get; set; }
 }
 
 /// <summary>
-/// RA-785: corrects one accreditation number that was issued wrongly, at startup, from config. It replaces RA-691's
-/// correction, which had its targets in code, so each new correction needed a release.
+/// RA-785: corrects one accreditation number that was issued wrongly, at startup, from config. management-be has the
+/// same settings for its copy of the number; this service applies first.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The application is found by the number it holds. The dry run logs the application, organisation number,
 /// registration and status it found, so the reviewer can check it is the one the ticket means. Every outcome is decided
-/// before anything is written:
+/// before anything is written, the same way in the dry run as in the apply:
 /// </para>
 /// <list type="bullet">
-/// <item>one application holds the old number, none holds the new one, and no other application of the organisation
-/// has replaced the new one: correct it;</item>
+/// <item>one application holds the old number, none holds the new one, no other application of the organisation has
+/// replaced the new one, and the domain model agrees: correct it;</item>
 /// <item>none holds the old number, and one holds the new one with the old one among its replaced numbers: already
 /// done, nothing is written;</item>
-/// <item>anything else (neither held, both held, either held more than once, the new number retired elsewhere, or the
-/// new number held without the old one replaced): abort, nothing is written.</item>
+/// <item>anything else: abort, nothing is written. That covers neither or both numbers held, either held more than
+/// once, the new number replaced elsewhere, the new number held without the old one replaced, and a domain model that
+/// disagrees (see below).</item>
 /// </list>
 /// <para>
 /// The write goes through the dual-write unit of work, guarded on the application still holding the old number. It sets
 /// the new number and adds the old one to <see cref="AccreditationApplicationModel.PreviousAccreditationNumbers"/>,
-/// which keeps a record of it and stops it ever being issued again. With <c>DomainModel:DualWrite</c> on, the sync
-/// re-projects the domain model Application from the legacy one, but it never changes an existing Accreditation's
-/// number, so this does that itself in the same transaction. An Accreditation holding a number that is neither the old
-/// nor the new one rolls the whole write back.
+/// which keeps a record of it. The issuer avoids those numbers when it draws a new sequence, but a continuous renewal's
+/// number is fixed by last year's, so a replaced number is not blocked on that path.
+/// </para>
+/// <para>
+/// The domain model: the sync re-projects the model Application from legacy, but never changes an existing
+/// Accreditation's number, so the write corrects it itself, in the same transaction. Planning reads the model too,
+/// wherever it is registered: an Accreditation holding a third number, another holding the new number, or (with
+/// <c>DomainModel:DualWrite</c> off) an Accreditation the write couldn't reach, all abort. If the model changes between
+/// planning and writing, the write throws and the unit of work rolls the legacy write back too.
 /// </para>
 /// <para>
 /// Every instance runs this at startup, so two can race: the loser's guard misses, it reads the application again, and
-/// reports the correction as already done. Leaving the config in place after an apply is safe for the same reason. A
-/// <see cref="BackgroundService"/>, so a failure here logs rather than stopping the host.
+/// reports the correction as already done. Leaving the config in place after an apply re-runs the same checks at every
+/// start: they find it done, until the data moves on (for example a later application issued the new number again),
+/// when they abort at Error. Set <c>Mode=Off</c> once the correction is confirmed. A <see cref="BackgroundService"/>,
+/// so a failure here logs rather than stopping the host.
 /// </para>
 /// </remarks>
 public partial class AccreditationNumberCorrectionMigration(
@@ -99,21 +108,28 @@ public partial class AccreditationNumberCorrectionMigration(
         Apply,
     }
 
-    // A{yy}{agency and process}{org}{sequence}{material}, such as A27ER5001230456PL.
+    // A{yy}{agency and process}{org}{sequence}{material}, such as A27ER9999990456PL, with the codes the issuer uses.
+    // [0-9] rather than \d, which also matches non-ASCII digits.
     [GeneratedRegex(
-        "^A(?<year>\\d{2})(?<agencyAndProcess>[A-Z]{2})\\d{6}\\d{4}(?<material>[A-Z]{2})$",
+        "^A(?<year>[0-9]{2})(?<agencyAndProcess>[ESWN][RX])[0-9]{6}[0-9]{4}(?<material>"
+            + AccreditationNumberRules.IssuedMaterialCodes
+            + ")$",
         RegexOptions.None,
         matchTimeoutMilliseconds: 250
     )]
     private static partial Regex AccreditationNumberPattern();
 
     // A Jira key (RA-785) or a ServiceNow incident (INC1234567).
-    [GeneratedRegex("^([A-Z][A-Z0-9]+-\\d+|INC\\d+)$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex("^([A-Z][A-Z0-9]+-[0-9]+|INC[0-9]+)$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
     private static partial Regex TicketPattern();
 
     private sealed record Correction(string Ticket, string OldNumber, string NewNumber);
 
-    private sealed record Plan(RunResult Outcome, AccreditationApplicationModel? Target = null);
+    // What planning found: an application to correct, or the outcome that ends the run.
+    private sealed record Plan(AccreditationApplicationModel? Target, RunResult Stop = RunResult.DryRun)
+    {
+        public static Plan StopWith(RunResult outcome) => new(null, outcome);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -153,7 +169,7 @@ public partial class AccreditationNumberCorrectionMigration(
             logger.LogInformation(
                 "{Ticket} accreditation number correction starting. Mode={Mode}: {OldNumber} -> {NewNumber}",
                 correction.Ticket,
-                Label(apply),
+                apply ? "APPLY" : "DRY RUN",
                 correction.OldNumber,
                 correction.NewNumber
             );
@@ -161,10 +177,9 @@ public partial class AccreditationNumberCorrectionMigration(
 
         var persistence = serviceProvider.GetRequiredService<IAccreditationApplicationPersistence>();
         var plan = await PlanAsync(persistence, correction, cancellationToken);
-        if (plan.Outcome != RunResult.DryRun)
-            return plan.Outcome;
+        if (plan.Target is not { } target)
+            return plan.Stop;
 
-        var target = plan.Target!;
         if (!apply)
         {
             LogTarget(LogLevel.Information, "DRY RUN would correct", correction, target);
@@ -174,7 +189,6 @@ public partial class AccreditationNumberCorrectionMigration(
         return await ApplyAsync(persistence, correction, target, cancellationToken);
     }
 
-    // Decides the outcome from what is held now. DryRun here means "there is one application to correct".
     private async Task<Plan> PlanAsync(
         IAccreditationApplicationPersistence persistence,
         Correction correction,
@@ -193,24 +207,18 @@ public partial class AccreditationNumberCorrectionMigration(
         if (holdingOld.Count == 0 && holdingNew.Count == 1 && Replaced(holdingNew[0], correction))
         {
             LogTarget(LogLevel.Information, "already done", correction, holdingNew[0]);
-            return new Plan(RunResult.AlreadyDone);
+            return Plan.StopWith(RunResult.AlreadyDone);
         }
 
         if (holdingOld.Count != 1 || holdingNew.Count != 0)
         {
-            logger.LogError(
-                "{Ticket} ABORTED, nothing written: {OldNumber} is held by {OldCount} application(s) ({OldHolders}) "
-                    + "and {NewNumber} by {NewCount} ({NewHolders}). Expected one to hold the old number and none the "
-                    + "new one, or, once done, one to hold the new number having replaced the old one.",
-                correction.Ticket,
-                correction.OldNumber,
-                holdingOld.Count,
-                Describe(holdingOld),
-                correction.NewNumber,
-                holdingNew.Count,
-                Describe(holdingNew)
+            return Abort(
+                correction,
+                $"{correction.OldNumber} is held by {holdingOld.Count} application(s) ({Describe(holdingOld)}) and "
+                    + $"{correction.NewNumber} by {holdingNew.Count} ({Describe(holdingNew)}). Expected one to hold "
+                    + "the old number and none the new one, or, once done, one to hold the new number having "
+                    + "replaced the old one."
             );
-            return new Plan(RunResult.Aborted);
         }
 
         var target = holdingOld[0];
@@ -219,17 +227,68 @@ public partial class AccreditationNumberCorrectionMigration(
             .ToList();
         if (retiredBy.Count > 0)
         {
-            logger.LogError(
-                "{Ticket} ABORTED, nothing written: {NewNumber} was replaced on {RetiredBy}, so it must not be issued "
-                    + "again",
-                correction.Ticket,
-                correction.NewNumber,
-                Describe(retiredBy)
+            return Abort(
+                correction,
+                $"{correction.NewNumber} was replaced on {Describe(retiredBy)}, so it is not issued again here"
             );
-            return new Plan(RunResult.Aborted);
         }
 
-        return new Plan(RunResult.DryRun, target);
+        var modelProblem = await ModelProblemAsync(correction, target.Id!.Value, cancellationToken);
+        return modelProblem is null ? new Plan(target) : Abort(correction, modelProblem);
+    }
+
+    // The domain model's view, read outside a transaction: what the write would find, so the dry run sees it too.
+    // Null when the model is not registered here (no model data) or agrees.
+    private async Task<string?> ModelProblemAsync(
+        Correction correction,
+        ObjectId applicationId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (serviceProvider.GetService<ApplicationGroupStores>() is not { } stores)
+            return null;
+
+        var versions = stores.Accreditations.Versions;
+        var own = await versions.FindCurrentAsync(
+            Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, applicationId),
+            cancellationToken: cancellationToken
+        );
+        var holdingNew = await versions.FindCurrentAsync(
+            Builders<AccreditationEntity>.Filter.Eq(a => a.AccreditationNumber, correction.NewNumber),
+            cancellationToken: cancellationToken
+        );
+
+        if (holdingNew is not null && holdingNew.ApplicationId != applicationId)
+        {
+            return $"the domain model's Accreditation {holdingNew.EntityId} (application {holdingNew.ApplicationId}) "
+                + $"already holds {correction.NewNumber}";
+        }
+
+        if (own is null || own.AccreditationNumber == correction.NewNumber)
+            return null;
+
+        if (own.AccreditationNumber != correction.OldNumber)
+        {
+            return $"the domain model's Accreditation {own.EntityId} holds {own.AccreditationNumber}, not "
+                + $"{correction.OldNumber}. The legacy and model numbers disagree and need putting right first.";
+        }
+
+        if (!DualWriteIsOn())
+        {
+            return $"DomainModel:DualWrite is off, so the domain model's Accreditation {own.EntityId} would keep "
+                + $"{correction.OldNumber}, and nothing would put it right later. Apply with DualWrite on.";
+        }
+
+        return null;
+    }
+
+    private bool DualWriteIsOn() =>
+        serviceProvider.GetService<IOptions<DomainModelConfig>>()?.Value.DualWrite == true;
+
+    private Plan Abort(Correction correction, string reason)
+    {
+        logger.LogError("{Ticket} ABORTED, nothing written: {Reason}", correction.Ticket, reason);
+        return Plan.StopWith(RunResult.Aborted);
     }
 
     private async Task<RunResult> ApplyAsync(
@@ -317,7 +376,8 @@ public partial class AccreditationNumberCorrectionMigration(
     }
 
     // The sync re-projects the model Application from legacy, but an existing Accreditation keeps the number it was
-    // created with, so it is corrected here, in the same transaction.
+    // created with, so it is corrected here, in the same transaction. Planning has already checked the model, so a
+    // mismatch here means it changed in between.
     private async Task CorrectModelAccreditationAsync(
         Correction correction,
         ObjectId applicationId,
@@ -337,9 +397,8 @@ public partial class AccreditationNumberCorrectionMigration(
         if (accreditation.AccreditationNumber != correction.OldNumber)
         {
             logger.LogError(
-                "{Ticket} application {ApplicationId}: its domain model Accreditation {AccreditationId} holds "
-                    + "{ModelNumber}, not {OldNumber}, so the whole correction is rolled back. The legacy and model "
-                    + "numbers disagree and need putting right first.",
+                "{Ticket} application {ApplicationId}: its domain model Accreditation {AccreditationId} now holds "
+                    + "{ModelNumber}, not {OldNumber}, so the whole correction is rolled back",
                 correction.Ticket,
                 applicationId,
                 accreditation.EntityId,
@@ -421,7 +480,7 @@ public partial class AccreditationNumberCorrectionMigration(
         var oldNumber = AccreditationNumberPattern().Match(settings.OldNumber?.Trim() ?? "");
         var newNumber = AccreditationNumberPattern().Match(settings.NewNumber?.Trim() ?? "");
         if (!oldNumber.Success || !newNumber.Success)
-            return "OldNumber and NewNumber must both be accreditation numbers such as A27ER5001230456PL";
+            return "OldNumber and NewNumber must both be accreditation numbers such as A27ER9999990456PL";
         if (oldNumber.Value == newNumber.Value)
             return "OldNumber and NewNumber are the same";
 
@@ -437,8 +496,6 @@ public partial class AccreditationNumberCorrectionMigration(
 
     private static bool Replaced(AccreditationApplicationModel application, Correction correction) =>
         (application.PreviousAccreditationNumbers ?? []).Contains(correction.OldNumber);
-
-    private static string Label(bool apply) => apply ? "APPLY" : "DRY RUN";
 
     // One line per application, with its identifiers as separate fields so they can be searched. The organisation's
     // name is left out: its number is enough, and a sole trader's name is a person's.
@@ -469,6 +526,7 @@ public partial class AccreditationNumberCorrectionMigration(
         );
     }
 
+    // For abort lines, which can name several applications.
     private static string Describe(IEnumerable<AccreditationApplicationModel> applications) =>
         string.Join(
             "; ",

@@ -76,7 +76,7 @@ public sealed class OrganisationNameCorrectionOptions
 // transaction): each write is independently guarded, so a failure part-way is repaired by the next
 // run - so after a partial run the flag must stay on and the migration re-run until the log shows
 // the Organisation renamed. Because both copies are written, this does not need dual-write to be
-// off (contrast RA-691). The Organisation is organisation-wide, so renaming it makes 500069's
+// off (the RA-691 correction, since removed, did not). The Organisation is organisation-wide, so renaming it makes 500069's
 // applications for other years (which keep the old name) differ from the read model; each gets a
 // SeededDetailsDiffer conflict so the reconciler accepts that (RecordOtherYearConflictsAsync).
 //

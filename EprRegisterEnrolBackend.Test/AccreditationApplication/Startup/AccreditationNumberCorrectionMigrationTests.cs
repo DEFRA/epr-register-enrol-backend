@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
@@ -27,9 +28,10 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Startup;
 // synthetic.
 public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
 {
-    // A number issued from the registration instead of last year's accreditation, and the right one.
-    private const string OldNumber = "A27ER5001230001PL";
-    private const string NewNumber = "A27ER5001230456PL";
+    // A number issued from the registration instead of last year's accreditation, and the right one. Organisation
+    // 999999 is not a real one.
+    private const string OldNumber = "A27ER9999990001PL";
+    private const string NewNumber = "A27ER9999990456PL";
     private const string Reviewer = "A Reviewer";
     private const string OrganisationName = "Test Organisation Ltd";
 
@@ -61,14 +63,14 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         {
             OrganisationId = "6512a0f0c0ffee0000000001",
             RegistrationId = other == 0 ? "6512a0f0c0ffee0000000002" : ObjectId.GenerateNewId().ToString(),
-            OrgId = 500123,
+            OrgId = 999999,
             OrganisationName = OrganisationName,
             Nation = Nation.England,
             Year = 2027,
             MaterialType = MaterialType.Plastic,
             ApplicationStatus = status,
             ApplicationReference = $"APP-TEST-{other}",
-            RegistrationReference = $"R26ER500123{other + 1:D4}PL",
+            RegistrationReference = $"R26ER999999{other + 1:D4}PL",
             AccreditationReference = accreditationReference,
         };
 
@@ -93,7 +95,12 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         services.AddSingleton(persistence ?? _persistence);
         services.AddSingleton(unitOfWork ?? new LegacyOnlyUnitOfWork());
         if (stores is not null)
+        {
             services.AddSingleton(stores);
+            services.AddSingleton(
+                Options.Create(new DomainModelConfig { DualWrite = unitOfWork is DualWriteUnitOfWork })
+            );
+        }
         return new Migration(
             services.BuildServiceProvider(),
             Options.Create(
@@ -160,11 +167,14 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
     [InlineData("Apply", null, OldNumber, NewNumber, "Ticket")]
     [InlineData("Apply", "785", OldNumber, NewNumber, "Ticket")]
     [InlineData("Apply", "RA-785", null, NewNumber, "must both be accreditation numbers")]
-    [InlineData("Apply", "RA-785", OldNumber, "R26ER5001230456PL", "must both be accreditation numbers")]
+    [InlineData("Apply", "RA-785", OldNumber, "R26ER9999990456PL", "must both be accreditation numbers")]
     [InlineData("Apply", "RA-785", OldNumber, OldNumber, "the same")]
-    [InlineData("Apply", "RA-785", OldNumber, "A28ER5001230456PL", "year")]
-    [InlineData("Apply", "RA-785", OldNumber, "A27WR5001230456PL", "agencyAndProcess")]
-    [InlineData("Apply", "RA-785", OldNumber, "A27ER5001230456GL", "material")]
+    [InlineData("Apply", "RA-785", OldNumber, "A28ER9999990456PL", "year")]
+    [InlineData("Apply", "RA-785", OldNumber, "A27WR9999990456PL", "agencyAndProcess")]
+    [InlineData("Apply", "RA-785", OldNumber, "A27ER9999990456GR", "material")]
+    [InlineData("Apply", "RA-785", OldNumber, "A27ER9999990456GL", "must both be accreditation numbers")]
+    // A non-ASCII digit (Arabic-Indic three) is not a digit here.
+    [InlineData("Apply", "RA-785", OldNumber, "A27ER999999045\u0663PL", "must both be accreditation numbers")]
     public async Task Invalid_config_reads_nothing_and_says_why(
         string mode,
         string? ticket,
@@ -185,7 +195,7 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
 
     // An incident can ask for a correction too; the organisation digits may change, as a renewal's can.
     [Theory]
-    [InlineData("INC1234567", "A27ER5009990456PL")]
+    [InlineData("INC1234567", "A27ER8888880456PL")]
     [InlineData("RA-785", NewNumber)]
     public async Task A_jira_key_or_an_incident_and_another_organisations_digits_are_accepted(
         string ticket,
@@ -218,8 +228,8 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
             .Which.Should()
             .Contain(id.ToString())
             .And.Contain("APP-TEST-0")
-            .And.Contain("org 500123")
-            .And.Contain("R26ER5001230001PL")
+            .And.Contain("org 999999")
+            .And.Contain("R26ER9999990001PL")
             .And.Contain("Approved")
             .And.Contain($"{OldNumber} -> {NewNumber}");
         Logged(LogLevel.Error).Should().BeEmpty();
@@ -244,8 +254,8 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
     public async Task Apply_replaces_the_number_and_adds_the_old_one_to_those_replaced()
     {
         var id = await SeedAsync(Application());
-        await SetAsync(id, OldNumber, "A27ER5001230777PL");
-        var other = await SeedAsync(Application("A27ER5001230789PL", other: 1));
+        await SetAsync(id, OldNumber, "A27ER9999990777PL");
+        var other = await SeedAsync(Application("A27ER9999990789PL", other: 1));
         var otherBefore = await ReadAsync(other);
 
         var result = await ApplyAsync();
@@ -253,7 +263,7 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         result.Should().Be(Migration.RunResult.Applied);
         var application = await ReadAsync(id);
         application.AccreditationReference.Should().Be(NewNumber);
-        application.PreviousAccreditationNumbers.Should().Equal("A27ER5001230777PL", OldNumber);
+        application.PreviousAccreditationNumbers.Should().Equal("A27ER9999990777PL", OldNumber);
         (await ReadAsync(other)).Should().BeEquivalentTo(otherBefore);
         Logged(LogLevel.Information)
             .Should()
@@ -297,7 +307,7 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         new()
         {
             // Neither number held: OldNumber is wrong, or the record has moved on.
-            new[] { "A27ER5001230002PL" },
+            new[] { "A27ER9999990002PL" },
             // Both held.
             new[] { OldNumber, NewNumber },
             // The old number held twice.
@@ -328,20 +338,21 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
             .Contain(held.Contains(OldNumber) || held.Contains(NewNumber) ? "APP-TEST-0" : "by 0 application(s)");
     }
 
-    // A number another application replaced must never be issued again (AccreditationNumberIssuer treats it as held).
+    // A number another application of the organisation replaced is not given out again by a correction. (The issuer's
+    // continuous-renewal path doesn't check replaced numbers, so this is the correction's own rule.)
     [Fact]
     public async Task A_new_number_another_application_replaced_aborts()
     {
         await SeedAsync(Application());
-        var retired = await SeedAsync(Application("A27ER5001230789PL", other: 1));
-        await SetAsync(retired, "A27ER5001230789PL", NewNumber);
+        var retired = await SeedAsync(Application("A27ER9999990789PL", other: 1));
+        await SetAsync(retired, "A27ER9999990789PL", NewNumber);
         var before = await SnapshotAsync();
 
         var result = await ApplyAsync();
 
         result.Should().Be(Migration.RunResult.Aborted);
         (await SnapshotAsync()).Should().Equal(before);
-        Logged(LogLevel.Error).Should().ContainSingle(m => m.Contains("must not be issued again"));
+        Logged(LogLevel.Error).Should().ContainSingle(m => m.Contains("not issued again here"));
     }
 
     // --- the guarded write ------------------------------------------------------------------------------------------
@@ -350,7 +361,7 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
     public async Task A_number_changed_after_planning_is_not_overwritten()
     {
         var id = await SeedAsync(Application());
-        const string changedMeanwhile = "A27ER5001230999PL";
+        const string changedMeanwhile = "A27ER9999990999PL";
         var racing = new BeforeWorkUnitOfWork(() => SetAsync(id, changedMeanwhile));
 
         var result = await ApplyAsync(racing);
@@ -481,32 +492,57 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
         (await ModelApplicationAsync(id)).ReservedAccreditationNumber.Should().Be(NewNumber);
     }
 
-    // The model must never disagree with legacy: an Accreditation holding some other number rolls the legacy write back,
-    // and the reason is logged.
+    // Migrates the application with the real unit of work, as the first dual-write would.
+    private static Task MigrateAsync(IDualWriteUnitOfWork unitOfWork, ObjectId id) =>
+        unitOfWork.RunAsync("Test", id.ToString(), (_, _) => Task.FromResult<IResult>(Results.Ok()), Ct);
+
+    // With DualWrite off the write can't reach the model, and nothing would correct its Accreditation later, so it
+    // aborts rather than leave the two disagreeing for good.
     [Fact]
-    public async Task A_model_accreditation_holding_another_number_rolls_the_whole_write_back()
+    public async Task Dual_write_off_with_a_model_accreditation_aborts()
+    {
+        var (dualWrite, stores) = DualWrite();
+        var id = await SeedAsync(Application());
+        await MigrateAsync(dualWrite, id);
+        var before = await SnapshotAsync();
+
+        var result = await CreateMigration(mode: "Apply", unitOfWork: new LegacyOnlyUnitOfWork(), stores: stores)
+            .RunAsync(Ct);
+
+        result.Should().Be(Migration.RunResult.Aborted);
+        (await SnapshotAsync()).Should().Equal(before);
+        Logged(LogLevel.Error).Should().ContainSingle(m => m.Contains("DualWrite is off"));
+    }
+
+    // The model must never disagree with legacy: planning reads the model too, so even the dry run reports an
+    // Accreditation holding some other number, and nothing is written.
+    [Theory]
+    [InlineData("DryRun")]
+    [InlineData("Apply")]
+    public async Task A_model_accreditation_holding_another_number_aborts(string mode)
     {
         var (unitOfWork, stores) = DualWrite();
         var id = await SeedAsync(Application());
         // Migrate the application, then give its Accreditation a number that is neither the old nor the new one.
-        await unitOfWork.RunAsync("Test", id.ToString(), (_, _) => Task.FromResult<IResult>(Results.Ok()), Ct);
+        await MigrateAsync(unitOfWork, id);
         await ModelAccreditations.UpdateOneAsync(
             a => a.IsCurrent && a.ApplicationId == id,
-            Builders<AccreditationEntity>.Update.Set(a => a.AccreditationNumber, "A27ER5001230555PL"),
+            Builders<AccreditationEntity>.Update.Set(a => a.AccreditationNumber, "A27ER9999990555PL"),
             cancellationToken: Ct
         );
 
-        var result = await CreateMigration(mode: "Apply", unitOfWork: unitOfWork, stores: stores).RunAsync(Ct);
+        var result = await CreateMigration(mode: mode, unitOfWork: unitOfWork, stores: stores).RunAsync(Ct);
 
-        result.Should().Be(Migration.RunResult.NotWritten);
+        result.Should().Be(Migration.RunResult.Aborted);
         var application = await ReadAsync(id);
         application.AccreditationReference.Should().Be(OldNumber);
         application.PreviousAccreditationNumbers.Should().BeEmpty();
         (await ModelAccreditations.Find(a => a.IsCurrent && a.ApplicationId == id).SingleAsync(Ct))
             .AccreditationNumber.Should()
-            .Be("A27ER5001230555PL");
-        Logged(LogLevel.Error).Should().Contain(m => m.Contains("holds A27ER5001230555PL, not " + OldNumber));
-        Logged(LogLevel.Error).Should().Contain(m => m.Contains("rolled back"));
+            .Be("A27ER9999990555PL");
+        Logged(LogLevel.Error)
+            .Should()
+            .ContainSingle(m => m.StartsWith("RA-785 ABORTED") && m.Contains("holds A27ER9999990555PL, not " + OldNumber));
     }
 
     // Runs something just before the work, to change the record between planning and writing.

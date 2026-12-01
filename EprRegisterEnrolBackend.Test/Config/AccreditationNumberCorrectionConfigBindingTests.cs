@@ -43,8 +43,8 @@ public class AccreditationNumberCorrectionConfigBindingTests(MongoIntegrationFix
             {
                 ["Migrations:AccreditationNumberCorrection:Mode"] = "Apply",
                 ["Migrations:AccreditationNumberCorrection:Ticket"] = "RA-785",
-                ["Migrations:AccreditationNumberCorrection:OldNumber"] = "A27ER5001230001PL",
-                ["Migrations:AccreditationNumberCorrection:NewNumber"] = "A27ER5001230456PL",
+                ["Migrations:AccreditationNumberCorrection:OldNumber"] = "A27ER9999990001PL",
+                ["Migrations:AccreditationNumberCorrection:NewNumber"] = "A27ER9999990456PL",
                 ["Migrations:AccreditationNumberCorrection:SpotCheckConfirmedBy"] = "A Reviewer",
             }
         );
@@ -56,8 +56,8 @@ public class AccreditationNumberCorrectionConfigBindingTests(MongoIntegrationFix
 
         options.Mode.Should().Be("Apply");
         options.Ticket.Should().Be("RA-785");
-        options.OldNumber.Should().Be("A27ER5001230001PL");
-        options.NewNumber.Should().Be("A27ER5001230456PL");
+        options.OldNumber.Should().Be("A27ER9999990001PL");
+        options.NewNumber.Should().Be("A27ER9999990456PL");
         options.SpotCheckConfirmedBy.Should().Be("A Reviewer");
     }
 }
