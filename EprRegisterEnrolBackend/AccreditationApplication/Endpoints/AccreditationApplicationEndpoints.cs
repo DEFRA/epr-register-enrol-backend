@@ -748,7 +748,8 @@ public static class AccreditationApplicationEndpoints
 
     // RA-765: the /manage pages find a glass operator's applications by their recycling process. ReEx can give none,
     // or one we don't recognise, where it gave one before, and an application seeded without it would be missing
-    // from those pages. So the latest granted application's is used, then the registration's.
+    // from those pages. So the registration's is used, as those pages find it by that, then the latest granted
+    // application's, which can be older: a renewal keeps its number when the operator changes process.
     private static async Task<GlassRecyclingProcess?> GlassProcessToSeedAsync(
         ReExAccreditationDto reEx,
         AccreditationApplicationModel? latestGranted,
@@ -759,14 +760,12 @@ public static class AccreditationApplicationEndpoints
     {
         if (reEx.GlassRecyclingProcess is not null || materialType != MaterialType.Glass)
             return reEx.GlassRecyclingProcess;
-        if (latestGranted?.GlassRecyclingProcess is { } granted)
-            return granted;
 
         var registration = await registrations.FindCurrentByReExRegistrationIdAsync(
             registrationId,
             CancellationToken.None
         );
-        return registration?.GlassRecyclingProcess;
+        return registration?.GlassRecyclingProcess ?? latestGranted?.GlassRecyclingProcess;
     }
 
     private static async Task<IResult> Seed(

@@ -48,13 +48,26 @@ public sealed class SeedGlassProcessEndpointTests(MongoIntegrationFixture fixtur
             registration.Version.Should().BeGreaterThan(1);
     }
 
+    // An operator that changed process since its last grant: its renewal keeps its number, so the latest granted
+    // application can hold the old one.
     [Fact]
-    public async Task ReExGivesNoProcess_TheLatestGrantedApplicationsIsUsedBeforeTheRegistrations()
+    public async Task ReExGivesNoProcess_TheRegistrationsIsUsedBeforeTheLatestGrantedApplications()
+    {
+        using var host = Host(reEx: null);
+        await HoldsApplication(host, Year - 1, GlassRecyclingProcess.Remelt);
+        await HoldsRegistration(host, GlassRecyclingProcess.Other);
+
+        (await Seed(host)).GlassRecyclingProcess.Should().Be(GlassRecyclingProcess.Other);
+        (await Registration(host))!.GlassRecyclingProcess.Should().Be(GlassRecyclingProcess.Other);
+    }
+
+    [Fact]
+    public async Task ReExGivesNoProcess_TheLatestGrantedApplicationsIsUsedWhenTheRegistrationHasNone()
     {
         using var host = Host(reEx: null);
         await HoldsApplication(host, Year - 2, GlassRecyclingProcess.Remelt);
         await HoldsApplication(host, Year - 1, GlassRecyclingProcess.Other);
-        await HoldsRegistration(host, GlassRecyclingProcess.Remelt);
+        await HoldsRegistration(host, process: null);
 
         (await Seed(host)).GlassRecyclingProcess.Should().Be(GlassRecyclingProcess.Other);
     }
