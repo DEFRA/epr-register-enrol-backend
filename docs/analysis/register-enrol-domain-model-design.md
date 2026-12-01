@@ -1223,7 +1223,7 @@ in `AccreditationDetails`. Envelope fields such as `status` and `applicationRefe
 | `registrationReference` | Registration.`registrationNumber` | derived | ⚠ Before phase 3 it was per application, so two applications under one registration can disagree after a regenerate. The migration keeps the number per §6.1 step 1 and puts the others into `previousRegistrationNumbers` ([R4](#7-risks)). With `DualWrite` on, the number is fixed once issued and is never regenerated (§6.2) |
 | `previousRegistrationNumbers[]` | Registration.`previousRegistrationNumbers[]` (+ history) | derived | No consumer reads it |
 | `accreditationReference` | before approval: Application.`reservedAccreditationNumber`; after approval: Accreditation.`accreditationNumber` | derived (reserved ∨ accreditation) | ⚠ Minted **before** approval by design (M2), so it must be reserved on the Application and copied to the Accreditation at approval |
-| `previousAccreditationNumbers[]` | Application.`previousReservedAccreditationNumbers[]` | stored | An approved Accreditation's number **never changes** (Q7), so the Accreditation has no previous-numbers list. Only the reserved number on an undecided Application can be regenerated |
+| `previousAccreditationNumbers[]` | Application.`previousReservedAccreditationNumbers[]` | stored | An approved Accreditation's number doesn't change in the normal course (Q7), so the Accreditation has no previous-numbers list: its version history records any change. Only the reserved number on an undecided Application can be regenerated. The one exception is a reviewed correction of a wrongly issued number (RA-785's `AccreditationNumberCorrectionMigration`), which adds the old number to this list on the approved Application and versions the Accreditation with reason `AccreditationNumberCorrected` |
 | `submittedBy` {fullName, jobTitle, email} | Application | stored | |
 | `submitterContactDetails` | Organisation.`submitterContactDetails` | derived | ⚠ The comment (RA-480) says "registration submitter", but the code copies the **organisation's** (`HttpReExApiAdapter.cs:361`). The model follows the code ([Q8](#q8)) |
 | `withdrawalReason` | Application | stored | |
@@ -1741,7 +1741,8 @@ Status after the 2026-10-21 review: **✅ confirmed**, **✏️ revised**, **❌
   are application overlays. *(Q12 asks whether any edit type should be an immediate variation; still open.)*
 - **A8 ✅** New ORSs and interim sites reserve their id or number immediately and keep it if the application fails.
 - **A9 ✅** The accreditation number is minted before approval. Regenerating before approval changes only
-  the reserved number. After approval the number is immutable (Q7).
+  the reserved number. After approval the number is fixed (Q7), except for a reviewed correction of a wrongly
+  issued number (RA-785's `AccreditationNumberCorrectionMigration`).
 - **A10 ⏳** Deployed CDP Mongo supports multi-document transactions. **Unknown, and a blocker:** B0 confirms
   it before B3. R5 gives the fallback.
 - **A11 ❌** *Was:* seed stores the prior-year ReEx accreditation.
@@ -1796,7 +1797,7 @@ Status after the 2026-10-21 review: **✅ confirmed**, **✏️ revised**, **❌
 | <a id="q4"></a>Q4 | Can a Registration be suspended; does cancellation cascade? | **Adopt ReEx's rule**: no suspension; cancelling a registration force-cancels its accreditations | §3.4, §6.2, [Q16](#q16) |
 | <a id="q5"></a>Q5 | Can an Interim Site be suspended on its own? | **No.** It can only be removed or re-added | §3.2, §3.4. *Still open: can an ORS be withdrawn from a Registration?* |
 | Q6 | Are interim sites suspended with their ORS? | **Yes**, for that ORS | §3.4 effective validity |
-| <a id="q7"></a>Q7 | Does "reapply" change an existing accreditation's number? | **No.** Each year is a new application leading to a new accreditation for that year and material. An existing accreditation's number never changes | §3.2, §5.1, [Q18](#q18) |
+| <a id="q7"></a>Q7 | Does "reapply" change an existing accreditation's number? | **No.** Each year is a new application leading to a new accreditation for that year and material. An existing accreditation's number never changes, except for a reviewed correction of a wrongly issued number (RA-785's `AccreditationNumberCorrectionMigration`, which versions the Accreditation with reason `AccreditationNumberCorrected`) | §3.2, §5.1, [Q18](#q18) |
 | <a id="q10"></a>Q10 | Should an old registration number still resolve? | **Yes**, to the last version that carried that number | §5.2 |
 | <a id="q11"></a>Q11 | Are `recyclingProcess` and the sampling plan needed? | **Yes to both, but not exposed** through the API | §3.2, §5.2, A17. *Still open: the source of `recyclingProcess`* |
 | Q14 | Is unsuspension automatic? | **Always manual** | §3.4 |
