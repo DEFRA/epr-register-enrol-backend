@@ -18,7 +18,11 @@ public class AccreditationEntity : VersionedEntityBase
     /// <summary>The year the accreditation applies to, not the year it was created or approved.</summary>
     public int Year { get; set; }
 
-    /// <summary>Immutable once approved. Unique across organisations among current versions.</summary>
+    /// <summary>
+    /// Fixed once approved, except for a reviewed correction (a number issued wrongly from bad source data, or one the
+    /// regulator asks to change), made through AccreditationNumberCorrectionMigration, which writes a new version.
+    /// Unique across organisations among current versions.
+    /// </summary>
     public string? AccreditationNumber { get; set; }
 
     /// <summary>The approving Application's <c>entityId</c>.</summary>
