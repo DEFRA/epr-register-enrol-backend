@@ -171,8 +171,10 @@ public static class PaymentEndpoints
             return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
         }
 
-        payment.GovUkPay.PaymentId = response.PaymentId;
-        payment.GovUkPay.CreatedDate = response.CreatedDate;
+        // NewCardPayment always sets the GOV.UK Pay details.
+        var govUkPay = payment.GovUkPay!;
+        govUkPay.PaymentId = response.PaymentId;
+        govUkPay.CreatedDate = response.CreatedDate;
         Apply(payment, response, PaymentHistorySources.Create);
         if (!await payments.Payments.UpdateAsync(payment, CancellationToken.None))
             logger.LogError(
