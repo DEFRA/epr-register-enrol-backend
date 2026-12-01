@@ -4,28 +4,28 @@ using EprRegisterEnrolBackend.AccreditationChanges;
 namespace EprRegisterEnrolBackend.Payments;
 
 /// <summary>
-/// RA-834: an offline payment (bank transfer) is only known once a regulator duly makes the application in Case
+/// RA-723: an offline payment (bank transfer) is only known once a regulator duly makes the application in Case
 /// Management with the date it was paid. Each duly making records its own payment for that one application, unless
 /// the application has already been paid (by GOV.UK Pay, or a repeat of the same push).
 /// </summary>
-public static class OfflinePaymentRecorder
+public sealed class OfflinePaymentRecorder(
+    IPaymentPersistence payments,
+    IAccreditationApplicationPersistence applications,
+    ILogger<OfflinePaymentRecorder> logger
+)
 {
-    public static async Task RecordFromDulyMadeAsync(
-        IServiceProvider services,
+    public async Task RecordFromDulyMadeAsync(
         AccreditationChangeRequest request,
         DulyMadePayment dulyMade,
-        ILogger logger,
         CancellationToken cancellationToken
     )
     {
         var (workItemId, paymentDate, recordedById, recordedByName) = dulyMade;
-        if (services.GetService<IPaymentPersistence>() is not { } payments)
-            return;
         var item = request.Sites.SingleOrDefault(s => s.CaseManagementWorkItemId == workItemId);
         if (item?.ChargePence is not > 0)
             return;
 
-        var previous = await payments.ListForItemAsync(item.ItemId, cancellationToken);
+        var previous = await payments.ListForItemsAsync([item.ItemId], cancellationToken);
         if (previous.Exists(p => p.Paid))
         {
             logger.LogInformation(
@@ -37,11 +37,9 @@ public static class OfflinePaymentRecorder
 
         var accreditation = request.ApplicationId is null
             ? null
-            : await services
-                .GetRequiredService<IAccreditationApplicationPersistence>()
-                .GetByIdAsync(request.OrganisationId, request.ApplicationId);
+            : await applications.GetByIdAsync(request.OrganisationId, request.ApplicationId);
         var regulator =
-            PaymentEndpoints.RegulatorFor(accreditation?.Nation)
+            PaymentRules.RegulatorFor(accreditation?.Nation)
             ?? new PaymentRegulator { Code = "Other", Nation = accreditation?.Nation?.ToString() ?? "Unknown" };
 
         var now = DateTime.UtcNow;

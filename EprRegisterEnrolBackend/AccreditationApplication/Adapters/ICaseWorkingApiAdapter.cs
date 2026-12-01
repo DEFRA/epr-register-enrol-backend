@@ -54,7 +54,7 @@ public interface ICaseWorkingApiAdapter
         CancellationToken cancellationToken = default
     );
 
-    // RA-834: tells ManagementBe GOV.UK Pay has confirmed a card payment covering this work item. Never throws:
+    // RA-720: tells ManagementBe GOV.UK Pay has confirmed a card payment covering this work item. Never throws:
     // false when it could not be told, for the caller to log and try again later.
     Task<bool> RecordCardPaymentAsync(
         Guid workItemId,
@@ -140,7 +140,7 @@ public enum WithdrawResult
     Failed,
 }
 
-/// <summary>RA-834: a confirmed GOV.UK Pay card payment, as ManagementBe records it on one work item.</summary>
+/// <summary>RA-720: a confirmed GOV.UK Pay card payment, as ManagementBe records it on one work item.</summary>
 public sealed record CardPaymentNotice(
     int AmountPence,
     int TotalPaidPence,

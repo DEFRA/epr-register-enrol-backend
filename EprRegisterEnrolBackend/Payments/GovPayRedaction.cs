@@ -3,14 +3,15 @@ using System.Text.Json.Nodes;
 namespace EprRegisterEnrolBackend.Payments;
 
 /// <summary>
-/// RA-834: what we keep of a GOV.UK Pay response. Personal data, card numbers, our return token and the single-use
+/// RA-719: what we keep of a GOV.UK Pay response. Personal data, card numbers, our return token and the single-use
 /// pay links are removed; everything else is kept as sent. Anything new under <c>card_details</c> is dropped unless
 /// it is on the allow list, so a new card field is never stored by accident.
 /// </summary>
 public static class GovPayRedaction
 {
     private static readonly string[] RemovedTopLevel = ["email"];
-    private static readonly HashSet<string> CardDetailsKept = ["card_brand", "card_type", "expiry_date", "wallet_type"];
+    // RA-719: no card details are stored; brand, type and wallet only say how it was paid, for support.
+    private static readonly HashSet<string> CardDetailsKept = ["card_brand", "card_type", "wallet_type"];
     private static readonly string[] RemovedLinks = ["next_url", "next_url_post"];
 
     public static JsonObject Redact(JsonObject body)

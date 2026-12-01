@@ -78,7 +78,7 @@ public class MongoIndexInitializerService(
                             serviceProvider.GetRequiredService<IRecyclingOperationsAuditPersistence>();
                         _ = serviceProvider.GetRequiredService<IPendingUploadService>();
                         _ = serviceProvider.GetRequiredService<ICaseManagementAuthNonceStore>();
-                        // RA-834: creates the payments collection if it is missing, then its indexes.
+                        // RA-600: creates the payments collection if it is missing, then its indexes.
                         // Registered only with in-year changes on, so it may be absent.
                         _ = serviceProvider.GetService<EprRegisterEnrolBackend.Payments.IPaymentPersistence>();
                     },

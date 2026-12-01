@@ -14,7 +14,7 @@ using static EprRegisterEnrolBackend.Test.TestSupport.ProblemAssertions;
 
 namespace EprRegisterEnrolBackend.Test.AdminApi;
 
-// RA-834 spike: the admin payments search and detail, driven the way the admin service calls them (signed, through
+// RA-600: the admin payments search and detail, driven the way the admin service calls them (signed, through
 // the real host outside Development) over a real ephemeral Mongo seeded with a card payment and an offline one.
 public class PaymentAdminEndpointTests : IDisposable
 {

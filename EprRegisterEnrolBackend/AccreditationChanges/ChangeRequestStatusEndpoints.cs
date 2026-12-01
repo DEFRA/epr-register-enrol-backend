@@ -129,15 +129,16 @@ public static class ChangeRequestStatusEndpoints
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );
-                // RA-834: after the item is saved, a duly make that recorded a payment date records the offline
-                // payment, unless the item was already paid by card.
+                // RA-723: after the item is saved, a duly make that recorded a payment date records the offline
+                // payment, unless the item was already paid by card. No recorder where payments aren't set up.
                 if (
                     push.MappedStatus == ChangeItemStatus.DulyMade
                     && request.PaymentDate is { } paymentDate
                     && result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }
+                    && httpContext.RequestServices.GetService<EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder>()
+                        is { } recorder
                 )
-                    await EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder.RecordFromDulyMadeAsync(
-                        httpContext.RequestServices,
+                    await recorder.RecordFromDulyMadeAsync(
                         known,
                         new EprRegisterEnrolBackend.Payments.DulyMadePayment(
                             workItemId,
@@ -145,7 +146,6 @@ public static class ChangeRequestStatusEndpoints
                             request.PaymentRecordedById,
                             request.PaymentRecordedByName
                         ),
-                        logger,
                         CancellationToken.None
                     );
                 return result;

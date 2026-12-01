@@ -4,7 +4,7 @@ using MongoDB.Bson.Serialization.Attributes;
 namespace EprRegisterEnrolBackend.Payments;
 
 /// <summary>
-/// RA-834: one payment attempt in the <c>payments</c> collection. A GOV.UK Pay attempt covers every application in
+/// RA-600: one payment attempt in the <c>payments</c> collection. A GOV.UK Pay attempt covers every application in
 /// the submission; an offline payment (recorded when an application is duly made) covers exactly one. See the
 /// "GOV.UK Pay: payments collection (draft schema)" Confluence page.
 /// </summary>

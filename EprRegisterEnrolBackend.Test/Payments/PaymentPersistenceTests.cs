@@ -107,7 +107,7 @@ public sealed class PaymentPersistenceTests : IDisposable
     {
         var payment = Payment(finished: false, paid: false, items: [ItemA]);
         await _persistence.InsertAsync(payment, Ct);
-        var stale = (await _persistence.ListForItemAsync(ItemA, Ct)).Single();
+        var stale = (await _persistence.ListForItemsAsync([ItemA], Ct)).Single();
 
         payment.Status = PaymentStatus.InProgress;
         (await _persistence.UpdateAsync(payment, Ct)).Should().BeTrue();
@@ -115,7 +115,7 @@ public sealed class PaymentPersistenceTests : IDisposable
 
         stale.Status = PaymentStatus.Error;
         (await _persistence.UpdateAsync(stale, Ct)).Should().BeFalse();
-        (await _persistence.ListForItemAsync(ItemA, Ct)).Single().Status.Should().Be(PaymentStatus.InProgress);
+        (await _persistence.ListForItemsAsync([ItemA], Ct)).Single().Status.Should().Be(PaymentStatus.InProgress);
     }
 
     [Fact]
@@ -128,10 +128,13 @@ public sealed class PaymentPersistenceTests : IDisposable
 
         (await _persistence.GetByReturnTokenHashAsync("sha256:mine", Ct))!.PaymentId.Should().Be(newer.PaymentId);
         (await _persistence.GetByReturnTokenHashAsync("sha256:none", Ct)).Should().BeNull();
-        (await _persistence.ListForItemAsync(ItemA, Ct)).Select(p => p.PaymentId)
+        (await _persistence.ListForItemsAsync([ItemA], Ct)).Select(p => p.PaymentId)
             .Should()
             .Equal(newer.PaymentId, older.PaymentId);
-        (await _persistence.ListForItemAsync(ItemB, Ct)).Should().ContainSingle();
+        (await _persistence.ListForItemsAsync([ItemB], Ct)).Should().ContainSingle();
+        (await _persistence.ListForItemsAsync([ItemA, ItemB], Ct)).Select(p => p.PaymentId)
+            .Should()
+            .Equal(newer.PaymentId, older.PaymentId);
     }
 
     [Fact]

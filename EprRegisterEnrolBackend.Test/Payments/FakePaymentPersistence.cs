@@ -1,12 +1,14 @@
 using EprRegisterEnrolBackend.Payments;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.Test.Payments;
 
 // An in-memory payments store for endpoint tests. It enforces the same two rules the Mongo indexes do (one open
 // attempt and one paid payment per change request item) and the optimistic version check; PaymentPersistenceTests
-// proves the real indexes against a real server.
+// proves the real indexes against a real server. Like Mongo, it stores and hands out copies, so a change the
+// endpoint never saves never reaches the store.
 public sealed class FakePaymentPersistence : IPaymentPersistence
 {
     private readonly List<PaymentRecord> _payments = [];
@@ -17,14 +19,14 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
         get
         {
             lock (_lock)
-                return [.. _payments];
+                return [.. _payments.Select(Copy)];
         }
     }
 
     public void Seed(PaymentRecord payment)
     {
         lock (_lock)
-            _payments.Add(payment);
+            _payments.Add(Copy(payment));
     }
 
     public Task<bool> InsertAsync(PaymentRecord payment, CancellationToken ct = default)
@@ -33,7 +35,7 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
         {
             if (Clashes(payment))
                 return Task.FromResult(false);
-            _payments.Add(payment);
+            _payments.Add(Copy(payment));
             return Task.FromResult(true);
         }
     }
@@ -41,22 +43,23 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
     public Task<PaymentRecord?> GetByReturnTokenHashAsync(string tokenHash, CancellationToken ct = default)
     {
         lock (_lock)
-            return Task.FromResult(_payments.FirstOrDefault(p => p.GovUkPay?.ReturnTokenHash == tokenHash));
+            return Task.FromResult(_payments.Where(p => p.GovUkPay?.ReturnTokenHash == tokenHash).Select(Copy).FirstOrDefault());
     }
 
     public Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default)
     {
         lock (_lock)
-            return Task.FromResult(_payments.FirstOrDefault(p => p.PaymentId == paymentId));
+            return Task.FromResult(_payments.Where(p => p.PaymentId == paymentId).Select(Copy).FirstOrDefault());
     }
 
-    public Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default)
+    public Task<List<PaymentRecord>> ListForItemsAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken ct = default)
     {
         lock (_lock)
             return Task.FromResult(
                 _payments
-                    .Where(p => p.Applications.Exists(a => a.Legacy.ItemId == itemId))
+                    .Where(p => p.Applications.Exists(a => itemIds.Contains(a.Legacy.ItemId)))
                     .OrderByDescending(p => p.CreatedAt)
+                    .Select(Copy)
                     .ToList()
             );
     }
@@ -70,7 +73,7 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
                 return Task.FromResult(false);
             payment.Version++;
             payment.UpdatedAt = DateTime.UtcNow;
-            _payments[stored] = payment;
+            _payments[stored] = Copy(payment);
             return Task.FromResult(true);
         }
     }
@@ -85,6 +88,9 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
 
     public Task<BsonDocument?> GetStoredAsync(string paymentId, TimeSpan? maxTime, CancellationToken ct = default) =>
         throw new NotSupportedException("The admin search is tested against Mongo.");
+
+    private static PaymentRecord Copy(PaymentRecord payment) =>
+        BsonSerializer.Deserialize<PaymentRecord>(payment.ToBsonDocument());
 
     private bool Clashes(PaymentRecord payment)
     {

@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
 
 namespace EprRegisterEnrolBackend.Payments;
@@ -9,8 +10,8 @@ namespace EprRegisterEnrolBackend.Payments;
 public static class PaymentRules
 {
     /// <summary>
-    /// The request's charged items that still need paying for: a charge, and neither refused nor withdrawn (an item
-    /// refused before it was paid for is never paid).
+    /// The request's charged items that still need paying for: a charge, and not refused, withdrawn (an item refused
+    /// before it was paid for is never paid) or back in progress with the operator.
     /// </summary>
     public static List<ChangeRequestSite> ChargedItems(AccreditationChangeRequest request) =>
         request
@@ -42,7 +43,7 @@ public static class PaymentRules
     /// couldn't be asked about), InProgress (an open card attempt) or Outstanding.
     /// </summary>
     public static string State(
-        IReadOnlyCollection<PaymentEndpoints.ItemPaymentView> items,
+        IReadOnlyCollection<ItemPaymentView> items,
         IEnumerable<PaymentRecord> payments,
         bool unknown
     )
@@ -58,4 +59,13 @@ public static class PaymentRules
             return "Unknown";
         return payments.Any(p => !p.Finished) ? "InProgress" : "Outstanding";
     }
+
+    /// <summary>RA-718: the regulator GOV.UK Pay takes card payments for, or null where it takes none.</summary>
+    public static PaymentRegulator? RegulatorFor(Nation? nation) =>
+        nation switch
+        {
+            Nation.England => new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
+            Nation.Wales => new PaymentRegulator { Code = "NRW", Nation = "GB-WLS" },
+            _ => null,
+        };
 }

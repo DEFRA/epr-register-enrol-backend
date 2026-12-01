@@ -11,7 +11,7 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AdminApi.Payments;
 
 /// <summary>
-/// RA-834 spike: the payments the operator backend has recorded (GOV.UK Pay attempts and offline payments recorded
+/// RA-600: the payments the operator backend has recorded (GOV.UK Pay attempts and offline payments recorded
 /// at duly making), for the Admin UI. Follows the Operator journey search: <c>q</c> with <c>searchFields</c>,
 /// repeatable filters, <c>pageNumber</c> and <c>limit</c>, newest first, the same page envelope and errors. The
 /// detail returns the stored document, which can hold the regulator who recorded an offline payment.
@@ -170,7 +170,7 @@ public static class PaymentAdminEndpoints
     }
 }
 
-/// <summary>RA-834: one payment in the admin listing. No card or personal data: the detail has the stored record.</summary>
+/// <summary>RA-600: one payment in the admin listing. No card or personal data: the detail has the stored record.</summary>
 public sealed record PaymentAdminRow(
     string PaymentId,
     string OrganisationId,

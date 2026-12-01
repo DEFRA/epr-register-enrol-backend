@@ -13,6 +13,9 @@ public sealed class FakeGovPayClient : IGovPayClient
     // The state GET /v1/payments/{id} answers with, by GOV.UK Pay payment id; "created" when not set.
     public Dictionary<string, (string Status, string? Code, int? Amount)> States { get; } = [];
 
+    /// <summary>When a successful payment says GOV.UK Pay captured it.</summary>
+    public const string CapturedAt = "2026-11-30T23:50:12.000Z";
+
     public Exception? CreateThrows { get; set; }
     public int? CreateHttpStatus { get; set; }
     public Exception? GetThrows { get; set; }
@@ -60,18 +63,16 @@ public sealed class FakeGovPayClient : IGovPayClient
         var stateNode = new JsonObject { ["status"] = state, ["finished"] = state is not ("created" or "started" or "submitted") };
         if (code is not null)
             stateNode["code"] = code;
-        return Task.FromResult(
-            new GovPayResponse(
-                200,
-                new JsonObject
-                {
-                    ["payment_id"] = paymentId,
-                    ["amount"] = amount ?? 32800,
-                    ["email"] = "payer@example.com",
-                    ["card_details"] = new JsonObject { ["last_digits_card_number"] = "1111", ["cardholder_name"] = "A Payer" },
-                    ["state"] = stateNode,
-                }
-            )
-        );
+        var body = new JsonObject
+        {
+            ["payment_id"] = paymentId,
+            ["amount"] = amount ?? 32800,
+            ["email"] = "payer@example.com",
+            ["card_details"] = new JsonObject { ["last_digits_card_number"] = "1111", ["cardholder_name"] = "A Payer" },
+            ["state"] = stateNode,
+        };
+        if (state == "success")
+            body["settlement_summary"] = new JsonObject { ["capture_submit_time"] = CapturedAt };
+        return Task.FromResult(new GovPayResponse(200, body));
     }
 }

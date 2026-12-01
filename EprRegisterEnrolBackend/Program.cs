@@ -153,7 +153,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
             builder.Configuration.GetSection(ChangeRequestItemBackfillOptions.SectionName)
         );
         builder.Services.AddHostedService<ChangeRequestItemBackfill>();
-        // RA-834: GOV.UK Pay card payments for submitted change requests, and the payments collection.
+        // RA-600: GOV.UK Pay card payments for submitted change requests, and the payments collection.
         builder.Services.AddPayments(builder.Configuration);
         builder.Services.AddInYearCharges(builder.Configuration);
     }
@@ -460,6 +460,15 @@ static WebApplication SetupApplication(WebApplication app)
         startupLogger.LogWarning(
             "CASE_MANAGEMENT_API_SHARED_SECRET is not configured — outbound case working API calls will be unsigned."
         );
+    var govPayCfg = app
+        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EprRegisterEnrolBackend.Payments.GovPayConfig>>()
+        .Value;
+    if (string.IsNullOrWhiteSpace(govPayCfg.FrontendBaseUrl))
+        startupLogger.LogWarning(
+            "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
+        );
+    if (string.IsNullOrWhiteSpace(govPayCfg.ApiKey))
+        startupLogger.LogWarning("GOV_PAY__API_KEY is not configured — card payments cannot be started.");
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
@@ -553,7 +562,7 @@ static WebApplication SetupApplication(WebApplication app)
         app.UseAccreditationChangeEndpoints();
         // RA-495: Case Management's status pushes for the work items change requests raise.
         app.UseChangeRequestStatusEndpoints();
-        // RA-834: pay a submitted change request through GOV.UK Pay.
+        // RA-600: pay a submitted change request through GOV.UK Pay.
         app.UsePaymentEndpoints();
     }
 

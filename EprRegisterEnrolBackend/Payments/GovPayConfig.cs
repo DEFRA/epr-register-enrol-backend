@@ -1,6 +1,6 @@
 namespace EprRegisterEnrolBackend.Payments;
 
-/// <summary>RA-834: GOV.UK Pay settings, from the <c>GovPay</c> section. The API key is the CDP secret GOV_PAY__API_KEY.</summary>
+/// <summary>RA-600: GOV.UK Pay settings, from the <c>GovPay</c> section. The API key is the CDP secret GOV_PAY__API_KEY.</summary>
 public class GovPayConfig
 {
     public const string SectionName = "GovPay";

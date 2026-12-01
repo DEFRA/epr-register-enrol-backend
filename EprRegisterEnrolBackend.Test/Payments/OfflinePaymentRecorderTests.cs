@@ -22,14 +22,6 @@ public class OfflinePaymentRecorderTests
     private readonly FakeAccreditationApplicationPersistence _applications = new();
     private readonly Guid _workItemId = Guid.NewGuid();
 
-    private IServiceProvider Services(bool withPayments = true)
-    {
-        var services = new ServiceCollection().AddSingleton<IAccreditationApplicationPersistence>(_applications);
-        if (withPayments)
-            services.AddSingleton<IPaymentPersistence>(_payments);
-        return services.BuildServiceProvider();
-    }
-
     private AccreditationChangeRequest Request(int charge = 32800, string? applicationId = "app")
     {
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
@@ -59,14 +51,13 @@ public class OfflinePaymentRecorderTests
         return request;
     }
 
-    private Task Record(AccreditationChangeRequest request, IServiceProvider? services = null) =>
-        OfflinePaymentRecorder.RecordFromDulyMadeAsync(
-            services ?? Services(),
-            request,
-            new DulyMadePayment(_workItemId, new DateOnly(2026, 12, 1), "caseworker-1", "Casey Worker"),
-            NullLogger.Instance,
-            Ct
-        );
+    private Task Record(AccreditationChangeRequest request) =>
+        new OfflinePaymentRecorder(_payments, _applications, NullLogger<OfflinePaymentRecorder>.Instance)
+            .RecordFromDulyMadeAsync(
+                request,
+                new DulyMadePayment(_workItemId, new DateOnly(2026, 12, 1), "caseworker-1", "Casey Worker"),
+                Ct
+            );
 
     [Fact]
     public async Task Records_a_received_bank_transfer_for_the_item_with_who_recorded_it()
@@ -98,13 +89,12 @@ public class OfflinePaymentRecorderTests
     }
 
     [Fact]
-    public async Task Records_nothing_for_a_free_item_an_unknown_work_item_or_without_the_payments_store()
+    public async Task Records_nothing_for_a_free_item_or_an_unknown_work_item()
     {
         await Record(Request(charge: 0));
         var other = Request();
         other.Sites[0].CaseManagementWorkItemId = Guid.NewGuid();
         await Record(other);
-        await Record(Request(), Services(withPayments: false));
 
         _payments.All.Should().BeEmpty();
     }

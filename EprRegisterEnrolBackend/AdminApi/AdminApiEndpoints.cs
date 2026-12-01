@@ -78,7 +78,6 @@ public static class AdminApiEndpoints
 
         // RA-753: the Operator journey search over the domain-model collections.
         group.MapOperatorJourneyEndpoints();
-        // RA-834 spike: the payments collection.
         group.MapPaymentAdminEndpoints();
     }
 

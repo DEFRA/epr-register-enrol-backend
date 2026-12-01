@@ -82,7 +82,7 @@ public class OutstandingPaymentRulesTests
     public void An_item_duly_made_or_granted_is_paid_with_no_payment_record(ChangeItemStatus status) =>
         PaymentRules.IsItemPaid(Site(status), []).Should().BeTrue();
 
-    private static PaymentEndpoints.ItemPaymentView Item(bool paid) =>
+    private static ItemPaymentView Item(bool paid) =>
         new(Guid.NewGuid(), "IYC-ORS-2026-00001", "Site (001)", 32800, paid, paid ? "Offline" : null);
 
     [Fact]

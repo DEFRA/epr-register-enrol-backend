@@ -3,7 +3,7 @@ namespace EprRegisterEnrolBackend.Payments;
 public static class PaymentServiceCollectionExtensions
 {
     /// <summary>
-    /// RA-834: the payments collection and the GOV.UK Pay client. The API key comes from the flat CDP secret
+    /// RA-600: the payments collection and the GOV.UK Pay client. The API key comes from the flat CDP secret
     /// GOV_PAY__API_KEY (config key GOV_PAY:API_KEY), never from cdp-app-config.
     /// </summary>
     public static IServiceCollection AddPayments(this IServiceCollection services, IConfiguration configuration)
@@ -17,8 +17,20 @@ public static class PaymentServiceCollectionExtensions
             })
             // RA-718 AC04: the card limit is set in config; one below a penny would refuse every card payment.
             .Validate(config => config.CardLimitPence >= 1, "GovPay:CardLimitPence must be at least 1")
+            // Unset is warned about at startup (some test stacks never take a card payment); set, it must be usable.
+            .Validate(
+                config =>
+                    string.IsNullOrWhiteSpace(config.FrontendBaseUrl)
+                    || (
+                        Uri.TryCreate(config.FrontendBaseUrl, UriKind.Absolute, out var url)
+                        && (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp)
+                    ),
+                "GovPay:FrontendBaseUrl must be an absolute http(s) URL"
+            )
             .ValidateOnStart();
         services.AddSingleton<IPaymentPersistence, PaymentPersistence>();
+        services.AddScoped<PaymentLifecycle>();
+        services.AddScoped<OfflinePaymentRecorder>();
         services.AddHttpClient<IGovPayClient, GovPayClient>(client => client.Timeout = TimeSpan.FromSeconds(15));
         return services;
     }

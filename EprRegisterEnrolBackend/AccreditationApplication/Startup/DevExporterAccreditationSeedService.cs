@@ -658,7 +658,7 @@ public class DevExporterAccreditationSeedService(
         return sites;
     }
 
-    // RA-834 spike (org 50027): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
+    // RA-600 (org 50027): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
     // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9027xx.
     internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
         ManyRegisteredSites(year, 902700, 17, "Over Limit Site", "Dock Estate");
@@ -707,7 +707,7 @@ public class DevExporterAccreditationSeedService(
         return models;
     }
 
-    // RA-834 spike (org 50026): two accredited ORSs to change and five registered ones to add, all complete, EU
+    // RA-600 (org 50026): two accredited ORSs to change and five registered ones to add, all complete, EU
     // and OECD (so adding one needs no BES evidence), for one request with paid adds and free updates. Site ids
     // 9026xx.
     internal static List<OverseasSiteModel> InYearMixedOverseasSites(int year)

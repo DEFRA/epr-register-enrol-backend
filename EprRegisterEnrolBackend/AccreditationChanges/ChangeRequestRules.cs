@@ -214,11 +214,8 @@ public static class ChangeRequestRules
     /// </summary>
     public static int OverseasSiteChargePence { get; set; } = AccreditationChargeCalculator.OverseasSiteFeePencePerSite;
 
-    public static ChargeView Charge(int chargeableSites)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(chargeableSites);
-        return new(chargeableSites, OverseasSiteChargePence, OverseasSiteChargePence * chargeableSites);
-    }
+    public static ChargeView Charge(int chargeableSites) =>
+        new(chargeableSites, OverseasSiteChargePence, OverseasSiteChargePence * chargeableSites);
 
     /// <summary>
     /// The request's charge: as stored when it was submitted, so a later price change never alters what an operator

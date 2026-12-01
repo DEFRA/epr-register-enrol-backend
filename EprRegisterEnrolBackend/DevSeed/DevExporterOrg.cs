@@ -126,7 +126,7 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
-    /// RA-834 spike: an Approved exporter for a mixed in-year change, many paid adds alongside free updates in one
+    /// RA-600: an Approved exporter for a mixed in-year change, many paid adds alongside free updates in one
     /// request. Two accredited ORSs to change and five registered ones to add.
     /// </summary>
     internal static readonly DevExporterOrg InYearMixed = new()
@@ -134,15 +134,15 @@ internal sealed class DevExporterOrg
         OrgId = 50026,
         Name = "In-Year Mixed Exports Ltd",
         TradingName = "In-Year Mixed Exports",
-        Email = "info@inyearmixedexports.co.uk",
-        CompaniesHouseNumber = "12345026",
+        Email = "info@inyearmixedexports.example.com",
+        CompaniesHouseNumber = "XX050026",
         AddressLine1 = "26 Quayside",
         Town = "Newcastle",
         Postcode = "NE1 3AA",
     };
 
     /// <summary>
-    /// RA-834 spike: an Approved exporter with enough registered ORSs (sixteen) that adding them all costs more than
+    /// RA-600: an Approved exporter with enough registered ORSs (sixteen) that adding them all costs more than
     /// GOV.UK Pay's card limit, so the request must be paid by bank transfer.
     /// </summary>
     internal static readonly DevExporterOrg OverCardLimit = new()
@@ -150,8 +150,8 @@ internal sealed class DevExporterOrg
         OrgId = 50027,
         Name = "Over Limit Exports Ltd",
         TradingName = "Over Limit Exports",
-        Email = "info@overlimitexports.co.uk",
-        CompaniesHouseNumber = "12345027",
+        Email = "info@overlimitexports.example.com",
+        CompaniesHouseNumber = "XX050027",
         AddressLine1 = "27 Dock Road",
         Town = "Tilbury",
         Postcode = "RM18 7AA",
@@ -166,8 +166,8 @@ internal sealed class DevExporterOrg
         OrgId = 50028,
         Name = "Payment Journeys Exports Ltd",
         TradingName = "Payment Journeys Exports",
-        Email = "info@paymentjourneysexports.co.uk",
-        CompaniesHouseNumber = "12345028",
+        Email = "info@paymentjourneysexports.example.com",
+        CompaniesHouseNumber = "XX050028",
         AddressLine1 = "28 Wharf Road",
         Town = "Ipswich",
         Postcode = "IP3 0AA",
@@ -199,8 +199,8 @@ internal sealed class DevExporterOrg
             OrgId = orgId,
             Name = name,
             TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
-            Email = $"info@paytest{orgId}.co.uk",
-            CompaniesHouseNumber = $"123{orgId}",
+            Email = $"info@paytest{orgId}.example.com",
+            CompaniesHouseNumber = $"XX0{orgId}",
             AddressLine1 = $"{orgId - 50000} Test Street",
             Town = "Reading",
             Postcode = "RG1 1AA",

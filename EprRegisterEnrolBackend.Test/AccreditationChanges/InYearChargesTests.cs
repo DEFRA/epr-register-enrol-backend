@@ -58,14 +58,6 @@ public class InYearChargesTests
         charge.Should().Be(ChangeRequestRules.Charge(1));
     }
 
-    [Fact]
-    public void A_negative_count_is_refused()
-    {
-        var act = () => ChangeRequestRules.Charge(-1);
-
-        act.Should().Throw<ArgumentOutOfRangeException>();
-    }
-
     [Theory]
     [InlineData("0")]
     [InlineData("-100")]

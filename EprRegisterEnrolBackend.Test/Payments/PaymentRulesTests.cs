@@ -74,9 +74,9 @@ public class PaymentRulesTests
 
         var redacted = GovPayRedaction.Redact(body).ToJsonString();
 
-        redacted.Should().NotContainAny("someone@example.com", "SECRET-TOKEN", "A Person", "1111", "444433", "1 Street", "secure");
+        redacted.Should().NotContainAny("someone@example.com", "SECRET-TOKEN", "A Person", "1111", "444433", "1 Street", "secure", "12/29");
         redacted.Should().NotContain("some_new_field");
-        redacted.Should().ContainAll("98400", "PR/PK/EXP-A001234", "Visa", "debit", "12/29", "success", "/payment/return/[redacted]");
+        redacted.Should().ContainAll("98400", "PR/PK/EXP-A001234", "Visa", "debit", "success", "/payment/return/[redacted]");
         body.ToJsonString().Should().Contain("someone@example.com", "the original must not be changed");
     }
 
@@ -84,14 +84,14 @@ public class PaymentRulesTests
     [InlineData(Nation.England, "EA")]
     [InlineData(Nation.Wales, "NRW")]
     public void Gov_uk_pay_is_for_ea_and_nrw(Nation nation, string code) =>
-        PaymentEndpoints.RegulatorFor(nation)!.Code.Should().Be(code);
+        PaymentRules.RegulatorFor(nation)!.Code.Should().Be(code);
 
     [Theory]
     [InlineData(Nation.Scotland)]
     [InlineData(Nation.NorthernIreland)]
     [InlineData(null)]
     public void Gov_uk_pay_is_not_offered_elsewhere(Nation? nation) =>
-        PaymentEndpoints.RegulatorFor(nation).Should().BeNull();
+        PaymentRules.RegulatorFor(nation).Should().BeNull();
 
     [Fact]
     public void Return_tokens_are_stored_only_as_a_hash()

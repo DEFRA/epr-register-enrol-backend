@@ -262,11 +262,11 @@ public class StatusChangedFromCaseManagementRequest
     // without it; the accreditation application route ignores it.
     public DateOnly? EffectiveDate { get; set; }
 
-    // RA-834: on a duly make, the payment date Case Management recorded (entered for a bank transfer, or the card
+    // RA-723: on a duly make, the payment date Case Management recorded (entered for a bank transfer, or the card
     // payment's). The change request route records an offline payment from it when the item isn't paid yet.
     public DateOnly? PaymentDate { get; set; }
 
-    // RA-834: the caseworker who recorded that payment date, for the offline payment's audit.
+    // RA-723: the caseworker who recorded that payment date, for the offline payment's audit.
     public string? PaymentRecordedById { get; set; }
     public string? PaymentRecordedByName { get; set; }
 }

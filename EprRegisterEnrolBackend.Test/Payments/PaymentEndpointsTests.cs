@@ -122,7 +122,8 @@ public sealed class PaymentEndpointsTests : IDisposable
         PaymentStatus status,
         bool finished,
         int itemCount = 1,
-        string? govUkPayId = "govpay-seeded"
+        string? govUkPayId = "govpay-seeded",
+        DateTime? createdAt = null
     )
     {
         var payment = new PaymentRecord
@@ -152,8 +153,8 @@ public sealed class PaymentEndpointsTests : IDisposable
                 method == PaymentMethod.GovUkPay
                     ? new GovUkPayDetails { Account = "test", ReturnTokenHash = $"sha256:{Guid.NewGuid()}", PaymentId = govUkPayId }
                     : null,
-            CreatedAt = DateTime.UtcNow.AddMinutes(-5),
-            UpdatedAt = DateTime.UtcNow.AddMinutes(-5),
+            CreatedAt = createdAt ?? DateTime.UtcNow.AddMinutes(-5),
+            UpdatedAt = createdAt ?? DateTime.UtcNow.AddMinutes(-5),
         };
         _payments.Seed(payment);
         return payment;
@@ -178,7 +179,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         var response = await Create(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = await response.Content.ReadFromJsonAsync<PaymentEndpoints.CreatePaymentResponse>(Json, Ct);
+        var body = await response.Content.ReadFromJsonAsync<CreatePaymentResponse>(Json, Ct);
         body!.NextUrl.Should().Be(FakeGovPayClient.NextUrl);
         var (amount, reference, description, returnUrl) = _govPay.Created.Single();
         amount.Should().Be(65600);
@@ -227,7 +228,11 @@ public sealed class PaymentEndpointsTests : IDisposable
         Client(nation);
         var request = Seed(Charged);
 
-        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.CardNotAvailableTitle);
+        (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeFalse();
         _govPay.Created.Should().BeEmpty();
     }
 
@@ -250,6 +255,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         var response = await Create(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.OverCardLimitTitle);
         _govPay.Created.Should().BeEmpty();
     }
 
@@ -343,6 +349,8 @@ public sealed class PaymentEndpointsTests : IDisposable
         (await ProblemTitle(response)).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
         var stored = _payments.All.Single(p => p.PaymentId == earlier.PaymentId);
         stored.Status.Should().Be(PaymentStatus.Succeeded);
+        // Dated when GOV.UK Pay took it, not when this request happened to ask.
+        stored.PaidAt.Should().Be(new DateTime(2026, 11, 30, 23, 50, 12, DateTimeKind.Utc));
         stored.Applications.Single().CaseManagementNotifiedAt.Should().NotBeNull();
         await _factory!
             .MockCaseWorkingAdapter.Received(1)
@@ -375,8 +383,14 @@ public sealed class PaymentEndpointsTests : IDisposable
     {
         Client();
         var request = Seed(Charged);
-        var recent = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.Created, finished: false, govUkPayId: null);
-        recent.CreatedAt = DateTime.UtcNow;
+        SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.Created,
+            finished: false,
+            govUkPayId: null,
+            createdAt: DateTime.UtcNow
+        );
 
         var response = await Create(request);
 
@@ -609,6 +623,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         status.GetProperty("chargedPence").GetInt32().Should().Be(65600);
         status.GetProperty("outstandingPence").GetInt32().Should().Be(65600);
         status.GetProperty("cardLimitPence").GetInt32().Should().Be(400_000);
+        status.GetProperty("cardAvailable").GetBoolean().Should().BeTrue();
         status.GetProperty("items").GetArrayLength().Should().Be(2);
         status.GetProperty("cardPayment").ValueKind.Should().Be(JsonValueKind.Null);
     }

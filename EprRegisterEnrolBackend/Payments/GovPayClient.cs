@@ -21,6 +21,18 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
     public int? Amount => Body["amount"]?.GetValue<int>();
     public string? WalletType => Body["wallet_type"]?.GetValue<string>();
 
+    /// <summary>When GOV.UK Pay sent the payment for capture: the time the money was taken.</summary>
+    public DateTime? CapturedAt =>
+        Body["settlement_summary"]?["capture_submit_time"]?.GetValue<string>() is { } s
+        && DateTime.TryParse(
+            s,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out var d
+        )
+            ? d
+            : null;
+
     public DateTime? CreatedDate =>
         Body["created_date"]?.GetValue<string>() is { } s && DateTime.TryParse(
             s,
@@ -47,7 +59,7 @@ public interface IGovPayClient
     Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct);
 }
 
-/// <summary>RA-834: GOV.UK Pay's public API, authenticated with the account's API key.</summary>
+/// <summary>RA-719: GOV.UK Pay's public API, authenticated with the account's API key.</summary>
 public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGovPayClient
 {
     private readonly GovPayConfig _config = options.Value;

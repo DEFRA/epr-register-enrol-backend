@@ -13,13 +13,13 @@ public interface IPaymentPersistence
 
     Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default);
 
-    /// <summary>Every payment that includes the change request item, newest first.</summary>
-    Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default);
+    /// <summary>Every payment that includes any of the change request items, newest first.</summary>
+    Task<List<PaymentRecord>> ListForItemsAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken ct = default);
 
     /// <summary>Replaces the payment if its version hasn't moved since the read; false otherwise.</summary>
     Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default);
 
-    /// <summary>RA-834: the admin search: a page of payments matching <paramref name="filter"/>, newest first.</summary>
+    /// <summary>RA-600: the admin search: a page of payments matching <paramref name="filter"/>, newest first.</summary>
     Task<(List<PaymentRecord> Items, long Total)> PageAsync(
         FilterDefinition<PaymentRecord> filter,
         long skip,
@@ -28,12 +28,12 @@ public interface IPaymentPersistence
         CancellationToken ct = default
     );
 
-    /// <summary>RA-834: one payment as stored, for the admin detail view.</summary>
+    /// <summary>RA-600: one payment as stored, for the admin detail view.</summary>
     Task<BsonDocument?> GetStoredAsync(string paymentId, TimeSpan? maxTime, CancellationToken ct = default);
 }
 
 /// <summary>
-/// RA-834: the <c>payments</c> collection. The collection is created if it does not exist, then its indexes are
+/// RA-600: the <c>payments</c> collection. The collection is created if it does not exist, then its indexes are
 /// made, when this is first built; <see cref="AccreditationApplication.Startup.MongoIndexInitializerService"/> builds it
 /// at startup, so a deploy creates the collection before any payment is taken.
 /// </summary>
@@ -91,9 +91,9 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
     public async Task<PaymentRecord?> GetAsync(string paymentId, CancellationToken ct = default) =>
         await Collection.Find(Filter.Eq(p => p.PaymentId, paymentId)).FirstOrDefaultAsync(ct);
 
-    public Task<List<PaymentRecord>> ListForItemAsync(Guid itemId, CancellationToken ct = default) =>
+    public Task<List<PaymentRecord>> ListForItemsAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken ct = default) =>
         Collection
-            .Find(Filter.ElemMatch(p => p.Applications, a => a.Legacy.ItemId == itemId))
+            .Find(Filter.ElemMatch(p => p.Applications, a => itemIds.Contains(a.Legacy.ItemId)))
             .SortByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
 
@@ -150,7 +150,7 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
     ) =>
         [
             new(builder.Ascending(p => p.PaymentId), new CreateIndexOptions { Name = "by_payment_id", Unique = true }),
-            // RA-834: the admin listing, newest first.
+            // RA-600: the admin listing, newest first.
             new(
                 builder.Descending(p => p.CreatedAt).Descending(p => p.Id),
                 new CreateIndexOptions { Name = "by_newest_first" }
@@ -178,6 +178,11 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
                 new CreateIndexOptions { Name = "by_submission_newest_first" }
             ),
             new(builder.Ascending("applications.workItemId"), new CreateIndexOptions { Name = "by_work_item" }),
+            // A request's payments, read on every status check: the two partial indexes below can't serve it.
+            new(
+                builder.Ascending("applications.legacy.itemId").Descending(p => p.CreatedAt),
+                new CreateIndexOptions { Name = "by_item_newest_first" }
+            ),
             new(builder.Ascending("applications.model.entityId"), new CreateIndexOptions { Name = "by_model_application" }),
             // RA-721 AC04 / RA-777 AC04: no application is paid twice, by any mix of GOV.UK Pay and offline. A unique
             // index on an array field is enforced across documents.
