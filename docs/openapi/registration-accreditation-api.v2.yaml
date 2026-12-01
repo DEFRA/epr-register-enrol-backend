@@ -67,10 +67,11 @@ paths:
       summary: Search accreditations across all organisations
       description: |
         Returns `AccreditationSearchItem` items: an `AccreditationSummary` (the `latestStatus` and
-        `tonnageBand`, but no history) plus, for an exporter, its `overseasSites`, in the same shape
-        as getting one accreditation. Paging through search once therefore gives every accreditation
-        with its sites. A reprocessor item has no `overseasSites`. Results are ordered by
-        accreditation number, so the order is the same from one page to the next.
+        `tonnageBand`, but no history), the accreditation's `statusTimeline` and, for an exporter,
+        its `overseasSites`, each in the same shape as getting one accreditation. Paging through
+        search once therefore gives every accreditation with its status on any date and its sites.
+        A reprocessor item has no `overseasSites`. Results are ordered by accreditation number, so
+        the order is the same from one page to the next.
 
         Only accreditation years from 2027 are served. A search for an earlier year, such as
         `year=2026`, is a valid request and returns an empty page (`totalItems` 0), even where
@@ -482,13 +483,22 @@ components:
           nullable: true
     AccreditationSearchItem:
       description: |
-        An `AccreditationSummary` plus, for an exporter, its accredited overseas sites, each with
-        its interim sites and status history: the same sites, order and fields as `overseasSites`
-        on `Accreditation`. Returned by search.
+        An `AccreditationSummary` plus the accreditation's `statusTimeline`, the same as on
+        `Accreditation` (the accreditation's `statusHistory` is not included), and, for an
+        exporter, its accredited overseas sites, each with its interim sites and status history:
+        the same sites, order and fields as `overseasSites` on `Accreditation`. Returned by search.
       allOf:
         - $ref: '#/components/schemas/AccreditationSummary'
         - type: object
+          required: [statusTimeline]
           properties:
+            statusTimeline:
+              type: array
+              minItems: 1
+              description: >-
+                The accreditation's status history as periods that don't overlap. Use it for the
+                status on a date.
+              items: { $ref: '#/components/schemas/StatusTimelinePeriod' }
             overseasSites:
               type: array
               description: |
