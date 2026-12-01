@@ -726,6 +726,20 @@ public class FakeOrganisationPersistence
                     ["902501", "902502", "902503", "902504", "902505"]
                 )
             );
+            // RA-834 spike: a mixed in-year change, paid adds and free updates in one request.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.InYearMixed,
+                    ["902601", "902602", "902603", "902604", "902605", "902606", "902607"]
+                )
+            );
+            // RA-834 spike: more registered ORSs than a card payment can cover.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.OverCardLimit,
+                    [.. Enumerable.Range(902701, 17).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                )
+            );
         }
 
         // RA-512: perftest fixtures, generated (not hand-written) because 200

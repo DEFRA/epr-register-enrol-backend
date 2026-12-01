@@ -125,6 +125,38 @@ internal sealed class DevExporterOrg
         Postcode = "BS1 5AA",
     };
 
+    /// <summary>
+    /// RA-834 spike: an Approved exporter for a mixed in-year change, many paid adds alongside free updates in one
+    /// request. Two accredited ORSs to change and five registered ones to add.
+    /// </summary>
+    internal static readonly DevExporterOrg InYearMixed = new()
+    {
+        OrgId = 50026,
+        Name = "In-Year Mixed Exports Ltd",
+        TradingName = "In-Year Mixed Exports",
+        Email = "info@inyearmixedexports.co.uk",
+        CompaniesHouseNumber = "12345026",
+        AddressLine1 = "26 Quayside",
+        Town = "Newcastle",
+        Postcode = "NE1 3AA",
+    };
+
+    /// <summary>
+    /// RA-834 spike: an Approved exporter with enough registered ORSs (sixteen) that adding them all costs more than
+    /// GOV.UK Pay's card limit, so the request must be paid by bank transfer.
+    /// </summary>
+    internal static readonly DevExporterOrg OverCardLimit = new()
+    {
+        OrgId = 50027,
+        Name = "Over Limit Exports Ltd",
+        TradingName = "Over Limit Exports",
+        Email = "info@overlimitexports.co.uk",
+        CompaniesHouseNumber = "12345027",
+        AddressLine1 = "27 Dock Road",
+        Town = "Tilbury",
+        Postcode = "RM18 7AA",
+    };
+
     internal static readonly IReadOnlyList<DevExporterOrg> All =
     [
         Manage,
@@ -133,6 +165,8 @@ internal sealed class DevExporterOrg
         RegistrationOnly,
         NoOverseasSites,
         InYearUpdate,
+        InYearMixed,
+        OverCardLimit,
     ];
 
     private DevExporterOrg() { }

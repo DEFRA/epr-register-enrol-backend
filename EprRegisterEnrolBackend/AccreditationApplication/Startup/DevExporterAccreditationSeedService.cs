@@ -65,6 +65,8 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
+            [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
+            [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
         };
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
@@ -636,6 +638,81 @@ public class DevExporterAccreditationSeedService(
         ];
         sites.ForEach(InterimSiteSync.SyncMirror);
         return sites;
+    }
+
+    // RA-834 spike (org 50027): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
+    // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9027xx.
+    internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year)
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        string[] countries = ["France", "Germany", "Spain", "Italy", "Netherlands", "Belgium", "Poland", "Portugal"];
+        var models = Enumerable
+            .Range(1, 17)
+            .Select(i =>
+            {
+                var country = countries[(i - 1) % countries.Length];
+                var siteId = 902700 + i;
+                return InYearChangeOrs(
+                    Ors(
+                        siteId,
+                        i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+                        $"Over Limit Site {i:D2} ({country})",
+                        $"{siteId} Dock Estate",
+                        country,
+                        i == 1 ? accreditedFrom : null,
+                        []
+                    ),
+                    isEu: true,
+                    isOecd: true,
+                    coordinates: "50.0000, 5.0000",
+                    operationCodes: ["R3"],
+                    conditionsOfExport: true
+                );
+            })
+            .ToList();
+        models.ForEach(InterimSiteSync.SyncMirror);
+        return models;
+    }
+
+    // RA-834 spike (org 50026): two accredited ORSs to change and five registered ones to add, all complete, EU
+    // and OECD (so adding one needs no BES evidence), for one request with paid adds and free updates. Site ids
+    // 9026xx.
+    internal static List<OverseasSiteModel> InYearMixedOverseasSites(int year)
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        (int Id, string Name, string Country, string Coordinates, bool Accredited)[] sites =
+        [
+            (902601, "Antwerp Kunststof NV", "Belgium", "51.2194, 4.4025", true),
+            (902602, "Bremen Recycling GmbH", "Germany", "53.0793, 8.8017", true),
+            (902603, "Marseille Plastiques SAS", "France", "43.2965, 5.3698", false),
+            (902604, "Valencia Reciclaje SL", "Spain", "39.4699, -0.3763", false),
+            (902605, "Genova Riciclo Srl", "Italy", "44.4056, 8.9463", false),
+            (902606, "Aarhus Genbrug ApS", "Denmark", "56.1629, 10.2039", false),
+            (902607, "Dublin Polymer Recovery Ltd", "Ireland", "53.3498, -6.2603", false),
+        ];
+        var models = sites
+            .Select(
+                (s, i) =>
+                    InYearChangeOrs(
+                        Ors(
+                            s.Id,
+                            (i + 1).ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+                            s.Name,
+                            $"{s.Id} Quayside Estate",
+                            s.Country,
+                            s.Accredited ? accreditedFrom : null,
+                            []
+                        ),
+                        isEu: true,
+                        isOecd: true,
+                        coordinates: s.Coordinates,
+                        operationCodes: ["R3"],
+                        conditionsOfExport: true
+                    )
+            )
+            .ToList();
+        models.ForEach(InterimSiteSync.SyncMirror);
+        return models;
     }
 
     // The contact and waste details a registration holds, and only the given coordinates, R codes
