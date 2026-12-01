@@ -19,9 +19,9 @@ public class AccreditationEntity : VersionedEntityBase
     public int Year { get; set; }
 
     /// <summary>
-    /// Fixed once approved, except for a reviewed correction of a wrongly issued number
-    /// (AccreditationNumberCorrectionMigration), which writes a new version. Unique across organisations among current
-    /// versions.
+    /// Fixed once approved, except for a reviewed correction (a number issued wrongly from bad source data, or one the
+    /// regulator asks to change), made through AccreditationNumberCorrectionMigration, which writes a new version.
+    /// Unique across organisations among current versions.
     /// </summary>
     public string? AccreditationNumber { get; set; }
 

@@ -211,8 +211,9 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     // path) rather than on whichever request first resolves the singleton.
     builder.Services.AddHostedService<MongoIndexInitializerService>();
 
-    // RA-785: corrects one wrongly issued accreditation number, given in config, so a correction
-    // needs no release. Off by default; Mode DryRun logs and writes nothing - see the class comment.
+    // RA-785: corrects one accreditation number (issued wrongly, or changed at the regulator's
+    // request), given in config, so a correction needs no release. Off by default; Mode DryRun
+    // logs and writes nothing - see the class comment.
     builder.Services.Configure<AccreditationNumberCorrectionOptions>(
         builder.Configuration.GetSection(AccreditationNumberCorrectionOptions.SectionName)
     );

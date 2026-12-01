@@ -43,8 +43,9 @@ public sealed class AccreditationNumberCorrectionOptions
 }
 
 /// <summary>
-/// RA-785: corrects one accreditation number that was issued wrongly, at startup, from config. management-be has the
-/// same settings for its copy of the number; this service applies first.
+/// RA-785: corrects one accreditation number, at startup, from config: a number issued wrongly from bad source data, or
+/// one the regulator asks to change. management-be has the same settings for its copy of the number; this service
+/// applies first.
 /// </summary>
 /// <remarks>
 /// <para>
