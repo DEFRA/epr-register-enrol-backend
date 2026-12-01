@@ -9,7 +9,7 @@ using FluentAssertions;
 namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Adapters;
 
 // RA-765: seeding a reapply org's new application copies the accreditation it was last granted, so the stub ReEx
-// must hold that year's: 2025 for 50026, 2026 for 50027 and 50028, and 2024 for 50029 (lapsed), when the clock
+// must serve that year's: 2025 for 50026, 2026 for 50027 and 50028, and 2024 for 50029 (lapsed), when the clock
 // says 2026.
 public partial class StubReExApiAdapterTests
 {
@@ -18,7 +18,7 @@ public partial class StubReExApiAdapterTests
     [InlineData(50027, 2026, "Applied Next Year Ltd")]
     [InlineData(50028, 2026, "Refused Next Year Ltd")]
     [InlineData(50029, 2024, "Lapsed Accreditation Ltd")]
-    public async Task GetAccreditationAsync_ReapplyOrg_HoldsTheYearItWasGranted(
+    public async Task GetAccreditationAsync_ReapplyOrg_ServesTheGrantedYearsAccreditation(
         int orgId,
         int grantedYear,
         string organisationName
