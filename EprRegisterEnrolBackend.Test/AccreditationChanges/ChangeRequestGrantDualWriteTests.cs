@@ -988,13 +988,13 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(ChangeItemStatus.Approved, item.Status);
         Assert.Equal(AccreditedFrom, item.ValidFrom);
 
-        // Legacy: no longer selected, ended on the date the caseworker entered; answers, BES files and ids are kept.
+        // Legacy: no longer selected, ended on the date the caseworker entered; answers and ids are kept, BES evidence is not (asked for again on a re-add).
         var site = await LegacySiteAsync(application, 1);
         Assert.False(site.Selected);
         Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), site.ValidTo);
         Assert.Equal("2026-01-01T00:00:00Z", site.ValidFrom);
         Assert.Equal(["R4"], site.OperationCodes);
-        Assert.Equal(["bes-1"], site.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId));
+        Assert.Null(site.BesEvidence);
         Assert.Equal(UpdatedOrsId, site.OrsId);
         Assert.Equal([11, 12], site.InterimSites.Select(i => i.SiteId));
         Assert.All(site.InterimSites, i =>

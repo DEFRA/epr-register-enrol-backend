@@ -11,7 +11,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// <summary>
 /// RA-676: grants a withdraw-overseas-site change request item: the approved ORS is withdrawn from the accreditation
 /// as of the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
-/// selected and holds that date as its <c>validTo</c> (its answers and BES evidence stay, so the ORS can be added again);
+/// selected and holds that date as its <c>validTo</c> (its answers stay, so the ORS can be added again; its BES evidence does not, and is asked for again);
 /// its interim sites are withdrawn, under this ORS only. In the domain model the Accreditation is written in a new
 /// version without the ORS's entry, and the ORS's interim sites are withdrawn in a new version of the ORS. The ORS itself
 /// stays on the registration, Registered.
@@ -65,6 +65,8 @@ internal static class ChangeRequestWithdrawGrant
             InterimSiteSync.Normalise(site);
             site.Selected = false;
             site.ValidTo = validToText;
+            // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
+            site.BesEvidence = null;
             var active = InterimSiteSync.Active(site).ToList();
             site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
             foreach (var interim in active)
