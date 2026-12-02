@@ -81,7 +81,6 @@ internal static class ChangeRequestWithdrawGrant
                 services.GetRequiredService<ApplicationGroupStores>(),
                 application.Id!.Value,
                 site,
-                validTo,
                 session,
                 cancellationToken
             );
@@ -103,7 +102,6 @@ internal static class ChangeRequestWithdrawGrant
         ApplicationGroupStores stores,
         ObjectId applicationId,
         OverseasSiteModel site,
-        DateTime validTo,
         IClientSessionHandle session,
         CancellationToken cancellationToken
     )

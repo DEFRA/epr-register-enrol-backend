@@ -310,11 +310,13 @@ internal static class ChangeRequestGrant
         ApplySuppliedAnswers(ors, answers, site);
         // RA-676 AC05: the interim sites the legacy grant restored are active again in the model, under their own
         // numbers. Only the ones the model still holds as withdrawn, so a replay changes nothing.
-        foreach (var interim in InterimSiteSync.Active(site).ToList())
-        {
-            if (LegacySiteMapper.FindInterim(ors, interim.SiteNumber) is { Status: InterimSiteStatus.Withdrawn })
-                ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Active);
-        }
+        foreach (
+            var interim in InterimSiteSync
+                .Active(site)
+                .ToList()
+                .Where(i => LegacySiteMapper.FindInterim(ors, i.SiteNumber) is { Status: InterimSiteStatus.Withdrawn })
+        )
+            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Active);
         if (ors.FirstApprovedAt is null)
             ors.RecordFirstApproval(accreditedFrom, FirstApprovalSource.ChangeRequest);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
