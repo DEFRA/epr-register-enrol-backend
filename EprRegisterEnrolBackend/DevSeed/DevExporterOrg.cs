@@ -175,7 +175,7 @@ internal sealed class DevExporterOrg
 
     /// <summary>
     /// RA-600: manual test orgs, one per payment scenario, each named for its scenario. <c>Accredited</c> ORSs can be
-    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9035xx.
+    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9037xx.
     /// </summary>
     internal static readonly IReadOnlyList<PaymentScenario> PaymentScenarios =
     [
@@ -185,6 +185,9 @@ internal sealed class DevExporterOrg
         new(Scenario(50033, "Pay Test D Mixed Card Ltd"), Accredited: 3, Registered: 5),
         new(Scenario(50034, "Pay Test E Mixed Bank Ltd"), Accredited: 3, Registered: 5),
         new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 20),
+        // Nothing raised yet: the operator adds sites, submits and pays straight after the declaration.
+        new(Scenario(50036, "Pay Test G Direct Card Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50037, "Pay Test H Direct Bank Ltd"), Accredited: 5, Registered: 5),
     ];
 
     internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered)
