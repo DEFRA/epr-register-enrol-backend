@@ -232,6 +232,8 @@ public static class PaymentEndpoints
     internal static string GovPayLanguage(string? language) =>
         string.Equals(language, "cy", StringComparison.OrdinalIgnoreCase) ? "cy" : "en";
 
+    // The description is shown on GOV.UK Pay's payment page and is English even when language=cy: the service's own
+    // Welsh copy hasn't been translated yet, so there is no agreed Welsh wording to send.
     private static string DescriptionFor(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation,
