@@ -46,12 +46,13 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
 
 public interface IGovPayClient
 {
-    /// <summary>POST /v1/payments.</summary>
+    /// <summary>POST /v1/payments. <paramref name="language"/> is GOV.UK Pay's page language, en or cy.</summary>
     Task<GovPayResponse> CreatePaymentAsync(
         int amountPence,
         string reference,
         string description,
         string returnUrl,
+        string language,
         CancellationToken ct
     );
 
@@ -69,6 +70,7 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
         string reference,
         string description,
         string returnUrl,
+        string language,
         CancellationToken ct
     ) =>
         SendAsync(
@@ -81,7 +83,7 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
                     reference,
                     description,
                     return_url = returnUrl,
-                    language = "en",
+                    language,
                 }
             ),
             ct

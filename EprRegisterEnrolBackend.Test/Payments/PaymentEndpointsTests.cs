@@ -209,6 +209,25 @@ public sealed class PaymentEndpointsTests : IDisposable
         payment.GovUkPay.ReturnTokenHash.Should().Be(PaymentEndpoints.Hash(ReturnToken()));
         payment.SubmissionReference.Should().Be("SUB-2026-0001");
         payment.Attempt.Should().Be(1);
+        _govPay.Languages.Should().Equal("en");
+    }
+
+    // GOV.UK Pay's pages follow the operator's language: Welsh when asked, English otherwise.
+    [Theory]
+    [InlineData("?language=cy", "cy")]
+    [InlineData("?language=CY", "cy")]
+    [InlineData("?language=fr", "en")]
+    [InlineData("", "en")]
+    public async Task Create_asks_GOV_UK_Pay_for_the_operators_language(string query, string expected)
+    {
+        Client();
+        var request = Seed(Charged);
+
+        (await _client!.PostAsync($"{Base}/requests/{request.RequestId}/payments{query}", null, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+
+        _govPay.Languages.Should().Equal(expected);
     }
 
     [Fact]

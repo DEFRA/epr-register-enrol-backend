@@ -10,6 +10,9 @@ public sealed class FakeGovPayClient : IGovPayClient
 
     public List<(int Amount, string Reference, string Description, string ReturnUrl)> Created { get; } = [];
 
+    /// <summary>The page language each created payment asked for, in order.</summary>
+    public List<string> Languages { get; } = [];
+
     // The state GET /v1/payments/{id} answers with, by GOV.UK Pay payment id; "created" when not set.
     public Dictionary<string, (string Status, string? Code, int? Amount)> States { get; } = [];
 
@@ -28,12 +31,14 @@ public sealed class FakeGovPayClient : IGovPayClient
         string reference,
         string description,
         string returnUrl,
+        string language,
         CancellationToken ct
     )
     {
         if (CreateThrows is not null)
             throw CreateThrows;
         Created.Add((amountPence, reference, description, returnUrl));
+        Languages.Add(language);
         if (CreateHttpStatus is { } status)
             return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = "P0900" }));
         var id = $"govpay{++_next}";

@@ -42,7 +42,7 @@ public class GovPayClientTests
             """{"payment_id":"abc","amount":32800,"created_date":"2026-12-01T10:00:00.000Z","state":{"status":"created","finished":false},"_links":{"next_url":{"href":"https://card.example/next"}}}"""
         );
 
-        var response = await Client(handler).CreatePaymentAsync(32800, "PR/PK/EXP/1", "Charges", "https://return", Ct);
+        var response = await Client(handler).CreatePaymentAsync(32800, "PR/PK/EXP/1", "Charges", "https://return", "cy", Ct);
 
         handler.Request!.Method.Should().Be(HttpMethod.Post);
         handler.Request.RequestUri!.ToString().Should().Be("https://pay.example/v1/payments");
@@ -51,7 +51,7 @@ public class GovPayClientTests
         sent["amount"]!.GetValue<int>().Should().Be(32800);
         sent["reference"]!.GetValue<string>().Should().Be("PR/PK/EXP/1");
         sent["return_url"]!.GetValue<string>().Should().Be("https://return");
-        sent["language"]!.GetValue<string>().Should().Be("en");
+        sent["language"]!.GetValue<string>().Should().Be("cy");
 
         response.IsSuccess.Should().BeTrue();
         response.PaymentId.Should().Be("abc");

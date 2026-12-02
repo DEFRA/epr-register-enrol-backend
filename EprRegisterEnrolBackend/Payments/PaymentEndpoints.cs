@@ -69,7 +69,8 @@ public static class PaymentEndpoints
         string applicationId,
         string requestId,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
-        [AsParameters] PaymentServices payments
+        [AsParameters] PaymentServices payments,
+        string? language = null
     )
     {
         var ct = changes.CancellationToken;
@@ -140,6 +141,7 @@ public static class PaymentEndpoints
                 reference,
                 description,
                 returnUrl,
+                GovPayLanguage(language),
                 ct
             );
         }
@@ -228,6 +230,10 @@ public static class PaymentEndpoints
 
         return Results.Ok(PaymentView.From(payment));
     }
+
+    // GOV.UK Pay shows its pages in English or Welsh; the operator's language picks which.
+    internal static string GovPayLanguage(string? language) =>
+        string.Equals(language, "cy", StringComparison.OrdinalIgnoreCase) ? "cy" : "en";
 
     private static string DescriptionFor(
         AccreditationChangeRequest request,
