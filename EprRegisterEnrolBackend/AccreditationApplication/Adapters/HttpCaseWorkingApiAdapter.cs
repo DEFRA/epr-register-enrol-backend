@@ -260,12 +260,14 @@ public class HttpCaseWorkingApiAdapter(
 
     /// <summary>
     /// RA-767: the submission's work item type. A request holding any add is an add-ORS submission; one holding only
-    /// updates is an update-ORS submission. Each site names its own type in the payload.
+    /// updates is an update-ORS submission; RA-659: one holding only new ORSs is a new-registered-ORS submission. Each
+    /// site names its own type in the payload.
     /// </summary>
     internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
-        changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable)
-            ? AccreditationChangeRequest.AddOverseasSiteChangeType
-            : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+        changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable) ? AccreditationChangeRequest.AddOverseasSiteChangeType
+        : changeRequest.Sites.Count > 0 && changeRequest.Sites.TrueForAll(s => s.IsNewSite)
+            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
+        : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
@@ -343,6 +345,8 @@ public class HttpCaseWorkingApiAdapter(
                     : null,
                 ChargePence = site.ChargePence,
             };
+        if (site.IsNewSite)
+            return NewOrsForCaseManagement(site);
         var effective = ChangeRequestRules.Effective(ors, site.Answers);
         // A request site is one of the accreditation's ORS; should it not be found, only the request's
         // own values are sent.
@@ -370,6 +374,36 @@ public class HttpCaseWorkingApiAdapter(
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),
             ChargePence = site.ChargePence,
+        };
+    }
+
+    // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
+    // registered (not selected) and free. It has no BES evidence or interim sites.
+    private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
+    {
+        var answers = site.Answers;
+        return new CaseManagementSite
+        {
+            TypeId = site.ChangeType,
+            SiteId = site.SiteId,
+            Selected = false,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            SiteAddress = OverseasSiteAddress.Format(answers.AddressLine1, answers.TownOrCity, answers.Country),
+            AddressLine1 = answers.AddressLine1,
+            AddressLine2 = answers.AddressLine2,
+            TownOrCity = answers.TownOrCity,
+            StateOrRegion = answers.StateOrRegion,
+            Postcode = answers.Postcode,
+            Country = answers.Country,
+            Coordinates = answers.Coordinates,
+            ContactName = answers.ContactName,
+            ContactEmail = answers.ContactEmail,
+            ContactPhone = answers.ContactPhone,
+            OperationCodes = answers.OperationCodes,
+            InterimSites = [],
+            BesEvidence = BesEvidenceFiles(null),
+            ChargePence = site.ChargePence ?? 0,
         };
     }
 
@@ -1217,6 +1251,11 @@ public class HttpCaseWorkingApiAdapter(
         public string? AddressLine1 { get; init; }
         public string? AddressLine2 { get; init; }
         public string? TownOrCity { get; init; }
+
+        // RA-659: a new ORS's own, which the operator may give.
+        public string? StateOrRegion { get; init; }
+        public string? Postcode { get; init; }
+
         public string? Country { get; init; }
         public string? Coordinates { get; init; }
         public string? ContactName { get; init; }

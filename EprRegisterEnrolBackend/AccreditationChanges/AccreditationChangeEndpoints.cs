@@ -716,7 +716,16 @@ public static class AccreditationChangeEndpoints
         var applicant = accreditation is not null
             ? ChangeRequestApplicant.From(accreditation)
             : ChangeRequestApplicant.FromRegistration(held.Registration, held.OrganisationName, organisationId);
-        return await SubmitDraftAsync(draft, applicant, sites, body, services, submit);
+        var orsIds = new NewOverseasSiteOrsIds.Scope(
+            organisationId,
+            registrationId,
+            accreditation,
+            services.Applications,
+            services.Requests,
+            registrationStore,
+            overseasSites
+        );
+        return await SubmitDraftAsync(draft, applicant, sites, orsIds, body, services, submit);
     }
 
     // RA-697: the registration's Active ORSs as sites. One without a numeric ORS id cannot be keyed and is left out,
@@ -1410,6 +1419,8 @@ public static class AccreditationChangeEndpoints
         string organisationId,
         string applicationId,
         SubmitRequest body,
+        RegistrationVersionStore registrationStore,
+        OverseasSiteVersionStore overseasSites,
         [AsParameters] ChangeServices services,
         [AsParameters] SubmitServices submit
     )
@@ -1431,6 +1442,15 @@ public static class AccreditationChangeEndpoints
             draft!,
             ChangeRequestApplicant.From(accreditation!),
             accreditation!.OverseasSites?.Sites ?? [],
+            new NewOverseasSiteOrsIds.Scope(
+                organisationId,
+                accreditation.RegistrationId,
+                accreditation,
+                services.Applications,
+                services.Requests,
+                registrationStore,
+                overseasSites
+            ),
             body,
             services,
             submit
@@ -1443,6 +1463,7 @@ public static class AccreditationChangeEndpoints
         AccreditationChangeRequest draft,
         ChangeRequestApplicant applicant,
         IReadOnlyList<OverseasSiteModel> orsSites,
+        NewOverseasSiteOrsIds.Scope orsIds,
         SubmitRequest body,
         ChangeServices services,
         SubmitServices submit
@@ -1467,6 +1488,10 @@ public static class AccreditationChangeEndpoints
                 title: "The change request is incomplete.",
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
+
+        // RA-659: a new ORS gets its ORS id now, before it is saved as Submitted and sent.
+        if (await NewOverseasSiteOrsIds.AllocateAsync(draft, orsIds, services.CancellationToken) is { } full)
+            return full;
 
         return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, services, submit);
     }

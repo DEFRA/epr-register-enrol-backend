@@ -2588,6 +2588,111 @@ public class HttpCaseWorkingApiAdapterTests
         site["orsId"]!.GetValue<string>().Should().Be("007");
     }
 
+    private static ChangeRequestSite NewOrs(int siteId, string orsId) =>
+        new()
+        {
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            SiteId = siteId,
+            OrsId = orsId,
+            SiteName = "Lisbon Plastics",
+            Selected = false,
+            Answers = new ChangeRequestSiteAnswers
+            {
+                SiteName = "Lisbon Plastics",
+                AddressLine1 = "1 Rua Nova",
+                AddressLine2 = "Bloco B",
+                TownOrCity = "Lisbon",
+                StateOrRegion = "Lisboa",
+                Postcode = "1000-001",
+                Country = "Portugal",
+                Coordinates = "38.7223, -9.1393",
+                ContactName = "Ana Silva",
+                ContactEmail = "ana@example.com",
+                ContactPhone = "+351 21 000 0000",
+                OperationCodes = ["R3", "R13"],
+            },
+        };
+
+    // RA-659 task 005: a request of new ORSs only is a new-registered-ORS submission. Each new ORS is sent with the
+    // details the operator gave, registered (not selected), free and with no accreditation application id; its
+    // draft-local (negative) site id is how its reference comes back.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewOrsOnly_SendsItsDetailsAsANewRegisteredOrs()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(-1, TestChangeRequestReference))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, _) = CreateChangeRequest();
+        request.ApplicationId = null;
+        request.AccreditationReference = null;
+        request.ChargePence = 0;
+        request.Sites = [NewOrs(-1, "016")];
+        var applicant = new ChangeRequestApplicant(null, "Registered Only Ltd", "R26EX0500190001PL", Nation.Wales, "exporter", 50019);
+
+        var result = await adapter.SubmitChangeRequestAsync(request, applicant, TestContext.Current.CancellationToken);
+
+        result.Sites.Single().Should().BeEquivalentTo(new { SiteId = -1, CaseReference = TestChangeRequestReference });
+        var body = JsonNode.Parse(handler.CapturedRequestBody!)!;
+        body["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        var payload = body["payload"]!.AsObject();
+        payload["chargePence"]!.GetValue<int>().Should().Be(0);
+        payload.ContainsKey("paymentReference").Should().BeFalse();
+        var site = payload["sites"]![0]!.AsObject();
+        site["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        site["siteId"]!.GetValue<int>().Should().Be(-1);
+        site["orsId"]!.GetValue<string>().Should().Be("016");
+        site["selected"]!.GetValue<bool>().Should().BeFalse();
+        site.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        site["chargePence"]!.GetValue<int>().Should().Be(0);
+        site["siteName"]!.GetValue<string>().Should().Be("Lisbon Plastics");
+        site["siteAddress"]!.GetValue<string>().Should().Be("1 Rua Nova, Lisbon, Portugal");
+        site["addressLine1"]!.GetValue<string>().Should().Be("1 Rua Nova");
+        site["addressLine2"]!.GetValue<string>().Should().Be("Bloco B");
+        site["townOrCity"]!.GetValue<string>().Should().Be("Lisbon");
+        site["stateOrRegion"]!.GetValue<string>().Should().Be("Lisboa");
+        site["postcode"]!.GetValue<string>().Should().Be("1000-001");
+        site["country"]!.GetValue<string>().Should().Be("Portugal");
+        site["coordinates"]!.GetValue<string>().Should().Be("38.7223, -9.1393");
+        site["contactName"]!.GetValue<string>().Should().Be("Ana Silva");
+        site["contactEmail"]!.GetValue<string>().Should().Be("ana@example.com");
+        site["contactPhone"]!.GetValue<string>().Should().Be("+351 21 000 0000");
+        site["operationCodes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("R3", "R13");
+    }
+
+    // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and
+    // the new ORS with none; the request holds a charged add, so it is an add-ORS submission.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_Mixed_SendsEachSiteWithItsOwnAccreditationApplicationId()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(901912, "IYC-ORS-2026-00001"), WorkItem(-1, "IYC-ORS-2026-00002"))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, accreditation) = CreateChangeRequest();
+        request.Sites[0].AccreditationApplicationId = accreditation.ApplicationId;
+        request.Sites.Add(NewOrs(-1, "016"));
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var body = JsonNode.Parse(handler.CapturedRequestBody!)!;
+        body["typeId"]!.GetValue<string>().Should().Be("add-overseas-site");
+        var sites = body["payload"]!["sites"]!.AsArray().Select(s => s!.AsObject()).ToList();
+        sites.Select(s => (
+                s["typeId"]!.GetValue<string>(),
+                s["orsId"]!.GetValue<string>(),
+                s["selected"]!.GetValue<bool>(),
+                s.ContainsKey("accreditationApplicationId") ? s["accreditationApplicationId"]!.GetValue<string>() : null
+            ))
+            .Should()
+            .Equal(
+                ("add-overseas-site", "007", false, accreditation.ApplicationId),
+                ("add-new-overseas-site", "016", false, null)
+            );
+    }
+
     // RA-659: an accreditation item stored before items carried their own id is sent with the request's.
     [Fact]
     public async Task SubmitChangeRequestAsync_AccreditationItemWithoutItsOwnId_IsSentWithTheRequests()
