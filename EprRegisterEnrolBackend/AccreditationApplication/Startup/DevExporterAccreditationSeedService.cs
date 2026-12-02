@@ -677,11 +677,11 @@ public class DevExporterAccreditationSeedService(
     }
 
     // RA-600 (org 50043): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
-    // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9027xx.
+    // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9043xx.
     internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
         ManyRegisteredSites(year, 904300, 17, "Over Limit Site", "Dock Estate");
 
-    // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9028xx.
+    // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9044xx.
     internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
         ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate");
 
@@ -727,7 +727,7 @@ public class DevExporterAccreditationSeedService(
 
     // RA-600 (org 50042): two accredited ORSs to change and five registered ones to add, all complete, EU
     // and OECD (so adding one needs no BES evidence), for one request with paid adds and free updates. Site ids
-    // 9026xx.
+    // 9042xx.
     internal static List<OverseasSiteModel> InYearMixedOverseasSites(int year)
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
