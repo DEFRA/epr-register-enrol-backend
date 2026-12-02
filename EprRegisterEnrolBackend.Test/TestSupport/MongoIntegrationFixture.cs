@@ -42,7 +42,18 @@ public sealed class MongoIntegrationFixture : IAsyncLifetime
             // WiredTiger's cache defaults to 50% of (RAM - 1 GB): about 7.5 GB
             // on a 16 GB CI runner, which the test hosts and the Docker build
             // share. Capping it stops mongod being OOM-killed mid-suite.
-            AdditionalArguments = ["--wiredTigerCacheSizeGB", "1"],
+            //
+            // Tests drop their databases on Dispose, but mongod keeps dropped
+            // tables on disk for minSnapshotHistoryWindowInSeconds (default
+            // 300), so tens of thousands of .wt files pile up. 0 lets them go
+            // at once.
+            AdditionalArguments =
+            [
+                "--wiredTigerCacheSizeGB",
+                "1",
+                "--setParameter",
+                "minSnapshotHistoryWindowInSeconds=0",
+            ],
         });
     }
 
