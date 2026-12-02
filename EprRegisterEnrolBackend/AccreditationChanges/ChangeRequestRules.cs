@@ -23,7 +23,7 @@ public static class ChangeRequestRules
     public const string BesEvidence = "besEvidence";
 
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages =
-        new Dictionary<string, string>
+        new Dictionary<string, string>(NewOverseasSiteRules.MissingFieldMessages)
         {
             [Country] = "Enter the country of the overseas reprocessing site.",
             [Coordinates] = "Enter the coordinates of the overseas reprocessing site.",
@@ -182,8 +182,9 @@ public static class ChangeRequestRules
             return request.ChangeType;
         if (request.Sites.All(s => s.IsUpdate))
             return AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-        // An update-only request that was reopened and then had an ORS added is an add-ORS request now.
-        return request.ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType
+        // An update-only or new-ORS request that then had an ORS added to the accreditation is an add-ORS request now.
+        // RA-659: one mixing updates and new ORSs keeps the type it started with.
+        return request.Sites.Exists(IsChargeable)
             ? AccreditationChangeRequest.AddOverseasSiteChangeType
             : request.ChangeType;
     }
@@ -192,6 +193,8 @@ public static class ChangeRequestRules
     {
         if (requestSite.IsUpdate)
             return UpdateOverseasSiteRules.MissingFields(site, requestSite);
+        if (requestSite.IsNewSite)
+            return NewOverseasSiteRules.MissingFields(requestSite);
 
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -267,6 +270,13 @@ public static class ChangeRequestRules
         );
     }
 
+    /// <summary>
+    /// RA-659: whether the item's ORS is approved (selected) or only registered, which its RA-681 label follows: a new
+    /// ORS's own flag, an update's ORS's, and false for adding a registered ORS to an accreditation.
+    /// </summary>
+    public static bool Selected(ChangeRequestSite item, OverseasSiteModel? site) =>
+        item.Selected ?? (item.IsUpdate && site?.Selected == true);
+
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation
@@ -306,7 +316,8 @@ public static class ChangeRequestRules
                     requestSite.InterimSiteChanges,
                     IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
-                    request.AccreditationApplicationIdOf(requestSite)
+                    request.AccreditationApplicationIdOf(requestSite),
+                    Selected(requestSite, site)
                 );
             })
             .ToList();
@@ -354,7 +365,9 @@ public sealed record ChangeRequestSiteView(
     bool BesEvidenceUploadAllowed = false,
     QueryDetailsView? Query = null,
     // RA-659: the accreditation application the item belongs to; null for a registration-only item.
-    string? AccreditationApplicationId = null
+    string? AccreditationApplicationId = null,
+    // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
+    bool Selected = false
 );
 
 /// <summary>

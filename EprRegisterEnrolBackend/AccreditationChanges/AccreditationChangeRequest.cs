@@ -292,6 +292,18 @@ public class ChangeRequestSite : ChangeRequestItem
     [JsonIgnore]
     public bool IsUpdate => ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
 
+    /// <summary>RA-659: an add-new-overseas-site item adds a brand-new ORS, whose details are all in <see cref="Answers"/>.</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsNewSite => ChangeType == AccreditationChangeRequest.AddNewOverseasSiteChangeType;
+
+    /// <summary>
+    /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
+    /// ORS" / "New registered ORS" label follows (RA-681). False for every new ORS until RA-667; null on other types,
+    /// which take theirs from the ORS.
+    /// </summary>
+    public bool? Selected { get; set; }
+
     /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,
     /// the regulator and AC07's history can see what changed. Null on an add item.
@@ -599,6 +611,27 @@ public class PatchQueriedSiteRequest
     public List<string>? OperationCodes { get; set; }
     public List<string>? BaselCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
+}
+
+/// <summary>
+/// RA-659: a new ORS's details, as each step of the operator's journey sends them: POST starts the ORS with its name,
+/// and PATCH sends a step's fields. A null property leaves the stored answer unchanged; an optional one sent blank is
+/// cleared.
+/// </summary>
+public class NewOverseasSiteRequest
+{
+    public string? SiteName { get; set; }
+    public string? AddressLine1 { get; set; }
+    public string? AddressLine2 { get; set; }
+    public string? TownOrCity { get; set; }
+    public string? StateOrRegion { get; set; }
+    public string? Postcode { get; set; }
+    public string? Country { get; set; }
+    public string? Coordinates { get; set; }
+    public string? ContactName { get; set; }
+    public string? ContactEmail { get; set; }
+    public string? ContactPhone { get; set; }
+    public List<string>? OperationCodes { get; set; }
 }
 
 /// <summary>RA-698: Case Management's query on an item, pushed by ManagementBe.</summary>

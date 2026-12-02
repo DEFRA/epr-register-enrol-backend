@@ -96,6 +96,10 @@ public static class AccreditationChangeEndpoints
         registration.MapGet("", GetForRegistration);
         registration.MapGet("requests/current", GetRegistrationDraft);
         registration.MapPost("requests/current/submit", SubmitForRegistration);
+        // RA-659: a new ORS, added to the registration step by step.
+        registration.MapPost("requests/current/new-sites", AddNewSite);
+        registration.MapPatch("requests/current/new-sites/{itemId:guid}", PatchNewSite);
+        registration.MapDelete("requests/current/new-sites/{itemId:guid}", RemoveNewSite);
     }
 
     internal sealed record RegistrationServices(
@@ -438,6 +442,18 @@ public static class AccreditationChangeEndpoints
         );
         if (draft is null)
             return (Results.NotFound(), null);
+        return await ReadDraftAsync(organisationId, held, draft, registrations, services);
+    }
+
+    // RA-659: the draft with what it is read against (see LoadRegistrationDraftAsync).
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded)> ReadDraftAsync(
+        string organisationId,
+        HeldRegistration held,
+        AccreditationChangeRequest draft,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
         if (draft.ApplicationId is { } applicationId)
         {
             var (accreditationError, accreditation) = await LoadGrantedExporterAsync(
@@ -451,6 +467,200 @@ public static class AccreditationChangeEndpoints
         }
         var sites = await RegistrationSitesAsync(held.Registration, registrations, services.CancellationToken);
         return (null, new RegistrationDraft(held, draft, null, sites));
+    }
+
+    // RA-659: the draft's view once a change to it is saved.
+    private static async Task<(IResult? Error, ChangeRequestView? View)> DraftViewAsync(
+        string organisationId,
+        HeldRegistration held,
+        AccreditationChangeRequest draft,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, loaded) = await ReadDraftAsync(organisationId, held, draft, registrations, services);
+        return error is not null ? (error, null) : (null, ChangeRequestRules.ToView(draft, loaded!.Sites));
+    }
+
+    /// <summary>RA-659: a new ORS just added, and the draft it is in.</summary>
+    public sealed record NewOverseasSiteCreatedView(Guid ItemId, ChangeRequestView Request);
+
+    // RA-659: a new ORS has no ORS id until it is submitted, so within its draft it is keyed by a negative site id,
+    // which no ORS has.
+    private static int NextNewSiteId(AccreditationChangeRequest? draft) =>
+        Math.Min(0, draft?.Sites.Select(s => s.SiteId).DefaultIfEmpty(0).Min() ?? 0) - 1;
+
+    // RA-659: starts a new ORS on the registration's draft (starting the draft if there is none) with its name, the
+    // journey's first step. Any registered exporter can add one, accredited or not: it belongs to no accreditation, is
+    // free, and is not selected.
+    private static async Task<IResult> AddNewSite(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        NewOverseasSiteRequest body,
+        IValidator<NewOverseasSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var errors = (await validator.ValidateAsync(body, services.CancellationToken)).ToDictionary();
+        if (body.SiteName is null)
+            errors[nameof(NewOverseasSiteRequest.SiteName)] = ["SiteName must not be empty."];
+        if (errors.Count > 0)
+            return Results.ValidationProblem(errors);
+
+        var (error, held) = await LoadRegistrationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services.CancellationToken
+        );
+        if (error is not null)
+            return error;
+        var registration = held!.Registration;
+        if (registration.WasteProcessingType != WasteProcessingKind.Exporter)
+            return Results.Conflict("Overseas sites can only be added to an exporter registration.");
+
+        var draft = await services.Requests.GetDraftForRegistrationAsync(
+            organisationId,
+            registrationId,
+            registration.Material,
+            services.CancellationToken
+        );
+        // RA-767: Case Management replays the request's one submission as it first received it, so nothing can join
+        // a request it may already hold.
+        if (draft is not null && draft.Sites.Exists(draft.IsFixed))
+            return Results.Conflict(SitesFixedMessage);
+
+        var item = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            SiteId = NextNewSiteId(draft),
+            SiteName = body.SiteName!.Trim(),
+            Selected = false,
+            CaseManagementMayHold = false,
+        };
+        NewOverseasSiteRules.Apply(item, body);
+
+        if (draft is null)
+        {
+            draft = new AccreditationChangeRequest
+            {
+                OrganisationId = organisationId,
+                RegistrationId = registrationId,
+                MaterialType = registration.Material,
+                // Case Management's references need a year; until an accreditation item joins it is the backend's.
+                Year = registrations.Clock.GetUtcNow().Year,
+                ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+                Sites = [item],
+            };
+            if (!await services.Requests.InsertAsync(draft, services.CancellationToken))
+                return Results.Conflict(ConcurrentEditMessage);
+        }
+        else
+        {
+            draft.Sites.Add(item);
+            if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+                return Results.Conflict(ConcurrentEditMessage);
+        }
+
+        var (viewError, view) = await DraftViewAsync(organisationId, held, draft, registrations, services);
+        return viewError ?? Results.Created(string.Empty, new NewOverseasSiteCreatedView(item.ItemId, view!));
+    }
+
+    // RA-659: the draft's new ORS with this item id, or why it can't be changed.
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteAsync(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        Guid itemId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, loaded) = await LoadRegistrationDraftAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return (error, null, null);
+        var item = loaded!.Draft.Sites.Find(s => s.ItemId == itemId && s.IsNewSite);
+        if (item is null)
+            return (Results.NotFound(), null, null);
+        return (null, loaded, item);
+    }
+
+    private static async Task<IResult> PatchNewSite(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        Guid itemId,
+        NewOverseasSiteRequest body,
+        IValidator<NewOverseasSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+
+        NewOverseasSiteRules.Apply(item!, body);
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    private static async Task<IResult> RemoveNewSite(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        Guid itemId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(SitesFixedMessage);
+
+        draft.Sites.Remove(item!);
+        if (!draft.Items.Any())
+            return await services.Requests.DeleteDraftAsync(draft, services.CancellationToken)
+                ? Results.NoContent()
+                : Results.Conflict(ConcurrentEditMessage);
+
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
     }
 
     private static async Task<IResult> GetRegistrationDraft(

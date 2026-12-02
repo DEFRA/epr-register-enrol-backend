@@ -93,6 +93,18 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         site.GetProperty("proposed").GetProperty("contactName").GetString().Should().Be("Site Manager");
         // Nothing has changed yet, so it can't be submitted.
         site.GetProperty("missingFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("changes");
+        // RA-659: the ORS is approved, so the item reads "Update approved ORS".
+        site.GetProperty("selected").GetBoolean().Should().BeTrue();
+    }
+
+    // RA-659: adding a registered ORS to the accreditation is never "approved" until granted.
+    [Fact]
+    public async Task An_add_item_is_not_selected()
+    {
+        var response = await Add(902504);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        SiteIn(await Json(response), 902504).GetProperty("selected").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

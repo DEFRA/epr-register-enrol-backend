@@ -30,7 +30,7 @@ namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 // outside Development; the Expand-off runs use Development, because elsewhere the in-year changes flag needs
 // DomainModel:DualWrite, which needs Expand.
 // The stub ReEx registry's org 50003 (Delta Green) holds registration Reg50003.
-public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixture fixture)
+public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixture fixture)
 {
     private const string FrontendSecret = "integration-frontend-secret";
     private const string Org = "50003";
@@ -368,12 +368,17 @@ public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixt
                     SiteId = 9,
                     OrsId = "009",
                     SiteName = "New Site",
+                    Selected = false,
                     Answers = new ChangeRequestSiteAnswers
                     {
+                        SiteName = "New Site",
+                        AddressLine1 = "1 Rua Nova",
+                        TownOrCity = "Porto",
                         Country = "Portugal",
                         Coordinates = "41.1579, -8.6291",
+                        ContactName = "Rui Costa",
+                        ContactEmail = "rui@example.com",
                         OperationCodes = ["R3"],
-                        ConditionsOfExport = true,
                     },
                 },
             ],
