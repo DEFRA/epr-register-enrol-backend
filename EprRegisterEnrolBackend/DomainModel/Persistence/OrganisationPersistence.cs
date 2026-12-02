@@ -279,5 +279,10 @@ public class OrganisationPersistence(
                     ),
                 }
             ),
+            // Most recently updated first, then by id: the order the admin Operator journey search (RA-753) pages in.
+            new(
+                builder.Descending(x => x.UpdatedAt).Descending(x => x.Id),
+                new CreateIndexOptions { Name = "updatedAt_id" }
+            ),
         ];
 }

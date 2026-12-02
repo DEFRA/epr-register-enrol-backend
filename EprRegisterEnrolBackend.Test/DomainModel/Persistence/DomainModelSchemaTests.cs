@@ -116,6 +116,109 @@ public sealed class DomainModelSchemaTests : IDisposable
         index.Contains("partialFilterExpression").Should().BeTrue();
     }
 
+    // RA-753: the admin Operator journey search pages through current versions newest first, and through
+    // organisations most recently updated first. Each page must be read from an index, never by sorting every
+    // match in memory, which at production volume would be slow or end in 503 query_timeout.
+    [Theory]
+    [InlineData("registrationVersions")]
+    [InlineData("overseasSiteVersions")]
+    [InlineData("applicationVersions")]
+    [InlineData("accreditationVersions")]
+    public async Task SearchOrder_CurrentVersionsNewestFirst_IsReadFromTheIndexWithoutSorting(string collection)
+    {
+        AllCollections();
+        await InsertAsync(
+            collection,
+            Enumerable
+                .Range(0, 3)
+                .Select(i => new BsonDocument
+                {
+                    { "entityId", ObjectId.GenerateNewId() },
+                    // Its own registration, so accreditations never collide on (registrationId, year).
+                    { "registrationId", ObjectId.GenerateNewId() },
+                    { "isCurrent", true },
+                    { "validFrom", _clock.GetUtcNow().UtcDateTime.AddDays(i) },
+                })
+        );
+
+        var plan = await WinningPlanAsync(
+            collection,
+            new BsonDocument("isCurrent", true),
+            new BsonDocument { { "validFrom", -1 }, { "entityId", -1 } }
+        );
+
+        PlanNodes(plan).Select(n => n.GetValue("stage", "").ToString()).Should().NotContain("SORT");
+        PlanNodes(plan)
+            .Select(n => n.GetValue("indexName", "").ToString())
+            .Should()
+            .Contain("validFrom_entityId_current");
+    }
+
+    [Fact]
+    public async Task SearchOrder_OrganisationsMostRecentlyUpdatedFirst_IsReadFromTheIndexWithoutSorting()
+    {
+        AllCollections();
+        await InsertAsync(
+            "organisations",
+            Enumerable
+                .Range(0, 3)
+                .Select(i => new BsonDocument
+                {
+                    { "reExOrganisationId", $"reex-{i}" },
+                    { "updatedAt", _clock.GetUtcNow().UtcDateTime.AddDays(i) },
+                })
+        );
+
+        var plan = await WinningPlanAsync(
+            "organisations",
+            new BsonDocument(),
+            new BsonDocument { { "updatedAt", -1 }, { "_id", -1 } }
+        );
+
+        PlanNodes(plan).Select(n => n.GetValue("stage", "").ToString()).Should().NotContain("SORT");
+        PlanNodes(plan).Select(n => n.GetValue("indexName", "").ToString()).Should().Contain("updatedAt_id");
+    }
+
+    private Task InsertAsync(string collection, IEnumerable<BsonDocument> documents) =>
+        _factory
+            .GetClient()
+            .GetDatabase(_databaseName)
+            .GetCollection<BsonDocument>(collection)
+            .InsertManyAsync(documents, cancellationToken: Ct);
+
+    private async Task<BsonDocument> WinningPlanAsync(string collection, BsonDocument filter, BsonDocument sort)
+    {
+        var explain = await _factory
+            .GetClient()
+            .GetDatabase(_databaseName)
+            .RunCommandAsync<BsonDocument>(
+                new BsonDocument
+                {
+                    {
+                        "explain",
+                        new BsonDocument
+                        {
+                            { "find", collection },
+                            { "filter", filter },
+                            { "sort", sort },
+                        }
+                    },
+                    { "verbosity", "queryPlanner" },
+                },
+                cancellationToken: Ct
+            );
+        return explain["queryPlanner"]["winningPlan"].AsBsonDocument;
+    }
+
+    // Every stage of a plan, however deeply nested (the shape differs between query engines).
+    private static IEnumerable<BsonDocument> PlanNodes(BsonValue value) =>
+        value switch
+        {
+            BsonDocument document => document.Values.SelectMany(PlanNodes).Prepend(document),
+            BsonArray array => array.SelectMany(PlanNodes),
+            _ => [],
+        };
+
     [Fact]
     public async Task SchemaCheck_SchemaExists_IsHealthy()
     {
