@@ -118,9 +118,7 @@ public static class PaymentEndpoints
             charged,
             regulator,
             previous.Count + 1,
-            reference,
-            PaymentMethod.GovUkPay,
-            PaymentStatus.Created,
+            new NewPayment(PaymentMethod.GovUkPay, PaymentStatus.Created, reference),
             payments.Clock.GetUtcNow().UtcDateTime
         );
         payment.Description = description;
@@ -163,8 +161,7 @@ public static class PaymentEndpoints
             return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
         }
 
-        // NewCardPayment always sets the GOV.UK Pay details.
-        var govUkPay = payment.GovUkPay!;
+        var govUkPay = payment.GovUkPay;
         govUkPay.PaymentId = response.PaymentId;
         govUkPay.CreatedDate = response.CreatedDate;
         PaymentLifecycle.Apply(payment, response, PaymentHistorySources.Create, payments.Clock.GetUtcNow().UtcDateTime);

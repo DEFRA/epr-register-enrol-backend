@@ -15,18 +15,20 @@ namespace EprRegisterEnrolBackend.Payments;
 /// </summary>
 public static class PaymentStatusRules
 {
+    private const string Failed = "failed";
+
     public static PaymentStatus FromGovUkPay(string? status, string? code) =>
         (status, code) switch
         {
             ("created", _) => PaymentStatus.Created,
             ("started" or "submitted" or "capturable", _) => PaymentStatus.InProgress,
             ("success", _) => PaymentStatus.Succeeded,
-            ("failed", "P0010") => PaymentStatus.Declined,
-            ("failed", "P0020") => PaymentStatus.Expired,
-            ("failed", "P0030") => PaymentStatus.CancelledByUser,
+            (Failed, "P0010") => PaymentStatus.Declined,
+            (Failed, "P0020") => PaymentStatus.Expired,
+            (Failed, "P0030") => PaymentStatus.CancelledByUser,
             ("cancelled", _) => PaymentStatus.CancelledByService,
             ("error", _) => PaymentStatus.Error,
-            ("failed", _) => PaymentStatus.Error,
+            (Failed, _) => PaymentStatus.Error,
             _ => PaymentStatus.Unknown,
         };
 

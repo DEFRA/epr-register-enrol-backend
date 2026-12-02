@@ -10,14 +10,16 @@ namespace EprRegisterEnrolBackend.Payments;
 /// <summary>A GOV.UK Pay response: its HTTP status and body. Not redacted; redact before storing.</summary>
 public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
 {
+    private const string State = "state";
+
     public bool IsSuccess => HttpStatus is >= 200 and < 300;
 
     public string? PaymentId => Body["payment_id"]?.GetValue<string>();
     public string? NextUrl => Body["_links"]?["next_url"]?["href"]?.GetValue<string>();
-    public string? Status => Body["state"]?["status"]?.GetValue<string>();
-    public bool Finished => Body["state"]?["finished"]?.GetValue<bool>() ?? false;
-    public string? Code => Body["state"]?["code"]?.GetValue<string>();
-    public string? Message => Body["state"]?["message"]?.GetValue<string>();
+    public string? Status => Body[State]?["status"]?.GetValue<string>();
+    public bool Finished => Body[State]?["finished"]?.GetValue<bool>() ?? false;
+    public string? Code => Body[State]?["code"]?.GetValue<string>();
+    public string? Message => Body[State]?["message"]?.GetValue<string>();
     public int? Amount => Body["amount"]?.GetValue<int>();
     public string? WalletType => Body["wallet_type"]?.GetValue<string>();
 

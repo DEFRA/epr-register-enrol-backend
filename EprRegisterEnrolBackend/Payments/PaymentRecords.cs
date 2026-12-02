@@ -37,9 +37,7 @@ internal static class PaymentRecords
         IReadOnlyCollection<ChangeRequestSite> sites,
         PaymentRegulator regulator,
         int attempt,
-        string? paymentReference,
-        PaymentMethod method,
-        PaymentStatus status,
+        NewPayment kind,
         DateTime now
     ) =>
         new()
@@ -52,9 +50,9 @@ internal static class PaymentRecords
             Attempt = attempt,
             Applications = [.. sites.Select(s => ApplicationFor(request, s))],
             AmountPence = sites.Sum(s => s.ChargePence!.Value),
-            PaymentReference = paymentReference,
-            Method = method,
-            Status = status,
+            PaymentReference = kind.PaymentReference,
+            Method = kind.Method,
+            Status = kind.Status,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -67,3 +65,6 @@ internal static class PaymentRecords
     internal static bool MoneyTaken(PaymentRecord payment) =>
         !payment.Paid && payment.Method == PaymentMethod.GovUkPay && payment.GovUkPay?.State?.Status == "success";
 }
+
+/// <summary>What a new payment starts as: how it is paid, its first status and the reference the operator quotes.</summary>
+internal sealed record NewPayment(PaymentMethod Method, PaymentStatus Status, string? PaymentReference);

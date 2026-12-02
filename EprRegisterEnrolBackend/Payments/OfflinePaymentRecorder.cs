@@ -50,9 +50,7 @@ public sealed class OfflinePaymentRecorder(
             [item],
             regulator,
             previous.Count + 1,
-            request.PaymentReference,
-            PaymentMethod.Offline,
-            PaymentStatus.Received,
+            new NewPayment(PaymentMethod.Offline, PaymentStatus.Received, request.PaymentReference),
             now
         );
         payment.Finished = true;
