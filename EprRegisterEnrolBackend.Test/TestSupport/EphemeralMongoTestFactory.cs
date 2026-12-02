@@ -84,23 +84,13 @@ public sealed class EphemeralMongoTestFactory : WebApplicationFactory<Program>
     }
 
     // The base stops the host (and any factory derived from this one) first, so nothing is still writing to the
-    // database when it goes.
+    // database when it goes. Dispose() comes through here too: the base Dispose(true) calls DisposeAsync().
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
         if (Release())
         {
             await DropAsync();
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        base.Dispose(disposing);
-        if (disposing && Release())
-        {
-            using var client = new MongoClient(_fixture.ConnectionString);
-            client.DropDatabase(_databaseName);
         }
     }
 
