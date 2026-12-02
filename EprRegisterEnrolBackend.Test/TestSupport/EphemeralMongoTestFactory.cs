@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.Test.TestSupport;
 
@@ -20,6 +21,8 @@ public sealed class EphemeralMongoTestFactory : WebApplicationFactory<Program>
     private readonly string _databaseName;
     private readonly string? _environment;
     private readonly IReadOnlyDictionary<string, string?> _settings;
+    private readonly bool _ownsDatabase;
+    private bool _databaseDropped;
 
     // sharedDatabaseName: run this app over another factory's database, so two configurations (for example a feature
     // flag off and on) can serve the same data. Null gives the factory a database of its own, as before.
@@ -36,6 +39,7 @@ public sealed class EphemeralMongoTestFactory : WebApplicationFactory<Program>
             sharedDatabaseName ?? MongoIntegrationFixture.NewDatabaseName(databaseNamePrefix);
         _environment = environment;
         _settings = settings ?? new Dictionary<string, string?>();
+        _ownsDatabase = sharedDatabaseName is null;
     }
 
     /// <summary>The database this app runs over; pass it as sharedDatabaseName to serve the same data.</summary>
@@ -60,5 +64,18 @@ public sealed class EphemeralMongoTestFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
             services.UseEphemeralMongoPersistence(_fixture, _databaseName));
+    }
+
+    // Drop this factory's own database once the host has stopped, so it doesn't stay on the shared mongod for the rest
+    // of the run. A database borrowed through sharedDatabaseName is left for the factory that made it. Dispose() also
+    // comes through here.
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        if (_ownsDatabase && !_databaseDropped)
+        {
+            _databaseDropped = true;
+            await new MongoClient(_fixture.ConnectionString).DropDatabaseAsync(_databaseName);
+        }
     }
 }
