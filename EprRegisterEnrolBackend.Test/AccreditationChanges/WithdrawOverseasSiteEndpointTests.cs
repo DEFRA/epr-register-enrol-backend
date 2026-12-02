@@ -36,7 +36,7 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
 
     public WithdrawOverseasSiteEndpointTests()
     {
-        _factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        _factory = new AccreditationChangeTestFactory();
         _factory.FakePersistence.Seed(_accreditation);
         _client = _factory.CreateClient();
     }
