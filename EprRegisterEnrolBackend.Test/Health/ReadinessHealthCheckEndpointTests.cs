@@ -3,8 +3,6 @@ using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -37,7 +35,7 @@ public class ReadinessHealthCheckEndpointTests(MongoIntegrationFixture fixture)
     [Fact]
     public async Task Health_ReturnsHealthy_RegardlessOfConfig()
     {
-        await using var factory = new ProductionFactory(fixture,
+        await using var factory = ProductionFactory(
             new Dictionary<string, string?> { ["ReExApi:BaseUrl"] = "" }
         );
         var client = factory.CreateClient();
@@ -50,7 +48,7 @@ public class ReadinessHealthCheckEndpointTests(MongoIntegrationFixture fixture)
     [Fact]
     public async Task HealthReady_ReturnsHealthy_WhenAllRequiredConfigPresent()
     {
-        await using var factory = new ProductionFactory(fixture,CompleteConfig);
+        await using var factory = ProductionFactory(CompleteConfig);
         var client = factory.CreateClient();
 
         var response = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
@@ -62,7 +60,7 @@ public class ReadinessHealthCheckEndpointTests(MongoIntegrationFixture fixture)
     public async Task HealthReady_ReturnsUnhealthy_WhenRequiredConfigMissing()
     {
         var incomplete = new Dictionary<string, string?>(CompleteConfig) { ["App:BaseUrl"] = "" };
-        await using var factory = new ProductionFactory(fixture,incomplete);
+        await using var factory = ProductionFactory(incomplete);
         var client = factory.CreateClient();
 
         var response = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
@@ -72,31 +70,24 @@ public class ReadinessHealthCheckEndpointTests(MongoIntegrationFixture fixture)
         body.Should().Contain("App__BaseUrl");
     }
 
-    private sealed class ProductionFactory(
-        MongoIntegrationFixture fixture,
-        IReadOnlyDictionary<string, string?> configOverrides)
-        : WebApplicationFactory<Program>
-    {
-        private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("readiness");
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment(Environments.Production);
-            builder.ConfigureAppConfiguration(
-                (_, config) => config.AddInMemoryCollection(configOverrides)
-            );
-            builder.ConfigureServices(services =>
-            {
-                services.UseEphemeralMongoPersistence(fixture, _databaseName);
-
-                // RA-448: this file exercises RequiredConfigHealthCheck specifically, not
-                // RegulatoryNumberBackfillHealthCheck - without this, HealthReady_ReturnsHealthy
-                // would fail regardless of config, since the real backfill has no live Mongo
-                // to actually seed against in this test environment and never completes.
-                var status = new RegulatoryNumberBackfillStatus();
-                status.MarkComplete();
-                services.AddSingleton<IRegulatoryNumberBackfillStatus>(status);
-            });
-        }
-    }
+    private EphemeralMongoTestFactory ProductionFactory(
+        IReadOnlyDictionary<string, string?> configOverrides
+    ) =>
+        new(
+            fixture,
+            "readiness",
+            Environments.Production,
+            configOverrides,
+            configureWebHost: builder =>
+                builder.ConfigureServices(services =>
+                {
+                    // RA-448: this file exercises RequiredConfigHealthCheck specifically, not
+                    // RegulatoryNumberBackfillHealthCheck - without this, HealthReady_ReturnsHealthy
+                    // would fail regardless of config, since the real backfill has no live Mongo
+                    // to actually seed against in this test environment and never completes.
+                    var status = new RegulatoryNumberBackfillStatus();
+                    status.MarkComplete();
+                    services.AddSingleton<IRegulatoryNumberBackfillStatus>(status);
+                })
+        );
 }

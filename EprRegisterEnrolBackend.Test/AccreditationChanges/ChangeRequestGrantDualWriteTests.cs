@@ -61,25 +61,25 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
                 ["DomainModel:ExpandEnabled"] = "true",
                 ["DomainModel:DualWrite"] = "true",
                 [FeatureFlags.InYearChangesEnabledKey] = "true",
-            }
-        ).WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-            {
-                services.AddSingleton(caseWorking);
-                services.AddSingleton(reEx);
-                services.Replace(
-                    ServiceDescriptor.Singleton<IApplicationModelSync>(sp => new SwitchableSync(
-                        ActivatorUtilities.CreateInstance<ApplicationModelSync>(sp),
-                        _switches
-                    ))
-                );
-                services.Replace(
-                    ServiceDescriptor.Singleton<IChangeRequestPersistence>(sp => new SwitchableRequests(
-                        ActivatorUtilities.CreateInstance<ChangeRequestPersistence>(sp),
-                        _switches
-                    ))
-                );
-            })
+            },
+            configureWebHost: builder =>
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton(caseWorking);
+                    services.AddSingleton(reEx);
+                    services.Replace(
+                        ServiceDescriptor.Singleton<IApplicationModelSync>(sp => new SwitchableSync(
+                            ActivatorUtilities.CreateInstance<ApplicationModelSync>(sp),
+                            _switches
+                        ))
+                    );
+                    services.Replace(
+                        ServiceDescriptor.Singleton<IChangeRequestPersistence>(sp => new SwitchableRequests(
+                            ActivatorUtilities.CreateInstance<ChangeRequestPersistence>(sp),
+                            _switches
+                        ))
+                    );
+                })
         );
         _client = _factory.CreateClient();
     }

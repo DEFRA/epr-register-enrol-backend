@@ -23,7 +23,7 @@ namespace EprRegisterEnrolBackend.Test.Registrations;
 // FeatureFlags:InYearChangesEnabled. The Expand-on runs, including every auth test, are outside
 // Development, where the Frontend scheme's bypass would hide a missing gate. The Expand-off runs use
 // Development: elsewhere the flag needs DomainModel:DualWrite, which needs Expand.
-public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixture)
+public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixture) : IAsyncDisposable
 {
     private const string FrontendSecret = "integration-frontend-secret";
     private static readonly string ReExRegistrationId =
@@ -432,11 +432,23 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    private readonly List<EphemeralMongoTestFactory> _baseFactories = [];
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var factory in _baseFactories)
+        {
+            await factory.DisposeAsync();
+        }
+    }
+
     private async Task<WebApplicationFactory<Program>> FactoryWithTheApprovedRegistration(
         Func<WebApplicationFactory<Program>, WebApplicationFactory<Program>>? configure = null
     )
     {
         var baseFactory = Factory(expandEnabled: true);
+        // A factory derived from it does not dispose it, and disposing it drops the database.
+        _baseFactories.Add(baseFactory);
         await Versions(baseFactory)
             .InsertAsync(
                 Registration(RegistrationStatus.Approved),

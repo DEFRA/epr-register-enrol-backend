@@ -56,13 +56,13 @@ public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixt
                 ["DomainModel:ExpandEnabled"] = expandEnabled ? "true" : "false",
                 ["DomainModel:DualWrite"] = expandEnabled ? "true" : "false",
                 [FeatureFlags.InYearChangesEnabledKey] = inYearChangesEnabled ? "true" : "false",
-            }
-        ).WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-                services.AddSingleton<TimeProvider>(
-                    new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
+            },
+            configureWebHost: builder =>
+                builder.ConfigureServices(services =>
+                    services.AddSingleton<TimeProvider>(
+                        new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
+                    )
                 )
-            )
         );
 
     private static HttpClient FrontendClient(WebApplicationFactory<Program> factory)
