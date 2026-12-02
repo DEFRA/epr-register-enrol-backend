@@ -161,8 +161,8 @@ public sealed class AccreditationNumberIssuer(
     // applications hold here - issued, replaced, or last year's from ReEx - so a site can't take
     // the number another site's renewal will need. Only data in Mongo is checked, so a 2026
     // number is seen once it's held on one of the organisation's applications (at Seed, or by
-    // the RA-763/RA-784 backfills); until then a clash makes the renewal's approval a 409, rare
-    // enough to put right by hand.
+    // the RA-763/RA-784 backfills, both now run and removed); until then a clash makes the
+    // renewal's approval a 409, rare enough to put right by hand.
     // The case is checked here only to skip the read: Generate ignores these numbers for a
     // continuous renewal anyway, as its number is fixed.
     private async Task<IReadOnlyCollection<string>> OrganisationAccreditationNumbersAsync(

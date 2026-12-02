@@ -153,14 +153,45 @@ test("returns the accreditation", live, async () => {
     assertSiteTimelines(body.overseasSites ?? []);
 });
 
-test("searches accreditations as a page", live, async () => {
+test("searches accreditations as a page", live, async (t) => {
     const res = await get(`/v1/accreditations?year=${YEAR}`, mine());
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.ok(Array.isArray(body.items));
     assert.equal(typeof body.totalItems, "number");
     assert.ok(body.items.every((item) => !("signatories" in item)));
-    // A search item has no history of its own; its overseas sites do.
+    // A search item has the accreditation's statusTimeline without its history. Its overseas sites
+    // have both.
+    for (const item of body.items) {
+        const what = `search item ${item.accreditationNumber}`;
+        assert.ok(!("statusHistory" in item), `${what} has a statusHistory`);
+        assert.ok(item.statusTimeline?.length >= 1, `${what} has no statusTimeline`);
+        assert.equal(item.statusTimeline.at(-1).effectiveToDate, null, what);
+        assert.equal(item.statusTimeline.at(-1).status, item.latestStatus.status, what);
+    }
+    // Its timeline is the one getting the accreditation gives. Getting is by organisation,
+    // registration and year, and where those match more than one accreditation it returns only
+    // the most recently edited, so compare the first item it returns (of up to five tried).
+    let compared = false;
+    for (const item of body.items.slice(0, 5)) {
+        const response = await get(
+            `/v1/organisations/${item.organisationNumber}/registrations/` +
+                `${encodeURIComponent(item.registrationNumber)}/accreditations/` +
+                `${item.accreditationYear}`,
+            mine(),
+        );
+        assert.equal(response.status, 200);
+        const single = await response.json();
+        if (single.accreditationNumber !== item.accreditationNumber) {
+            continue;
+        }
+        assert.deepStrictEqual(item.statusTimeline, single.statusTimeline);
+        compared = true;
+        break;
+    }
+    if (body.items.length && !compared) {
+        t.diagnostic("no search item tried is the one getting it returns; timeline not compared");
+    }
     assertSiteTimelines(body.items.flatMap((item) => item.overseasSites ?? []));
 });
 

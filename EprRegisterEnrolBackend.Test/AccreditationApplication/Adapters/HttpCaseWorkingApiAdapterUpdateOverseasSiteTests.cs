@@ -256,6 +256,47 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         handler.Bodies.Should().BeEmpty();
     }
 
+    // RA-681: Case Management names an update's ORS "approved" or "registered" from its site's selected flag, so an
+    // update sends its ORS's own. An add's ORS isn't approved until it is granted, so it sends false.
+    [Fact]
+    public async Task Every_site_is_sent_with_its_selected_flag()
+    {
+        ChangeRequestRules.FindSite(Accreditation, 902504)!.Selected.Should().BeFalse();
+        ChangeRequestRules.FindSite(Accreditation, 902501)!.Selected.Should().BeTrue();
+        var handler = new QueuedHandler(
+            (
+                HttpStatusCode.Created,
+                Response("SUB-2026-0012", (902504, "IYC-ORS-2026-00012"), (902501, "IYC-ORS-2026-00013"))
+            )
+        );
+        var request = Request(
+            new ChangeRequestSite { SiteId = 902504, OrsId = "004", SiteName = "Ghent Recycling NV", ChargePence = 32800 },
+            Update(902501, "001", "Gdansk Recycling Renamed")
+        );
+
+        await AdapterFor(handler).SubmitChangeRequestAsync(request, Accreditation, Ct);
+
+        handler
+            .Bodies.Single()["payload"]!["sites"]!
+            .AsArray()
+            .Select(s => (s!["typeId"]!.GetValue<string>(), s["selected"]!.GetValue<bool>()))
+            .Should()
+            .Equal(("add-overseas-site", false), ("update-overseas-site", true));
+    }
+
+    [Fact]
+    public async Task An_update_to_a_registration_only_ORS_is_sent_as_not_selected()
+    {
+        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, 2026);
+        ChangeRequestRules.FindSite(accreditation, 902501)!.Selected = false;
+        var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0014", (902501, "IYC-ORS-2026-00014"))));
+
+        await AdapterFor(handler)
+            .SubmitChangeRequestAsync(Request(Update(902501, "001", "Gdansk Recycling Renamed")), accreditation, Ct);
+
+        handler.Bodies.Single()["payload"]!["sites"]![0]!["selected"]!.GetValue<bool>().Should().BeFalse();
+    }
+
     // AC02: an update can add BES evidence: it goes as addedBesEvidence, beside the ORS's own unchanged besEvidence.
     [Fact]
     public async Task An_updates_added_BES_evidence_is_sent_apart_from_the_ORS_own()
