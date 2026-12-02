@@ -451,6 +451,10 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 ## What's new
 
+- An overseas reprocessing site can now be withdrawn from an accreditation, from an effective date the
+  caseworker enters. After that it is no longer in the accreditation's `overseasSites` (search items,
+  the accreditation and the overseas sites route), and its interim sites are withdrawn. **Breaking for
+  clients that** assume a site, once listed, stays listed: remove or end-date it when it stops appearing.
 - Each item in `GET /v1/accreditations` now has the accreditation's `statusTimeline`, the same as
   getting that accreditation, so you can find its status on a date without a call per accreditation.
   Search still does not send the accreditation's `statusHistory`. If your client rejects fields it
