@@ -188,6 +188,16 @@ internal sealed class DevExporterOrg
         // Nothing raised yet: the operator adds sites, submits and pays straight after the declaration.
         new(Scenario(50036, "Pay Test G Direct Card Ltd"), Accredited: 5, Registered: 5),
         new(Scenario(50037, "Pay Test H Direct Bank Ltd"), Accredited: 5, Registered: 5),
+        // One per regulator, to check each agency's routing: GOV.UK Pay takes cards for the EA and NRW only, so SEPA
+        // and NIEA are bank transfer only, and each shows its own bank details and payment reference.
+        new(Scenario(50038, "Pay Test I England Ltd"), Accredited: 1, Registered: 3),
+        new(Scenario(50039, "Pay Test J Wales Ltd", Nation.Wales, "Cardiff", "CF10 1AA"), Accredited: 1, Registered: 3),
+        new(Scenario(50040, "Pay Test K Scotland Ltd", Nation.Scotland, "Edinburgh", "EH1 1AA"), Accredited: 1, Registered: 3),
+        new(
+            Scenario(50041, "Pay Test L Northern Ireland Ltd", Nation.NorthernIreland, "Belfast", "BT1 1AA"),
+            Accredited: 1,
+            Registered: 3
+        ),
     ];
 
     internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered)
@@ -196,17 +206,24 @@ internal sealed class DevExporterOrg
         internal IEnumerable<int> SiteIds => Enumerable.Range(FirstSiteId + 1, Accredited + Registered);
     }
 
-    private static DevExporterOrg Scenario(int orgId, string name) =>
+    private static DevExporterOrg Scenario(
+        int orgId,
+        string name,
+        Nation nation = Nation.England,
+        string town = "Reading",
+        string postcode = "RG1 1AA"
+    ) =>
         new()
         {
             OrgId = orgId,
+            Nation = nation,
             Name = name,
             TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
             Email = $"info@paytest{orgId}.example.com",
             CompaniesHouseNumber = $"XX0{orgId}",
             AddressLine1 = $"{orgId - 50000} Test Street",
-            Town = "Reading",
-            Postcode = "RG1 1AA",
+            Town = town,
+            Postcode = postcode,
         };
 
     internal static readonly IReadOnlyList<DevExporterOrg> All =
@@ -241,6 +258,28 @@ internal sealed class DevExporterOrg
     internal required string Postcode { get; init; }
     internal string RegisteredAddress => $"{AddressLine1}, {Town}, {Postcode}";
 
+    /// <summary>RA-600: the regulator's nation. England unless a payment scenario says otherwise.</summary>
+    internal Nation Nation { get; init; } = Nation.England;
+
+    /// <summary>The stub ReEx registry's nation and regulator code for <see cref="Nation"/>.</summary>
+    internal string NationName =>
+        Nation switch
+        {
+            Nation.Wales => "wales",
+            Nation.Scotland => "scotland",
+            Nation.NorthernIreland => "northern_ireland",
+            _ => "england",
+        };
+
+    internal string RegulatorCode =>
+        Nation switch
+        {
+            Nation.Wales => "nrw",
+            Nation.Scotland => "sepa",
+            Nation.NorthernIreland => "niea",
+            _ => "ea",
+        };
+
     /// <summary>RA-697: false for an org the seed gives a registration but no accreditation.</summary>
     internal bool IsAccredited { get; init; } = true;
 
@@ -256,7 +295,7 @@ internal sealed class DevExporterOrg
             .For(
                 new RegulatoryNumberSpec
                 {
-                    Nation = Nation.England,
+                    Nation = Nation,
                     IsExporter = true,
                     OrgId = OrgId,
                     Material = Material,

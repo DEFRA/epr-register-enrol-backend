@@ -829,7 +829,10 @@ public class FakeOrganisationPersistence
             WasteProcessingTypes = org.Reprocessor is null
                 ? [WasteProcessingTypeExporter]
                 : [WasteProcessingTypeExporter, WasteProcessingTypeReprocessor],
-            ReprocessingNations = [NationEngland],
+            ReprocessingNations = [org.NationName],
+            // RA-600: the agency scenarios name their regulator, as the perftest orgs do, for Case Management's
+            // nation filter. The English dev orgs never have, so they are left as they were.
+            SubmittedToRegulator = org.NationName == NationEngland ? null : org.RegulatorCode,
             CompanyDetails = new CompanyDetailsModel
             {
                 Name = org.Name,

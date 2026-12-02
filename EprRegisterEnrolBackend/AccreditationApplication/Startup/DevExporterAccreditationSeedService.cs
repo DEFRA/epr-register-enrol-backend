@@ -286,7 +286,8 @@ public class DevExporterAccreditationSeedService(
             org.RegistrationId,
             org.RegistrationNumberFor(year),
             WasteProcessingKind.Exporter,
-            DevExporterOrg.Material
+            DevExporterOrg.Material,
+            org.Nation
         );
 
     // RA-697: its own entity id, as the exporter registration's (0e + org id) is one per org.
@@ -361,7 +362,7 @@ public class DevExporterAccreditationSeedService(
             Year = year,
             RegistrationId = org.RegistrationId.ToString(),
             IsExporter = true,
-            Nation = Nation.England,
+            Nation = org.Nation,
             CompanyRegisterAddressPostcode = org.Postcode,
             CompanyRegisteredAddress = org.RegisteredAddress,
             CompaniesHouseNumber = org.CompaniesHouseNumber,
