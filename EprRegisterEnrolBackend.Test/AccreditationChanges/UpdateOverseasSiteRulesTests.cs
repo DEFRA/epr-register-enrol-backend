@@ -228,6 +228,19 @@ public sealed class UpdateOverseasSiteRulesTests
         new ChangeRequestSubmissionResult([], []).SubmissionReference.Should().BeNull();
     }
 
+    [Fact]
+    public void View_shows_the_submission_reference_of_a_request_stored_before_the_list_was_added()
+    {
+        // RA-682: a request submitted before then has only the single reference and an empty list.
+        var request = Request(AddType, Accreditation.ApplicationId, Add(902504));
+        request.SubmissionReference = "SUB-2026-0001";
+
+        ChangeRequestRules.ToView(request, Accreditation).SubmissionReference.Should().Be("SUB-2026-0001");
+
+        request.SetSubmissionReferences(["SUB-2026-0002"]);
+        ChangeRequestRules.ToView(request, Accreditation).SubmissionReference.Should().Be("SUB-2026-0002");
+    }
+
     // The seed builds a fresh model each time, so this is a copy the test can change.
     private static OverseasSiteModel Clone(OverseasSiteModel site) =>
         ChangeRequestRules.FindSite(

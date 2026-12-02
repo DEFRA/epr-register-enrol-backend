@@ -337,7 +337,7 @@ public static class ChangeRequestRules
             sites.Count > 0 && sites.All(s => s.IsComplete),
             ChargeFor(request),
             request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(tonnage) : null,
-            request.SubmissionReferences.FirstOrDefault()
+            request.SubmissionReference
         );
     }
 }
@@ -412,7 +412,7 @@ public sealed record ChangeRequestView(
     bool IsComplete,
     ChargeView Charge,
     TonnageBandUpgradeView? TonnageBandUpgrade,
-    string? SubmissionReference = null
+    string? SubmissionReference
 );
 
 /// <summary>RA-697: the API's shape for a tonnage band upgrade item, kept apart from the stored model.</summary>
