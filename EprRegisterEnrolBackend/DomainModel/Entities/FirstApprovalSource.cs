@@ -22,4 +22,11 @@ public enum FirstApprovalSource
     /// (<see cref="AccreditationOverseasSiteEntry.AccreditedFrom"/>, 3bb.43, 3bb.44).
     /// </summary>
     ChangeRequest,
+
+    /// <summary>
+    /// RA-659: a new ORS registered in year by a granted change request (add-new-overseas-site), from its grant date.
+    /// Legacy writes that date as the site's validFrom on the registration's accreditation (the only legacy copy of the
+    /// site), so, unlike <see cref="ChangeRequest"/>, it is served as validFrom wherever the ORS is held.
+    /// </summary>
+    RegisteredByChangeRequest,
 }

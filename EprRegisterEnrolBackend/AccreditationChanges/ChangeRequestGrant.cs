@@ -56,6 +56,18 @@ internal static class ChangeRequestGrant
                 cancellationToken
             );
 
+        // RA-659: a new registered ORS joins the registration.
+        if (item.IsNewSite)
+            return await ChangeRequestNewSiteGrant.ApplyAsync(
+                changeRequest,
+                item,
+                decision,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+
         // An add-ORS item is granted by accrediting its site; any other change type has no grant here.
         if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
             return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");

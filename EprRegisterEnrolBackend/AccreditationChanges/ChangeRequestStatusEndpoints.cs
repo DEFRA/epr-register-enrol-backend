@@ -121,14 +121,12 @@ public static class ChangeRequestStatusEndpoints
             if (RejectMissingEffectiveDate(logger, known, push) is { } missingEffectiveDate)
                 return missingEffectiveDate;
 
+            var unitApplicationId = await UnitApplicationIdAsync(known, push, applications);
             try
             {
                 return await unitOfWork.RunAsync(
                     Operation,
-                    // RA-659: the pushed item's own accreditation; a registration-only item has none.
-                    known.Sites.Find(s => s.CaseManagementWorkItemId == workItemId) is { } pushed
-                        ? known.AccreditationApplicationIdOf(pushed) ?? ""
-                        : "",
+                    unitApplicationId,
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );
@@ -149,6 +147,30 @@ public static class ChangeRequestStatusEndpoints
             detail: "The change request was being changed at the same time. Try again.",
             statusCode: StatusCodes.Status503ServiceUnavailable
         );
+    }
+
+    // The accreditation application the unit of work migrates and syncs: the pushed item's own accreditation. RA-659:
+    // a registration-only item has none, but the grant of a new registered ORS also adds it to the registration's
+    // current Approved accreditation application, when there is one, so the unit of work syncs that.
+    private static async Task<string> UnitApplicationIdAsync(
+        AccreditationChangeRequest known,
+        Push push,
+        IAccreditationApplicationPersistence applications
+    )
+    {
+        if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
+            return "";
+        if (known.AccreditationApplicationIdOf(pushed) is { } applicationId)
+            return applicationId;
+        if (!pushed.IsNewSite || push.MappedStatus != ChangeItemStatus.Approved)
+            return "";
+        var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
+            applications,
+            known,
+            Decision(push.Request).ValidFrom,
+            session: null
+        );
+        return accreditation?.ApplicationId ?? "";
     }
 
     // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-782: an
