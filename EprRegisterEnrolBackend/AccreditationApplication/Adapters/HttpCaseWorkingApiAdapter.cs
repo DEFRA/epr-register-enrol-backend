@@ -98,7 +98,7 @@ public class HttpCaseWorkingApiAdapter(
         throw new CaseWorkingNotConfiguredException();
     }
 
-    // RA-492: an in-year change request. Only called when AccreditationChanges:SubmitToCaseManagement is on, and
+    // RA-492: an in-year change request. Only called when FeatureFlags:InYearChangesEnabled is on, and
     // ManagementBe must register each work-item type the request holds (add-overseas-site, RA-682's
     // update-overseas-site, RA-676's withdraw-overseas-site) before that flag is switched on.
     // RA-739: ManagementBe splits a submission into one work item per site, in one transaction, and answers

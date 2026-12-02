@@ -173,7 +173,7 @@ public abstract class ChangeRequestItem
 
     /// <summary>
     /// RA-739: the application reference of this item's own Case Management work item, such as an add-ORS
-    /// item's <c>IYC-ORS-{yyyy}-{seq}</c>. Null until submitted, and while submission to Case Management is off.
+    /// item's <c>IYC-ORS-{yyyy}-{seq}</c>. Null until submitted.
     /// </summary>
     public string? CaseManagementReference { get; set; }
 
