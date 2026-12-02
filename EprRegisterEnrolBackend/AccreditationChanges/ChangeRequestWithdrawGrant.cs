@@ -24,7 +24,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </remarks>
 internal static class ChangeRequestWithdrawGrant
 {
-    private const string NotAccreditedMessage =
+    private const string NotApprovedMessage =
         "The overseas site is no longer approved on the accreditation, so its withdrawal cannot be granted.";
 
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
@@ -58,7 +58,7 @@ internal static class ChangeRequestWithdrawGrant
         // Withdrawn already, on this date, is this grant's own earlier write; withdrawn any other way, there is
         // nothing to withdraw.
         if (!site.Selected && site.ValidTo != validToText)
-            return Results.Conflict(NotAccreditedMessage);
+            return Results.Conflict(NotApprovedMessage);
 
         if (site.Selected)
         {

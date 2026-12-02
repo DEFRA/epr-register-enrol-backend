@@ -34,7 +34,7 @@ public static class ChangeRequestRules
             [Site] =
                 "This overseas reprocessing site is no longer approved, so its details can't be changed. "
                 + "Remove it from the request.",
-            [WithdrawOverseasSiteRules.NotAccredited] = WithdrawOverseasSiteRules.NotAccreditedMessage,
+            [WithdrawOverseasSiteRules.NotApproved] = WithdrawOverseasSiteRules.NotApprovedMessage,
         };
 
     /// <summary>

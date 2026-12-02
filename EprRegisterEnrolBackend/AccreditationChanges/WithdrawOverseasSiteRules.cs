@@ -11,9 +11,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 public static class WithdrawOverseasSiteRules
 {
     /// <summary>The key a withdrawal is reported under when its ORS is no longer approved.</summary>
-    public const string NotAccredited = "withdrawSite";
+    public const string NotApproved = "withdrawSite";
 
-    public const string NotAccreditedMessage =
+    public const string NotApprovedMessage =
         "This overseas reprocessing site is no longer approved, so it can't be withdrawn. Remove it from the request.";
 
     /// <summary>A withdrawal is complete while its ORS is still approved on the accreditation.</summary>
@@ -21,5 +21,5 @@ public static class WithdrawOverseasSiteRules
         site is not null
         && ChangeRequestRules.AccreditationStatus(site) == SiteAccreditationStatus.Accredited
             ? []
-            : [NotAccredited];
+            : [NotApproved];
 }
