@@ -39,6 +39,10 @@ public sealed class MongoIntegrationFixture : IAsyncLifetime
             // production topology and unlocks transactions / change streams
             // should a future test need them.
             UseSingleNodeReplicaSet = true,
+            // WiredTiger's cache defaults to 50% of (RAM - 1 GB): about 7.5 GB
+            // on a 16 GB CI runner, which the test hosts and the Docker build
+            // share. Capping it stops mongod being OOM-killed mid-suite.
+            AdditionalArguments = ["--wiredTigerCacheSizeGB", "1"],
         });
     }
 
