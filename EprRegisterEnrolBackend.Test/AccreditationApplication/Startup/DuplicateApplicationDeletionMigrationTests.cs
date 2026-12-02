@@ -411,17 +411,20 @@ public sealed class DuplicateApplicationDeletionMigrationTests : IDisposable
         result.Groups.Should().Be(0);
     }
 
-    [Fact]
-    public async Task Withdrawn_records_are_ignored()
+    [Theory]
+    [InlineData(ApplicationStatus.Withdrawn)]
+    [InlineData(ApplicationStatus.Rejected)]
+    public async Task Records_that_are_not_live_are_ignored(ApplicationStatus status)
     {
-        // The Withdrawn record is neither grouped, kept nor deleted: this leaves a group of one.
-        var withdrawn = App(ApplicationStatus.Withdrawn, null);
-        await SeedAsync(Candidate(), withdrawn);
+        // The record is neither grouped, kept nor deleted: this leaves a group of one. RA-765: so the
+        // draft an operator restarts after a refusal is never a candidate beside the refused record.
+        var notLive = App(status, null);
+        await SeedAsync(Candidate(), notLive);
 
         var result = await Applying().RunAsync(Ct);
 
         result.Groups.Should().Be(0);
-        (await ExistsAsync(withdrawn.Id)).Should().BeTrue();
+        (await ExistsAsync(notLive.Id)).Should().BeTrue();
         (await CountAsync()).Should().Be(2);
     }
 
@@ -619,8 +622,12 @@ public sealed class DuplicateApplicationDeletionMigrationTests : IDisposable
         Messages.Should().Contain(m => m.Contains("removed or changed after the scan"));
     }
 
-    [Fact]
-    public async Task A_keeper_withdrawn_inside_the_transaction_rolls_that_group_back()
+    [Theory]
+    [InlineData(ApplicationStatus.Withdrawn)]
+    [InlineData(ApplicationStatus.Rejected)]
+    public async Task A_keeper_no_longer_live_inside_the_transaction_rolls_that_group_back(
+        ApplicationStatus status
+    )
     {
         var candidate = Candidate();
         var keeper = Keeper();
@@ -635,7 +642,7 @@ public sealed class DuplicateApplicationDeletionMigrationTests : IDisposable
                     a => a.Id == keeper.Id,
                     Builders<AccreditationApplicationModel>.Update.Set(
                         a => a.ApplicationStatus,
-                        ApplicationStatus.Withdrawn
+                        status
                     ),
                     cancellationToken: token
                 );

@@ -66,7 +66,13 @@ public static class SeedEntityMapper
         target.ReExRegistrationId = reExRegistrationId;
         target.Material = material;
         target.Nation = dto.Nation;
-        target.GlassRecyclingProcess = dto.GlassRecyclingProcess;
+        // RA-765: the /manage and apply pages find a glass registration by its process, so one ReEx stops giving, or
+        // gives a value we don't recognise for, is kept.
+        if (dto.GlassRecyclingProcess is not null || material != MaterialType.Glass)
+        {
+            target.GlassRecyclingProcess = dto.GlassRecyclingProcess;
+        }
+
         target.WasteProcessingType = dto.IsExporter
             ? WasteProcessingKind.Exporter
             : WasteProcessingKind.Reprocessor;
