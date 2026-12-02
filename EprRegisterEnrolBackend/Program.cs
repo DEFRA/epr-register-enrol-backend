@@ -143,9 +143,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     if (builder.Configuration.GetValue<bool>(FeatureFlags.InYearChangesEnabledKey))
     {
         builder.Services.AddSingleton<IChangeRequestPersistence, ChangeRequestPersistence>();
-        builder.Services.Configure<AccreditationChangesConfig>(
-            builder.Configuration.GetSection(AccreditationChangesConfig.SectionName)
-        );
         // RA-697: one-off backfill of the item id and status of change requests stored before RA-697.
         // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
         builder.Services.Configure<ChangeRequestItemBackfillOptions>(
