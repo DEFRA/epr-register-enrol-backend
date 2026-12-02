@@ -114,7 +114,6 @@ public static class AccreditationChangeEndpoints
     internal sealed record SubmitServices(
         IValidator<SubmitRequest> Validator,
         ICaseWorkingApiAdapter CaseWorking,
-        IOptions<AccreditationChangesConfig> Config,
         ILoggerFactory LoggerFactory
     );
 
@@ -1154,9 +1153,6 @@ public static class AccreditationChangeEndpoints
         // submits only one gets past here, so a lost race never creates a work item.
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
-
-        if (!submit.Config.Value.SubmitToCaseManagement)
-            return Results.Ok(ChangeRequestRules.ToView(draft, accreditation));
 
         var logger = submit.LoggerFactory.CreateLogger(typeof(AccreditationChangeEndpoints));
         ChangeRequestSubmissionResult result;

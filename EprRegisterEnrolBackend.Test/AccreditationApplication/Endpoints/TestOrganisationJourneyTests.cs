@@ -26,11 +26,11 @@ public class TestOrganisationJourneyTests(MongoIntegrationFixture fixture)
         await using var factory = new EphemeralMongoTestFactory(
             fixture,
             "test_org_journey",
-            Environments.Development
-        ).WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-                services.AddSingleton<ICaseWorkingApiAdapter, StubCaseWorkingApiAdapter>()
-            )
+            Environments.Development,
+            configureWebHost: builder =>
+                builder.ConfigureServices(services =>
+                    services.AddSingleton<ICaseWorkingApiAdapter, StubCaseWorkingApiAdapter>()
+                )
         );
         using var client = factory.CreateClient();
         var ct = TestContext.Current.CancellationToken;

@@ -144,9 +144,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     if (builder.Configuration.GetValue<bool>(FeatureFlags.InYearChangesEnabledKey))
     {
         builder.Services.AddSingleton<IChangeRequestPersistence, ChangeRequestPersistence>();
-        builder.Services.Configure<AccreditationChangesConfig>(
-            builder.Configuration.GetSection(AccreditationChangesConfig.SectionName)
-        );
         // RA-697: one-off backfill of the item id and status of change requests stored before RA-697.
         // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
         builder.Services.Configure<ChangeRequestItemBackfillOptions>(
@@ -393,7 +390,7 @@ static void ConfigureDevelopmentServices(WebApplicationBuilder builder)
         builder.Services.AddHostedService<DevRegistrationSeedService>();
     }
 
-    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697 and 50025 for RA-682). Also seedable on their own,
+    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and 50026 to 50029 for RA-765). Also seedable on their own,
     // for the fe-tests stack, whose other specs must not see the Delta Green data above. The same check
     // decides whether the stub ReEx registry has the orgs (see ReExApiAdapterRegistration).
     if (DevExporterAccreditationSeedService.IsEnabled(builder.Configuration, builder.Environment))

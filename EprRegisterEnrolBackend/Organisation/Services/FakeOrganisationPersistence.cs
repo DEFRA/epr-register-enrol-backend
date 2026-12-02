@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.Organisation.Models;
 using MongoDB.Bson;
@@ -76,7 +77,7 @@ public class FakeOrganisationPersistence
         : this(TimeProvider.System, includeDevExporters: false) { }
 
     /// <param name="includeDevExporters">
-    /// Whether to include the dedicated exporters (<see cref="DevExporterOrg"/>: orgs 50018 to 50022, and 50025 for RA-682), which only
+    /// Whether to include the dedicated exporters (<see cref="DevExporterOrg"/>: orgs 50018 to 50022, 50025 for RA-682, and 50026 to 50029 for RA-765), which only
     /// DevExporterAccreditationSeedService accredits.
     /// </param>
     public FakeOrganisationPersistence(TimeProvider clock, bool includeDevExporters)
@@ -730,21 +731,21 @@ public class FakeOrganisationPersistence
             _store.Add(
                 DevExporterOrganisation(
                     DevExporterOrg.InYearMixed,
-                    ["902601", "902602", "902603", "902604", "902605", "902606", "902607"]
+                    ["904201", "904202", "904203", "904204", "904205", "904206", "904207"]
                 )
             );
             // RA-600: more registered ORSs than a card payment can cover.
             _store.Add(
                 DevExporterOrganisation(
                     DevExporterOrg.OverCardLimit,
-                    [.. Enumerable.Range(902701, 17).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                    [.. Enumerable.Range(904301, 17).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
                 )
             );
             // RA-600: registered ORSs to run the payment journeys again and again.
             _store.Add(
                 DevExporterOrganisation(
                     DevExporterOrg.PaymentJourneys,
-                    [.. Enumerable.Range(902801, 21).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                    [.. Enumerable.Range(904401, 21).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
                 )
             );
             // RA-600: one org per manual payment test scenario.
@@ -755,6 +756,10 @@ public class FakeOrganisationPersistence
                         [.. scenario.SiteIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
                     )
                 );
+            // RA-765: the manage page's apply banner orgs. Any year's accreditation is served from here, so each
+            // holds the years it was granted, which a new application is seeded from.
+            foreach (var org in DevExporterOrg.Reapply)
+                _store.Add(DevExporterOrganisation(org, []));
         }
 
         // RA-512: perftest fixtures, generated (not hand-written) because 200
@@ -886,6 +891,12 @@ public class FakeOrganisationPersistence
                     SiteId = $"REG{org.OrgId % 1000:D3}R",
                     Status = RegistrationStatusApproved,
                     Material = reprocessor.Material.ToString().ToLowerInvariant(),
+                    GlassRecyclingProcess = reprocessor.GlassRecyclingProcess switch
+                    {
+                        GlassRecyclingProcess.Remelt => "glass_re_melt",
+                        GlassRecyclingProcess.Other => "glass_other",
+                        _ => null,
+                    },
                     WasteProcessingType = WasteProcessingTypeReprocessor,
                     SiteAddress = new SiteAddressModel
                     {
@@ -1150,6 +1161,29 @@ public class FakeOrganisationPersistence
                 }
             );
         }
+    }
+
+    // RA-765: a dedicated exporter's registration number for the clock's year and accreditation number for a year, by
+    // the dev seed's rules, so the stub ReEx reports what that seed wrote and a refresh from it keeps the number. A
+    // registration version the dev seed wrote in an earlier year has that year's number, which a refresh does replace.
+    // The accreditation number is the one the year would have, whether or not the dev seed accredits it. Null for any
+    // other registration.
+    internal (string RegistrationNumber, string AccreditationNumber)? DevSeedNumbers(string registrationId, int year)
+    {
+        if (!_includeDevExporters)
+            return null;
+        var clockYear = _clock.GetUtcNow().Year;
+        foreach (var org in DevExporterOrg.All)
+        {
+            if (string.Equals(org.RegistrationId.ToString(), registrationId, StringComparison.OrdinalIgnoreCase))
+                return (org.RegistrationNumberFor(clockYear), org.AccreditationNumberFor(year));
+            if (
+                org.Reprocessor is { } reprocessor
+                && string.Equals(reprocessor.RegistrationId.ToString(), registrationId, StringComparison.OrdinalIgnoreCase)
+            )
+                return (reprocessor.RegistrationNumberFor(clockYear), reprocessor.AccreditationNumberFor(year));
+        }
+        return null;
     }
 
     // A copy, so a read never changes the store. A dedicated exporter's number is always the

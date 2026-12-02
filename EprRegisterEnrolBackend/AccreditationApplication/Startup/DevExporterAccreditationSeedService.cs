@@ -11,8 +11,9 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 
 // RA-425: local manual testing and the fe-tests stack only. Gives each dedicated exporter
-// (DevExporterOrg: stub orgs 50018, 50019 for RA-492 and 50020 to 50022 for RA-697, Plastic) an Approved accreditation for
-// the current calendar year, and its registration an Approved current version in the domain model,
+// (DevExporterOrg: stub orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and
+// 50026 to 50029 for RA-765, Plastic) its DevExporterOrg.Applications (by default one Approved for the
+// current year), and its registration an Approved current version in the domain model,
 // so the frontend's material dashboard, manage page and overseas-sites page show content. Development-only, registered with DevSeedData:Enabled
 // (the local compose stack, alongside the RA-690 Delta Green seeds) or with ConfigKey alone (the
 // fe-tests stack, whose other specs must not see the Delta Green data).
@@ -33,8 +34,12 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // (RegisteredOverseasSites), for the registration-only manage pages; the frontend stub mirrors them. Org 50022
 // (DevExporterOrg.NoOverseasSites) gets only its Approved registration, with no ORS records, for the empty tabs.
 //
-// The year comes from the clock at startup. Idempotent: the accreditation's id is fixed for each
-// year, so it is inserted once per year and left alone after that, including any changes a tester
+// RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
+// status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
+// offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
+//
+// The year comes from the clock at startup. Idempotent: each application's id is fixed for its
+// year, so it is inserted once and left alone after that, including any changes a tester
 // makes to it; a registration that already has a current version is left alone.
 public class DevExporterAccreditationSeedService(
     IAccreditationApplicationPersistence persistence,
@@ -92,8 +97,11 @@ public class DevExporterAccreditationSeedService(
         var year = clock.GetUtcNow().Year;
         foreach (var org in DevExporterOrg.All)
         {
-            if (org.IsAccredited)
-                await SeedAccreditationAsync(ExporterAccreditation(org, year), cancellationToken);
+            foreach (var application in org.Applications)
+                await SeedAccreditationAsync(
+                    ExporterAccreditation(org, year + application.YearOffset, application.Status),
+                    cancellationToken
+                );
             await SeedRegistrationAsync(ExporterRegistration(org, year), cancellationToken);
             await SeedOverseasSitesAsync(org, cancellationToken);
             if (org.Reprocessor is null)
@@ -302,6 +310,8 @@ public class DevExporterAccreditationSeedService(
             reprocessor.Material
         );
         registration.EntityId = ObjectId.Parse($"0eb{org.OrgId:D21}");
+        // RA-765: the apply page 404s unless the registration has the glass process its URL names.
+        registration.GlassRecyclingProcess = reprocessor.GlassRecyclingProcess;
         return registration;
     }
 
@@ -350,7 +360,13 @@ public class DevExporterAccreditationSeedService(
         };
     }
 
-    internal static AccreditationApplicationModel ExporterAccreditation(DevExporterOrg org, int year)
+    // RA-765: only an Approved application has an accreditation number, and an org missing from SitesFor (the
+    // reapply orgs) has no ORSs.
+    internal static AccreditationApplicationModel ExporterAccreditation(
+        DevExporterOrg org,
+        int year,
+        ApplicationStatus status = ApplicationStatus.Approved
+    )
     {
         var createdAt = new DateTime(year - 1, 9, 1, 0, 0, 0, DateTimeKind.Utc);
         return new AccreditationApplicationModel
@@ -369,9 +385,10 @@ public class DevExporterAccreditationSeedService(
             PermitNumbers = [org.PermitNumber],
             WasteProcessingType = "exporter",
             RegistrationReference = org.RegistrationNumberFor(year),
-            AccreditationReference = org.AccreditationNumberFor(year),
+            AccreditationReference =
+                status == ApplicationStatus.Approved ? org.AccreditationNumberFor(year) : null,
             MaterialType = DevExporterOrg.Material,
-            ApplicationStatus = ApplicationStatus.Approved,
+            ApplicationStatus = status,
             SourceYear = year - 1,
             CreatedAt = createdAt,
             UpdatedAt = createdAt,
@@ -379,7 +396,7 @@ public class DevExporterAccreditationSeedService(
             OverseasSites = new AccreditationApplicationOverseasSites
             {
                 SectionStatus = SectionStatus.Completed,
-                Sites = SitesFor[org](year),
+                Sites = SitesFor.TryGetValue(org, out var sites) ? sites(year) : [],
             },
         };
     }
@@ -659,14 +676,14 @@ public class DevExporterAccreditationSeedService(
         return sites;
     }
 
-    // RA-600 (org 50027): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
+    // RA-600 (org 50043): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
     // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9027xx.
     internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
-        ManyRegisteredSites(year, 902700, 17, "Over Limit Site", "Dock Estate");
+        ManyRegisteredSites(year, 904300, 17, "Over Limit Site", "Dock Estate");
 
-    // RA-600 (org 50028): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9028xx.
+    // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9028xx.
     internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
-        ManyRegisteredSites(year, 902800, 21, "Journey Site", "Wharf Estate");
+        ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate");
 
     // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
     private static List<OverseasSiteModel> ManyRegisteredSites(
@@ -708,7 +725,7 @@ public class DevExporterAccreditationSeedService(
         return models;
     }
 
-    // RA-600 (org 50026): two accredited ORSs to change and five registered ones to add, all complete, EU
+    // RA-600 (org 50042): two accredited ORSs to change and five registered ones to add, all complete, EU
     // and OECD (so adding one needs no BES evidence), for one request with paid adds and free updates. Site ids
     // 9026xx.
     internal static List<OverseasSiteModel> InYearMixedOverseasSites(int year)
@@ -716,13 +733,13 @@ public class DevExporterAccreditationSeedService(
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
         (int Id, string Name, string Country, string Coordinates, bool Accredited)[] sites =
         [
-            (902601, "Antwerp Kunststof NV", "Belgium", "51.2194, 4.4025", true),
-            (902602, "Bremen Recycling GmbH", "Germany", "53.0793, 8.8017", true),
-            (902603, "Marseille Plastiques SAS", "France", "43.2965, 5.3698", false),
-            (902604, "Valencia Reciclaje SL", "Spain", "39.4699, -0.3763", false),
-            (902605, "Genova Riciclo Srl", "Italy", "44.4056, 8.9463", false),
-            (902606, "Aarhus Genbrug ApS", "Denmark", "56.1629, 10.2039", false),
-            (902607, "Dublin Polymer Recovery Ltd", "Ireland", "53.3498, -6.2603", false),
+            (904201, "Antwerp Kunststof NV", "Belgium", "51.2194, 4.4025", true),
+            (904202, "Bremen Recycling GmbH", "Germany", "53.0793, 8.8017", true),
+            (904203, "Marseille Plastiques SAS", "France", "43.2965, 5.3698", false),
+            (904204, "Valencia Reciclaje SL", "Spain", "39.4699, -0.3763", false),
+            (904205, "Genova Riciclo Srl", "Italy", "44.4056, 8.9463", false),
+            (904206, "Aarhus Genbrug ApS", "Denmark", "56.1629, 10.2039", false),
+            (904207, "Dublin Polymer Recovery Ltd", "Ireland", "53.3498, -6.2603", false),
         ];
         var models = sites
             .Select(

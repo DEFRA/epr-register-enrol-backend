@@ -40,7 +40,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
     public UpdateOverseasSiteEndpointTests()
     {
-        _factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        _factory = new AccreditationChangeTestFactory();
         _factory.FakePersistence.Seed(_accreditation);
         _client = _factory.CreateClient();
     }
@@ -296,7 +296,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     [Fact]
     public async Task A_mixed_request_sent_to_case_management_takes_every_sites_reference()
     {
-        using var factory = new AccreditationChangeTestFactory(submitToCaseManagement: true);
+        using var factory = new AccreditationChangeTestFactory();
         factory.FakePersistence.Seed(
             DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, Year)
         );
@@ -397,7 +397,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     [Fact]
     public async Task An_update_that_may_be_held_cannot_be_changed()
     {
-        using var factory = new AccreditationChangeTestFactory(submitToCaseManagement: true);
+        using var factory = new AccreditationChangeTestFactory();
         factory.FakePersistence.Seed(
             DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, Year)
         );
@@ -646,7 +646,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     private static (AccreditationChangeTestFactory Factory, HttpClient Client, AccreditationApplicationModel Seeded)
         CaseManagementFactory()
     {
-        var factory = new AccreditationChangeTestFactory(submitToCaseManagement: true);
+        var factory = new AccreditationChangeTestFactory();
         var seeded = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, Year);
         factory.FakePersistence.Seed(seeded);
         return (factory, factory.CreateClient(), seeded);

@@ -44,7 +44,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
     public AccreditationChangeEndpointsTests()
     {
-        _factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        _factory = new AccreditationChangeTestFactory();
         _factory.FakePersistence.Seed(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year));
         _client = _factory.CreateClient();
     }
@@ -318,7 +318,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     {
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.OverseasSites!.Sites.Single(s => s.SiteId == 901912).OrsId = orsId;
-        using var factory = new AccreditationChangeTestFactory(submitToCaseManagement: false);
+        using var factory = new AccreditationChangeTestFactory();
         factory.FakePersistence.Seed(accreditation);
         using var client = factory.CreateClient();
 
@@ -898,7 +898,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task Submit_Complete_MarksSubmittedWithoutCaseManagementAndKeepsTheSitePending()
+    public async Task Submit_Complete_MarksSubmittedAndKeepsTheSitePending()
     {
         await AddSite(901910);
 
@@ -916,13 +916,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         stored.ChargePence.Should().Be(32800);
         stored.PaymentReference.Should().Be("PAY-1");
         stored.SubmittedAt.Should().NotBeNull();
-        // Flag off: no references, which the operator sees as "Not applicable".
-        stored.SubmissionReference.Should().BeNull();
-        stored.Sites.Single().CaseManagementReference.Should().BeNull();
-        stored.Sites.Single().CaseManagementWorkItemId.Should().BeNull();
-        SiteIn(submitted, 901910).GetProperty("caseManagementReference").ValueKind.Should().Be(JsonValueKind.Null);
-        await _factory.MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
-            .SubmitChangeRequestAsync(default!, default!, Ct);
+        SiteIn(submitted, 901910).GetProperty("caseManagementReference").GetString().Should().Be("IYC-ORS-2026-00001");
 
         // AC08: the existing registration association stays; the site is shown as pending.
         var view = await Get();
@@ -1249,7 +1243,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     }
 }
 
-// The hand-off flag switched on.
+// Submit's hand-off to Case Management.
 public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 {
     private const int Year = 2026;
@@ -1262,7 +1256,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private readonly AccreditationChangeTestFactory _factory = new(submitToCaseManagement: true);
+    private readonly AccreditationChangeTestFactory _factory = new();
     private readonly HttpClient _client;
 
     public AccreditationChangeCaseManagementHandOffTests()
@@ -1292,7 +1286,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         new([new SiteWorkItemResult(901910, site.Reference, site.WorkItemId)], ["SUB-2026-0001"]);
 
     [Fact]
-    public async Task Submit_FlagOn_SendsTheRequestToCaseManagementAndStoresItsReference()
+    public async Task Submit_SendsTheRequestToCaseManagementAndStoresItsReference()
     {
         var workItemId = Guid.NewGuid();
         _factory
@@ -1341,7 +1335,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     // Save first: by the time Case Management is called the request is already Submitted, so a
     // concurrent submit can no longer reach Case Management for it.
     [Fact]
-    public async Task Submit_FlagOn_SavesTheRequestAsSubmittedBeforeCallingCaseManagement()
+    public async Task Submit_SavesTheRequestAsSubmittedBeforeCallingCaseManagement()
     {
         ChangeRequestStatus? storedWhenCalled = null;
         _factory
@@ -1362,7 +1356,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     }
 
     [Fact]
-    public async Task Submit_FlagOn_LostRace_Returns409AndNeverCallsCaseManagement()
+    public async Task Submit_LostRace_Returns409AndNeverCallsCaseManagement()
     {
         CaseManagementReturns(Sent(("IYC-ORS-2026-00001", null)));
         await _client.PostAsJsonAsync($"{Base}/requests/current/sites", new { siteId = 901910 }, Ct);
@@ -1384,7 +1378,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     [InlineData("rejected")]
     [InlineData("timeout")]
     [InlineData("not-configured")]
-    public async Task Submit_FlagOn_CaseManagementFails_Returns503AndReopensTheRequest(string failure)
+    public async Task Submit_CaseManagementFails_Returns503AndReopensTheRequest(string failure)
     {
         CaseManagementThrows(
             failure switch
@@ -1414,7 +1408,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     // Another draft was started while the request was Submitted: the one-draft rule refuses the
     // reopen, so the stored request and its items stay Submitted.
     [Fact]
-    public async Task Submit_FlagOn_CaseManagementFailsAndTheReopenIsRefused_LeavesTheItemsSubmitted()
+    public async Task Submit_CaseManagementFailsAndTheReopenIsRefused_LeavesTheItemsSubmitted()
     {
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
@@ -1457,7 +1451,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     [InlineData("request timeout")]
     [InlineData("rate limited")]
     [InlineData("gateway rejected")]
-    public async Task Submit_FlagOn_AfterACaseManagementFailure_TheSitesAreFixedButTheDraftCanBeResubmitted(
+    public async Task Submit_AfterACaseManagementFailure_TheSitesAreFixedButTheDraftCanBeResubmitted(
         string failure
     )
     {
@@ -1504,7 +1498,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     [Theory]
     [InlineData("not-configured")]
     [InlineData("rejected")]
-    public async Task Submit_FlagOn_CaseManagementHoldsNothing_TheSitesCanStillChange(string failure)
+    public async Task Submit_CaseManagementHoldsNothing_TheSitesCanStillChange(string failure)
     {
         CaseManagementThrows(
             failure == "rejected"
@@ -1521,7 +1515,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     // Not a Case Management failure: the request is still reopened, but the error is not dressed up
     // as "try again" and goes to the exception handler.
     [Fact]
-    public async Task Submit_FlagOn_UnexpectedError_ReopensTheRequestAndIsNot503()
+    public async Task Submit_UnexpectedError_ReopensTheRequestAndIsNot503()
     {
         CaseManagementThrows(new InvalidOperationException("a defect"));
 
@@ -1533,7 +1527,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 
     // Case Management has the work item, so the submission stands even if its reference can't be saved.
     [Fact]
-    public async Task Submit_FlagOn_ReferenceNotSaved_StillSubmitted()
+    public async Task Submit_ReferenceNotSaved_StillSubmitted()
     {
         CaseManagementReturns(Sent(("IYC-ORS-2026-00001", null)));
         _factory.FakeChangeRequests.LoseUpdateWhen = r => r.SubmissionReference is not null;
@@ -1545,12 +1539,18 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         stored.Status.Should().Be(ChangeRequestStatus.Submitted);
         stored.SubmissionReference.Should().BeNull();
         stored.Sites.Single().CaseManagementReference.Should().BeNull();
+
+        // The operator sees a site without a reference as "Not applicable".
+        var view = await _client.GetFromJsonAsync<JsonElement>(Base, Ct);
+        view.GetProperty("requests").EnumerateArray().Single()
+            .GetProperty("sites").EnumerateArray().Single()
+            .GetProperty("caseManagementReference").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     // The frontend can give up after Case Management has created the work items. The request is
     // Submitted and can't be sent again, so its references must still be saved.
     [Fact]
-    public async Task Submit_FlagOn_CallerGoneOnceCaseManagementAnswers_StillSavesTheReferences()
+    public async Task Submit_CallerGoneOnceCaseManagementAnswers_StillSavesTheReferences()
     {
         await _client.PostAsJsonAsync($"{Base}/requests/current/sites", new { siteId = 901910 }, Ct);
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
@@ -1585,7 +1585,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
     }
 }
 
-// RA-739: the hand-off flag on, through the real HTTP adapter, against a fake ManagementBe that
+// RA-739: the hand-off through the real HTTP adapter, against a fake ManagementBe that
 // answers POST /work-items as ManagementBe answers an add-overseas-site submission.
 public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
 {
@@ -1607,7 +1607,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
 
     public AccreditationChangeCaseManagementHttpTests()
     {
-        _factory = new(submitToCaseManagement: true, caseManagement: _managementBe);
+        _factory = new(caseManagement: _managementBe);
         _factory.FakePersistence.Seed(_accreditation);
         _client = _factory.CreateClient();
     }
