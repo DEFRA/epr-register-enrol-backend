@@ -74,22 +74,21 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
             "sitedualwrite",
             Environments.Development,
             settings,
-            sharedDatabaseName
+            sharedDatabaseName,
+            builder =>
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton(_caseWorking);
+                    services.AddSingleton(_reEx);
+                    configure?.Invoke(services);
+                })
         );
         if (sharedDatabaseName is null)
         {
             _databaseName = app.DatabaseName;
         }
 
-        var factory = app.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-            {
-                services.AddSingleton(_caseWorking);
-                services.AddSingleton(_reEx);
-                configure?.Invoke(services);
-            })
-        );
-        return (factory, factory.CreateClient());
+        return (app, app.CreateClient());
     }
 
     private void Restart(
