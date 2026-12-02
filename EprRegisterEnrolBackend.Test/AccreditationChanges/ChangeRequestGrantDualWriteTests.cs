@@ -964,9 +964,15 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             string organisationId,
             string registrationId,
             MaterialType materialType,
-            int year,
             CancellationToken ct = default
-        ) => inner.ListForRegistrationAsync(organisationId, registrationId, materialType, year, ct);
+        ) => inner.ListForRegistrationAsync(organisationId, registrationId, materialType, ct);
+
+        public Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
+            string organisationId,
+            string registrationId,
+            MaterialType materialType,
+            CancellationToken ct = default
+        ) => inner.GetDraftForRegistrationAsync(organisationId, registrationId, materialType, ct);
 
         public Task<AccreditationChangeRequest?> GetByCaseManagementWorkItemIdAsync(
             Guid workItemId,

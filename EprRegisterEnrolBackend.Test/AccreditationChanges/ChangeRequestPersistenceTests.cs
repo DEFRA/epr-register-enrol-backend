@@ -26,78 +26,113 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
-    private static AccreditationChangeRequest NewRequest(string? applicationId = "app-1") =>
+    private static AccreditationChangeRequest NewRequest(
+        string? applicationId = "app-1",
+        string? registrationId = "reg-1",
+        MaterialType material = MaterialType.Plastic
+    ) =>
         new()
         {
             OrganisationId = "org-1",
             ApplicationId = applicationId,
-            MaterialType = MaterialType.Plastic,
+            RegistrationId = registrationId,
+            MaterialType = material,
             Year = 2026,
             Sites = [new ChangeRequestSite { SiteId = 1, OrsId = "001", SiteName = "Site 1" }],
         };
 
+    private IMongoIndexManager<MongoDB.Bson.BsonDocument> Indexes =>
+        _factory.GetCollection<MongoDB.Bson.BsonDocument>(ChangeRequestPersistence.CollectionName).Indexes;
+
+    private async Task<List<string>> IndexNames() =>
+        (await (await Indexes.ListAsync(Ct)).ToListAsync(Ct)).Select(index => index["name"].AsString).ToList();
+
+    // RA-659: one draft per organisation, registration and material, whichever accreditation (if any) it holds, so
+    // registration-only and accreditation items share it.
     [Fact]
-    public async Task InsertAsync_SecondDraftForTheSameAccreditation_IsRefused()
+    public async Task InsertAsync_SecondDraftForTheSameRegistrationAndMaterial_IsRefused()
     {
         (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeTrue();
 
         (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeFalse();
-        (await _persistence.InsertAsync(NewRequest("app-2"), Ct)).Should().BeTrue();
+        (await _persistence.InsertAsync(NewRequest("app-2"), Ct)).Should().BeFalse();
+        (await _persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeFalse();
+        (await _persistence.InsertAsync(NewRequest(registrationId: "reg-2"), Ct)).Should().BeTrue();
+        (await _persistence.InsertAsync(NewRequest(material: MaterialType.Glass), Ct)).Should().BeTrue();
     }
 
-    // RA-697: a registration-only request has no accreditation, so the one-draft index must not make
-    // two of them collide on a null ApplicationId. The one-draft rule for them is left to their journey.
+    // RA-659: two registration-only drafts for one registration collide too: they are the same registration's draft.
     [Fact]
-    public async Task InsertAsync_TwoRegistrationOnlyDrafts_Coexist()
+    public async Task InsertAsync_SecondRegistrationOnlyDraft_IsRefused()
     {
         (await _persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeTrue();
 
-        (await _persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeTrue();
-        (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeTrue();
-        (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeFalse();
+        (await _persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeFalse();
     }
 
-    // RA-697: a database deployed before RA-697 holds the one-draft index by the same name with the old filter
-    // (InProgress only), so registration-only drafts would collide on a null ApplicationId. Starting up must
-    // replace it (Mongo's IndexOptionsConflict, code 85, reconciled by dropping and recreating).
+    // A legacy draft without a registration id is outside the partial index: it can only select a present value.
     [Fact]
-    public async Task Startup_ReplacesThePreRa697OneDraftIndex()
+    public async Task InsertAsync_LegacyDraftsWithoutARegistrationId_AreOutsideTheIndex()
     {
-        var indexes = _factory
-            .GetCollection<MongoDB.Bson.BsonDocument>(ChangeRequestPersistence.CollectionName)
-            .Indexes;
-        async Task<MongoDB.Bson.BsonDocument> OneDraftIndex() =>
-            (await (await indexes.ListAsync(Ct)).ToListAsync(Ct)).Single(index =>
-                index["name"] == ChangeRequestPersistence.OneDraftIndexName
-            );
-        var current = await OneDraftIndex();
-        await indexes.DropOneAsync(ChangeRequestPersistence.OneDraftIndexName, Ct);
-        await indexes.CreateOneAsync(
+        (await _persistence.InsertAsync(NewRequest(registrationId: null), Ct)).Should().BeTrue();
+
+        (await _persistence.InsertAsync(NewRequest(registrationId: null), Ct)).Should().BeTrue();
+    }
+
+    // RA-659: a database deployed before RA-659 holds the one-draft index on the accreditation. Starting up drops it
+    // and builds the registration's, keeping the drafts already stored: each has stored its registration id since
+    // RA-492.
+    [Fact]
+    public async Task Startup_ReplacesThePreRa659OneDraftIndexAndKeepsTheDrafts()
+    {
+        await Indexes.DropOneAsync(ChangeRequestPersistence.OneDraftIndexName, Ct);
+        await Indexes.CreateOneAsync(
             new CreateIndexModel<MongoDB.Bson.BsonDocument>(
                 Builders<MongoDB.Bson.BsonDocument>.IndexKeys.Ascending("organisationId").Ascending("applicationId"),
                 new CreateIndexOptions<MongoDB.Bson.BsonDocument>
                 {
-                    Name = ChangeRequestPersistence.OneDraftIndexName,
+                    Name = ChangeRequestPersistence.ObsoleteOneDraftIndexName,
                     Unique = true,
-                    PartialFilterExpression = new MongoDB.Bson.BsonDocument("status", "InProgress"),
+                    PartialFilterExpression = new MongoDB.Bson.BsonDocument
+                    {
+                        ["status"] = "InProgress",
+                        ["applicationId"] = new MongoDB.Bson.BsonDocument("$type", "string"),
+                    },
                 }
             ),
             cancellationToken: Ct
         );
-        (await OneDraftIndex())["partialFilterExpression"].AsBsonDocument.Contains("applicationId").Should().BeFalse();
+        var existing = NewRequest();
+        (await _persistence.InsertAsync(existing, Ct)).Should().BeTrue();
 
         var persistence = new ChangeRequestPersistence(_factory, NullLoggerFactory.Instance);
 
-        var reconciled = await OneDraftIndex();
-        reconciled["partialFilterExpression"].Should().Be(current["partialFilterExpression"]);
-        reconciled["partialFilterExpression"].AsBsonDocument.Contains("applicationId").Should().BeTrue();
-        (await persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeTrue();
-        (await persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeTrue();
+        var names = await IndexNames();
+        names.Should().Contain(ChangeRequestPersistence.OneDraftIndexName);
+        names.Should().NotContain(ChangeRequestPersistence.ObsoleteOneDraftIndexName);
+        (await persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct))!
+            .RequestId.Should()
+            .Be(existing.RequestId);
+        (await persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeFalse();
     }
 
-    // RA-697: by organisation, registration, material and year, without an accreditation's requests.
+    // An environment that already holds two drafts for one registration (registration-only and accreditation drafts
+    // could coexist before RA-659) must still start: the reconcile logs the clash rather than crash-looping.
     [Fact]
-    public async Task ListForRegistrationAsync_ListsOnlyThatRegistrationsRegistrationOnlyRequestsForTheYear_NewestFirst()
+    public async Task Startup_WithTwoDraftsForOneRegistrationAlready_StillStarts()
+    {
+        await Indexes.DropOneAsync(ChangeRequestPersistence.OneDraftIndexName, Ct);
+        (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeTrue();
+        (await _persistence.InsertAsync(NewRequest(applicationId: null), Ct)).Should().BeTrue();
+
+        var start = () => new ChangeRequestPersistence(_factory, NullLoggerFactory.Instance);
+
+        start.Should().NotThrow();
+    }
+
+    // RA-659: every request of the organisation, registration and material, whatever its accreditation or year.
+    [Fact]
+    public async Task ListForRegistrationAsync_ListsEveryRequestOfThatRegistrationAndMaterial_NewestFirst()
     {
         AccreditationChangeRequest Request(
             string? applicationId = null,
@@ -108,37 +143,67 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
             int day = 1
         )
         {
-            var request = NewRequest(applicationId);
+            var request = NewRequest(applicationId, registrationId, material);
             request.OrganisationId = organisationId;
-            request.RegistrationId = registrationId;
-            request.MaterialType = material;
             request.Year = year;
             request.Status = ChangeRequestStatus.Submitted;
             request.CreatedAt = new DateTime(2026, 3, day, 9, 0, 0, DateTimeKind.Utc);
             return request;
         }
-        var older = Request(day: 1);
-        var newer = Request(day: 2);
+        var registrationOnly = Request(day: 1);
+        var accreditations = Request(applicationId: "app-1", day: 3);
+        var lastYears = Request(applicationId: "app-0", year: 2025, day: 7);
         AccreditationChangeRequest[] others =
         [
-            Request(applicationId: "app-1", day: 3),
             Request(organisationId: "org-2", day: 4),
             Request(registrationId: "reg-2", day: 5),
             Request(material: MaterialType.Glass, day: 6),
-            Request(year: 2025, day: 7),
         ];
-        foreach (var request in others.Append(older).Append(newer))
+        foreach (var request in others.Append(registrationOnly).Append(accreditations).Append(lastYears))
             (await _persistence.InsertAsync(request, Ct)).Should().BeTrue();
 
-        var listed = await _persistence.ListForRegistrationAsync(
-            "org-1",
-            "reg-1",
-            MaterialType.Plastic,
-            2026,
-            Ct
-        );
+        var listed = await _persistence.ListForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct);
 
-        listed.Select(r => r.RequestId).Should().Equal(newer.RequestId, older.RequestId);
+        listed
+            .Select(r => r.RequestId)
+            .Should()
+            .Equal(lastYears.RequestId, accreditations.RequestId, registrationOnly.RequestId);
+    }
+
+    // RA-659: the registration's draft, whichever accreditation (if any) it holds.
+    [Theory]
+    [InlineData("app-1")]
+    [InlineData(null)]
+    public async Task GetDraftForRegistrationAsync_FindsTheRegistrationsDraft(string? applicationId)
+    {
+        var submitted = NewRequest();
+        submitted.Status = ChangeRequestStatus.Submitted;
+        var draft = NewRequest(applicationId);
+        foreach (var request in new[] { submitted, draft, NewRequest(registrationId: "reg-2") })
+            (await _persistence.InsertAsync(request, Ct)).Should().BeTrue();
+
+        var found = await _persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct);
+
+        found!.RequestId.Should().Be(draft.RequestId);
+        (await _persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Glass, Ct)).Should().BeNull();
+        (await _persistence.GetDraftForRegistrationAsync("org-2", "reg-1", MaterialType.Plastic, Ct)).Should().BeNull();
+    }
+
+    // RA-659: each item's accreditation application id round-trips. An accreditation item stored without one reads
+    // the request's.
+    [Fact]
+    public async Task ItemsAccreditationApplicationId_RoundTrips()
+    {
+        var request = NewRequest();
+        request.Sites[0].AccreditationApplicationId = "app-1";
+        request.Sites.Add(new ChangeRequestSite { SiteId = 2, OrsId = "002", SiteName = "Site 2" });
+        await _persistence.InsertAsync(request, Ct);
+
+        var stored = (await _persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct))!;
+
+        stored.Sites[0].AccreditationApplicationId.Should().Be("app-1");
+        stored.Sites[1].AccreditationApplicationId.Should().BeNull();
+        stored.AccreditationApplicationIdOf(stored.Sites[1]).Should().Be("app-1");
     }
 
     // What Submit's reopen meets if another draft was started while the request was Submitted.
@@ -231,7 +296,7 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
         var sites = NewRequest();
         sites.Sites[0].Status = ChangeItemStatus.Approved;
         sites.Sites[0].ValidFrom = validFrom;
-        var tonnage = NewRequest("app-2");
+        var tonnage = NewRequest("app-2", registrationId: "reg-2");
         tonnage.ChangeType = AccreditationChangeRequest.UpgradeTonnageBandChangeType;
         tonnage.Sites = [];
         tonnage.TonnageBandUpgrade = new TonnageBandUpgradeItem

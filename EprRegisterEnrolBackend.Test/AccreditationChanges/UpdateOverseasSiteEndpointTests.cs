@@ -303,7 +303,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(
@@ -394,7 +394,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .ThrowsAsync(new CaseWorkingApiTimeoutException("timed out", new TimeoutException()));
@@ -648,7 +648,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns<Task<ChangeRequestSubmissionResult>>(_ => throw queue.Dequeue());
@@ -732,7 +732,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(

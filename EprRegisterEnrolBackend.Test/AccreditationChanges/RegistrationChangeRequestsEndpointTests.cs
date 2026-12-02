@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.Config;
@@ -17,6 +19,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
@@ -271,8 +275,10 @@ public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixt
         RequestIds(view).Should().Equal(request.RequestId);
     }
 
+    // RA-659: every request of the registration and material, whichever accreditation (if any) it holds and whatever
+    // its year: a registration has no year.
     [Fact]
-    public async Task ListsOnlyThatRegistrationsCurrentYearRegistrationOnlyRequests_NewestFirst()
+    public async Task ListsEveryRequestOfThatRegistrationAndMaterial_NewestFirst()
     {
         using var factory = Factory();
         using var client = FrontendClient(factory);
@@ -293,7 +299,7 @@ public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixt
 
         var view = await GetView(client);
 
-        RequestIds(view).Should().Equal(newer.RequestId, older.RequestId);
+        RequestIds(view).Should().Equal(lastYears.RequestId, accreditations.RequestId, newer.RequestId, older.RequestId);
     }
 
     // The same active-item rule as the accreditation view: an item not yet decided holds its site; granted,
@@ -336,6 +342,188 @@ public sealed class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixt
         var item = view.GetProperty("requests")[1].GetProperty("sites")[0];
         item.GetProperty("status").GetString().Should().Be("Queried");
         item.GetProperty("changeType").GetString().Should().Be("update-overseas-site");
+    }
+
+    // ---------------------------------------------------------------- RA-659 the registration's draft
+
+    private static readonly string DraftPath = $"{Path}/requests/current";
+    private static readonly string SubmitPath = $"{Path}/requests/current/submit";
+
+    private static object Declaration => new { fullName = "Jane Smith", jobTitle = "Director" };
+
+    // A complete registration-only draft: one new ORS, which belongs to no accreditation and costs nothing.
+    private static AccreditationChangeRequest NewOrsDraft() =>
+        new()
+        {
+            OrganisationId = Org,
+            ApplicationId = null,
+            RegistrationId = RegistrationId,
+            MaterialType = MaterialType.Plastic,
+            Year = Year,
+            Sites =
+            [
+                new ChangeRequestSite
+                {
+                    ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+                    SiteId = 9,
+                    OrsId = "009",
+                    SiteName = "New Site",
+                    Answers = new ChangeRequestSiteAnswers
+                    {
+                        Country = "Portugal",
+                        Coordinates = "41.1579, -8.6291",
+                        OperationCodes = ["R3"],
+                        ConditionsOfExport = true,
+                    },
+                },
+            ],
+        };
+
+    [Fact]
+    public async Task GetDraft_ReturnsTheRegistrationsDraft()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var draft = NewOrsDraft();
+        await SeedRequests(factory, Request(1, ("001", ChangeItemStatus.Submitted)), draft);
+
+        var view = await GetView(client, DraftPath);
+
+        view.GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+        var item = view.GetProperty("sites").EnumerateArray().Should().ContainSingle().Subject;
+        item.GetProperty("changeType").GetString().Should().Be("add-new-overseas-site");
+        item.GetProperty("accreditationApplicationId").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task GetDraft_NoDraft_Returns404()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedRequests(factory, Request(1, ("001", ChangeItemStatus.Submitted)));
+
+        (await client.GetAsync(DraftPath, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // The registration's draft is reached only as the registration view is: not for another material.
+    [Fact]
+    public async Task GetDraft_ForAnotherMaterial_Returns404()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedRequests(factory, NewOrsDraft());
+
+        (await client.GetAsync(DraftPath.Replace("/plastic/", "/glass/"), Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+    }
+
+    // A draft holding no accreditation is sent with the registration as its applicant, and costs nothing, so needs
+    // no payment reference. Its item carries no accreditation application id.
+    [Fact]
+    public async Task Submit_RegistrationOnlyDraft_SendsTheRegistrationAsTheApplicantWithNoPaymentReference()
+    {
+        using var baseFactory = Factory();
+        var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+        ChangeRequestApplicant? sentApplicant = null;
+        caseWorking
+            .SubmitChangeRequestAsync(
+                Arg.Any<AccreditationChangeRequest>(),
+                Arg.Do<ChangeRequestApplicant>(applicant => sentApplicant = applicant),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(new ChangeRequestSubmissionResult([new SiteWorkItemResult(9, "IYC-ORS-2026-00001", Guid.NewGuid())], ["SUB-2026-0001"]));
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton(caseWorking))
+        );
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var draft = NewOrsDraft();
+        await SeedRequests(factory, draft);
+
+        var response = await client.PostAsJsonAsync(SubmitPath, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        sentApplicant.Should().BeEquivalentTo(
+            new ChangeRequestApplicant(null, "Delta Green Ltd", "R26EX0500030001PL", null, "exporter", 50003)
+        );
+        var stored = (await factory.Services.GetRequiredService<IChangeRequestPersistence>()
+            .ListForRegistrationAsync(Org, RegistrationId, MaterialType.Plastic, Ct)).Single();
+        stored.RequestId.Should().Be(draft.RequestId);
+        stored.Status.Should().Be(ChangeRequestStatus.Submitted);
+        stored.PaymentReference.Should().BeNull();
+        stored.Sites.Single().CaseManagementReference.Should().Be("IYC-ORS-2026-00001");
+        stored.AccreditationApplicationIdOf(stored.Sites.Single()).Should().BeNull();
+    }
+
+    // All or nothing: Case Management failing reopens the draft, as the accreditation's submit does.
+    [Fact]
+    public async Task Submit_CaseManagementFails_Returns503AndReopensTheDraft()
+    {
+        using var baseFactory = Factory();
+        var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+        caseWorking
+            .SubmitChangeRequestAsync(
+                Arg.Any<AccreditationChangeRequest>(),
+                Arg.Any<ChangeRequestApplicant>(),
+                Arg.Any<CancellationToken>()
+            )
+            .ThrowsAsync(new HttpRequestException("down", null, HttpStatusCode.InternalServerError));
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton(caseWorking))
+        );
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedRequests(factory, NewOrsDraft());
+
+        var response = await client.PostAsJsonAsync(SubmitPath, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var stored = await factory.Services.GetRequiredService<IChangeRequestPersistence>()
+            .GetDraftForRegistrationAsync(Org, RegistrationId, MaterialType.Plastic, Ct);
+        stored!.Status.Should().Be(ChangeRequestStatus.InProgress);
+        stored.Sites.Single().Status.Should().Be(ChangeItemStatus.InProgress);
+    }
+
+    [Fact]
+    public async Task Submit_NoDraft_Returns404()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+
+        (await client.PostAsJsonAsync(SubmitPath, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Submit_MissingDeclaration_Returns400AndStaysInProgress()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedRequests(factory, NewOrsDraft());
+
+        var response = await client.PostAsJsonAsync(SubmitPath, new { fullName = "", jobTitle = "" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await factory.Services.GetRequiredService<IChangeRequestPersistence>()
+            .GetDraftForRegistrationAsync(Org, RegistrationId, MaterialType.Plastic, Ct))
+            .Should()
+            .NotBeNull();
+    }
+
+    [Fact]
+    public async Task Submit_RegistrationNotApproved_Returns409()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory, RegistrationStatus.Cancelled);
+        await SeedRequests(factory, NewOrsDraft());
+
+        (await client.PostAsJsonAsync(SubmitPath, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Fact]

@@ -103,7 +103,7 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
     // submission reference shared by every site of the request, whatever its change type.
     public Task<ChangeRequestSubmissionResult> SubmitChangeRequestAsync(
         AccreditationChangeRequest changeRequest,
-        AccreditationApplicationModel accreditation,
+        ChangeRequestApplicant applicant,
         CancellationToken cancellationToken = default
     )
     {

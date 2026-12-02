@@ -77,6 +77,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         {
             OrganisationId = Org,
             ApplicationId = AppId,
+            RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
             MaterialType = MaterialType.Plastic,
             Year = Year,
             Status = ChangeRequestStatus.Submitted,
@@ -659,6 +660,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             {
                 OrganisationId = Org,
                 ApplicationId = AppId,
+                RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
                 MaterialType = MaterialType.Plastic,
                 Year = Year,
                 Status = ChangeRequestStatus.Submitted,
@@ -871,6 +873,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
                 ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
                 OrganisationId = UpdateOrg,
                 ApplicationId = UpdateAppId,
+                RegistrationId = DevExporterOrg.InYearUpdate.RegistrationId.ToString(),
                 MaterialType = UpdateLegacy().MaterialType,
                 Year = Year,
                 Status = ChangeRequestStatus.Submitted,

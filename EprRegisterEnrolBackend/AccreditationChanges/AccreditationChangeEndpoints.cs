@@ -45,6 +45,10 @@ public static class AccreditationChangeEndpoints
     private const string HeldBesEvidenceMessage =
         "Evidence of broadly equivalent standards that the approved overseas site already holds can't be removed.";
 
+    // RA-659: the registration's one draft already holds another accreditation's items (last year's, say).
+    private const string OtherAccreditationsDraftMessage =
+        "The registration's draft change request is for another accreditation. Submit it, or remove its changes, first.";
+
     private const string PaymentReferenceField = nameof(SubmitRequest.PaymentReference);
     private const string PaymentReferenceRequiredMessage = "Payment reference is required.";
 
@@ -82,12 +86,16 @@ public static class AccreditationChangeEndpoints
         );
         QueriedItemEndpoints.Map(group);
 
-        app.MapGet(RegistrationRoute, GetForRegistration)
+        // RA-659: the registration's own draft, which holds registration-only and accreditation items alike.
+        var registration = app.MapGroup(RegistrationRoute)
             .RequireAuthorization(policy =>
                 policy
                     .AddAuthenticationSchemes(FrontendAuthenticationHandler.SchemeName)
                     .RequireAuthenticatedUser()
             );
+        registration.MapGet("", GetForRegistration);
+        registration.MapGet("requests/current", GetRegistrationDraft);
+        registration.MapPost("requests/current/submit", SubmitForRegistration);
     }
 
     internal sealed record RegistrationServices(
@@ -179,13 +187,56 @@ public static class AccreditationChangeEndpoints
         var (error, accreditation) = await LoadGrantedExporterAsync(organisationId, applicationId, services);
         if (error is not null)
             return (error, null, null);
-        var draft = await services.Requests.GetDraftAsync(
-            organisationId,
-            applicationId,
-            services.CancellationToken
-        );
-        return draft is null ? (Results.NotFound(), null, null) : (null, accreditation, draft);
+        var draft = await FindDraftAsync(organisationId, applicationId, accreditation!, services);
+        return draft is null || !IsAccreditationsRequest(draft, applicationId)
+            ? (Results.NotFound(), null, null)
+            : (null, accreditation, draft);
     }
+
+    /// <summary>
+    /// RA-659: the draft an accreditation's item steps work on: its registration's one draft. An accreditation with no
+    /// registration id (legacy data) has its own.
+    /// </summary>
+    private static async Task<AccreditationChangeRequest?> FindDraftAsync(
+        string organisationId,
+        string applicationId,
+        AccreditationApplicationModel accreditation,
+        ChangeServices services
+    ) =>
+        accreditation.RegistrationId is { } registrationId
+            ? await services.Requests.GetDraftForRegistrationAsync(
+                organisationId,
+                registrationId,
+                accreditation.MaterialType,
+                services.CancellationToken
+            )
+            : await services.Requests.GetDraftAsync(organisationId, applicationId, services.CancellationToken);
+
+    /// <summary>
+    /// RA-659: every request of the accreditation's registration, newest first, as the one-change-per-ORS rule spans
+    /// them all. An accreditation with no registration id (legacy data) has only its own.
+    /// </summary>
+    private static async Task<List<AccreditationChangeRequest>> ListRegistrationRequestsAsync(
+        string organisationId,
+        string applicationId,
+        AccreditationApplicationModel accreditation,
+        ChangeServices services
+    ) =>
+        accreditation.RegistrationId is { } registrationId
+            ? await services.Requests.ListForRegistrationAsync(
+                organisationId,
+                registrationId,
+                accreditation.MaterialType,
+                services.CancellationToken
+            )
+            : await services.Requests.ListAsync(organisationId, applicationId, services.CancellationToken);
+
+    /// <summary>
+    /// RA-659: a request the accreditation's pages work on: one holding this accreditation's items, or none (a
+    /// registration-only request). A request holds at most one accreditation, so another's is not this one's.
+    /// </summary>
+    private static bool IsAccreditationsRequest(AccreditationChangeRequest request, string applicationId) =>
+        request.ApplicationId is null || request.ApplicationId == applicationId;
 
     private static async Task<IResult> Get(
         string organisationId,
@@ -199,15 +250,12 @@ public static class AccreditationChangeEndpoints
         if (error is not null)
             return error;
 
-        var ownRequests = await services.Requests.ListAsync(
-            organisationId,
-            applicationId,
-            services.CancellationToken
-        );
-        // RA-697: the registration's registration-only requests for the accreditation's material and year show too,
-        // so nothing disappears when an accreditation is granted mid-year.
-        var registrationOnly = await ListRegistrationOnlyAsync(organisationId, accreditation!, services);
-        var requests = ownRequests.Concat(registrationOnly).OrderByDescending(r => r.CreatedAt).ToList();
+        // RA-697: the registration's registration-only requests for the accreditation's material show too, so nothing
+        // disappears when an accreditation is granted mid-year. RA-659: whatever their year, as the registration's
+        // requests have none; another accreditation's requests are not this one's.
+        var requests = (await ListRegistrationRequestsAsync(organisationId, applicationId, accreditation!, services))
+            .Where(r => IsAccreditationsRequest(r, applicationId))
+            .ToList();
         // A never-registered site has no status and is left out, as RA-425's page shows it on neither tab.
         var allSites = accreditation!.IsExporter ? accreditation.OverseasSites?.Sites ?? [] : [];
         var sites = allSites
@@ -250,16 +298,16 @@ public static class AccreditationChangeEndpoints
         );
     }
 
-    // RA-697: the registration's current version, its Active domain-model ORSs as Registered sites (an exporter's
-    // only), and its registration-only requests for the backend clock's year. 404 for an unknown registration,
-    // another material, or an organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 409 if it is
-    // not Approved.
-    private static async Task<IResult> GetForRegistration(
+    /// <summary>RA-659: an Approved registration the organisation holds, with the organisation name ReEx gives it.</summary>
+    private sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
+
+    // RA-697: the registration's current version. 404 for an unknown registration, another material, or an
+    // organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 409 if it is not Approved.
+    private static async Task<(IResult? Error, HeldRegistration? Held)> LoadRegistrationAsync(
         string organisationId,
         string registrationId,
         string materialType,
-        IChangeRequestPersistence requestStore,
-        [AsParameters] RegistrationServices services,
+        RegistrationServices services,
         CancellationToken cancellationToken
     )
     {
@@ -274,7 +322,7 @@ public static class AccreditationChangeEndpoints
             StringComparison.OrdinalIgnoreCase
         );
         if (registration is null || !materialMatches)
-            return Results.NotFound();
+            return (Results.NotFound(), null);
 
         var holder = await services.ReEx.GetRegistrationHolderNameAsync(
             organisationId,
@@ -284,22 +332,52 @@ public static class AccreditationChangeEndpoints
         // Fails closed, unlike the registration status endpoint: this view leads on to raising change requests, so
         // without ReEx saying the organisation holds the registration there is none.
         if (holder.IsNotFound)
-            return Results.NotFound();
+            return (Results.NotFound(), null);
         if (!holder.IsSuccess)
-            return Results.Problem(statusCode: holder.IsUpstreamFailure ? 502 : 503);
+            return (Results.Problem(statusCode: holder.IsUpstreamFailure ? 502 : 503), null);
         if (registration.Status != RegistrationStatus.Approved)
-            return Results.Conflict("Change requests can only be read for an Approved registration.");
+            return (Results.Conflict("Change requests can only be read for an Approved registration."), null);
+        return (null, new HeldRegistration(registration, holder.Value));
+    }
 
-        var sites =
-            registration.WasteProcessingType == WasteProcessingKind.Exporter
-                ? await RegisteredSitesAsync(registration, services, cancellationToken)
-                : [];
-        var year = services.Clock.GetUtcNow().Year;
+    // RA-697: the registration's Active domain-model ORSs as Registered sites: an exporter's only.
+    private static async Task<List<OverseasSiteModel>> RegistrationSitesAsync(
+        RegistrationEntity registration,
+        RegistrationServices services,
+        CancellationToken cancellationToken
+    ) =>
+        registration.WasteProcessingType == WasteProcessingKind.Exporter
+            ? await RegisteredSitesAsync(registration, services, cancellationToken)
+            : [];
+
+    // RA-697: the registration with its sites. RA-659: and every request for the organisation, registration and
+    // material, whatever accreditation its items belong to and whatever year. The header's year is the backend
+    // clock's.
+    private static async Task<IResult> GetForRegistration(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        IChangeRequestPersistence requestStore,
+        [AsParameters] RegistrationServices services,
+        CancellationToken cancellationToken
+    )
+    {
+        var (error, held) = await LoadRegistrationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            services,
+            cancellationToken
+        );
+        if (error is not null)
+            return error;
+        var registration = held!.Registration;
+
+        var sites = await RegistrationSitesAsync(registration, services, cancellationToken);
         var requests = await requestStore.ListForRegistrationAsync(
             organisationId,
             registrationId,
             registration.Material,
-            year,
             cancellationToken
         );
 
@@ -308,10 +386,10 @@ public static class AccreditationChangeEndpoints
                 new AccreditationChangesView(
                     organisationId,
                     null,
-                    holder.Value,
+                    held.OrganisationName,
                     registrationId,
                     registration.Material,
-                    year,
+                    services.Clock.GetUtcNow().Year,
                     null,
                     registration.RegistrationNumber,
                     [],
@@ -323,6 +401,112 @@ public static class AccreditationChangeEndpoints
                 requests
             )
         );
+    }
+
+    /// <summary>RA-659: the registration's draft and what it is read against.</summary>
+    private sealed record RegistrationDraft(
+        HeldRegistration Held,
+        AccreditationChangeRequest Draft,
+        AccreditationApplicationModel? Accreditation,
+        IReadOnlyList<OverseasSiteModel> Sites
+    );
+
+    // RA-659: the registration's draft. A draft holding accreditation items is read against that accreditation's ORSs,
+    // as its item steps are, and needs it still granted; one holding none against the registration's own ORSs.
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded)> LoadRegistrationDraftAsync(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, held) = await LoadRegistrationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services.CancellationToken
+        );
+        if (error is not null)
+            return (error, null);
+        var draft = await services.Requests.GetDraftForRegistrationAsync(
+            organisationId,
+            registrationId,
+            held!.Registration.Material,
+            services.CancellationToken
+        );
+        if (draft is null)
+            return (Results.NotFound(), null);
+        if (draft.ApplicationId is { } applicationId)
+        {
+            var (accreditationError, accreditation) = await LoadGrantedExporterAsync(
+                organisationId,
+                applicationId,
+                services
+            );
+            return accreditationError is not null
+                ? (accreditationError, null)
+                : (null, new RegistrationDraft(held, draft, accreditation, accreditation!.OverseasSites?.Sites ?? []));
+        }
+        var sites = await RegistrationSitesAsync(held.Registration, registrations, services.CancellationToken);
+        return (null, new RegistrationDraft(held, draft, null, sites));
+    }
+
+    private static async Task<IResult> GetRegistrationDraft(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded) = await LoadRegistrationDraftAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services
+        );
+        return error ?? Results.Ok(ChangeRequestRules.ToView(loaded!.Draft, loaded.Sites));
+    }
+
+    // RA-659: submits the registration's draft with the declaration, as the accreditation's Submit does. The applicant
+    // Case Management is sent is the draft's accreditation, or the registration when it holds none.
+    private static async Task<IResult> SubmitForRegistration(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        SubmitRequest body,
+        RegistrationVersionStore registrationStore,
+        OverseasSiteVersionStore overseasSites,
+        IReExApiAdapter reEx,
+        TimeProvider clock,
+        [AsParameters] ChangeServices services,
+        [AsParameters] SubmitServices submit
+    )
+    {
+        // Built here, not bound: [AsParameters] records may not share a member name (LoggerFactory).
+        var registrations = new RegistrationServices(registrationStore, overseasSites, reEx, clock, submit.LoggerFactory);
+        var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
+        var errors = validation.ToDictionary();
+        if (errors.Count > 0)
+            return Results.ValidationProblem(errors);
+
+        var (error, loaded) = await LoadRegistrationDraftAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var (held, draft, accreditation, sites) = loaded!;
+        var applicant = accreditation is not null
+            ? ChangeRequestApplicant.From(accreditation)
+            : ChangeRequestApplicant.FromRegistration(held.Registration, held.OrganisationName, organisationId);
+        return await SubmitDraftAsync(draft, applicant, sites, body, services, submit);
     }
 
     // RA-697: the registration's Active ORSs as sites. One without a numeric ORS id cannot be keyed and is left out,
@@ -352,22 +536,6 @@ public static class AccreditationChangeEndpoints
     private static bool HoldsActiveItemFor(AccreditationChangeRequest request, OverseasSiteModel site) =>
         request.Sites.Exists(item => item.Status.IsActive() && ChangeRequestRules.IsForSite(item, site));
 
-    // RA-697: the accreditation's registration's registration-only requests for its material and year.
-    private static async Task<List<AccreditationChangeRequest>> ListRegistrationOnlyAsync(
-        string organisationId,
-        AccreditationApplicationModel accreditation,
-        ChangeServices services
-    ) =>
-        accreditation.RegistrationId is { } registrationId
-            ? await services.Requests.ListForRegistrationAsync(
-                organisationId,
-                registrationId,
-                accreditation.MaterialType,
-                accreditation.Year,
-                services.CancellationToken
-            )
-            : [];
-
     // The header with its sites, active request, requests and pending ORS ids, from the requests (newest first).
     private static AccreditationChangesView ChangesView(
         AccreditationChangesView header,
@@ -381,11 +549,9 @@ public static class AccreditationChangeEndpoints
             requests.Find(r => HoldsActiveItemFor(r, site));
 
         var orsSites = sites.Select(s => s.Site).ToList();
-        // RA-697: only the view's own draft is active - an accreditation's, or a registration-only one on the
-        // registration view. A merged registration-only draft never becomes an accreditation's active request.
-        var draft = requests.FirstOrDefault(r =>
-            r.Status == ChangeRequestStatus.InProgress && r.ApplicationId == header.ApplicationId
-        );
+        // RA-659: the registration's one draft is the active request, on the registration view and on the view of the
+        // accreditation it holds items for (or of any, while it holds none). The caller lists only such requests.
+        var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
         return header with
         {
             Sites = sites
@@ -417,26 +583,13 @@ public static class AccreditationChangeEndpoints
         };
     }
 
-    // RA-697: only one change per ORS can be active, so a registration-only request counts too, its draft included:
-    // that draft is never this accreditation's own, so the site can't join it here. Null when the site is free.
-    private static IResult? HeldElsewhere(
-        OverseasSiteModel site,
-        List<AccreditationChangeRequest> requests,
-        List<AccreditationChangeRequest> registrationOnly
-    )
-    {
-        if (
-            requests
-                .Concat(registrationOnly)
-                .Any(r => r.Status == ChangeRequestStatus.Submitted && HoldsActiveItemFor(r, site))
-        )
-            return Results.Conflict(
-                "This overseas site already has a change request waiting for a regulator decision."
-            );
-        if (registrationOnly.Exists(r => r.Status == ChangeRequestStatus.InProgress && HoldsActiveItemFor(r, site)))
-            return Results.Conflict("This overseas site is already in the registration's draft change request.");
-        return null;
-    }
+    // RA-697: only one change per ORS can be active. RA-659: across every request of the registration, whichever
+    // accreditation (if any) it holds. The draft is the registration's one, so an ORS in it is not held elsewhere.
+    // Null when the site is free.
+    private static IResult? HeldElsewhere(OverseasSiteModel site, List<AccreditationChangeRequest> requests) =>
+        requests.Exists(r => r.Status == ChangeRequestStatus.Submitted && HoldsActiveItemFor(r, site))
+            ? Results.Conflict("This overseas site already has a change request waiting for a regulator decision.")
+            : null;
 
     private static async Task<IResult> AddSite(
         string organisationId,
@@ -459,18 +612,16 @@ public static class AccreditationChangeEndpoints
         if (SiteStateProblem(site, isUpdate) is { } stateProblem)
             return stateProblem;
 
-        var requests = await services.Requests.ListAsync(
-            organisationId,
-            applicationId,
-            services.CancellationToken
-        );
-        var registrationOnly = await ListRegistrationOnlyAsync(organisationId, accreditation!, services);
-        if (HeldElsewhere(site!, requests, registrationOnly) is { } held)
+        var requests = await ListRegistrationRequestsAsync(organisationId, applicationId, accreditation!, services);
+        if (HeldElsewhere(site!, requests) is { } held)
             return held;
 
         var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
+        // RA-659: a request holds at most one accreditation, and the registration has one draft.
+        if (draft is not null && !IsAccreditationsRequest(draft, applicationId))
+            return Results.Conflict(OtherAccreditationsDraftMessage);
         // An ORS is in the draft once, so starting its change again returns the draft as it is.
-        if (draft is not null && draft.Sites.Exists(s => s.SiteId == body.SiteId))
+        if (draft is not null && draft.Sites.Exists(s => ChangeRequestRules.IsForSite(s, site!)))
             return Results.Ok(ChangeRequestRules.ToView(draft, accreditation!));
         // RA-767: Case Management replays the request's one submission as it first received it, so nothing can join
         // a request it may already hold.
@@ -487,6 +638,7 @@ public static class AccreditationChangeEndpoints
             Proposed = isUpdate ? OverseasSiteDetails.From(site) : null,
             // Never sent, so Case Management can't hold it, whatever the draft's earlier attempts left.
             CaseManagementMayHold = false,
+            AccreditationApplicationId = applicationId,
         };
 
         return await SaveSiteToDraftAsync(organisationId, applicationId, accreditation!, draft, requestSite, services);
@@ -548,6 +700,8 @@ public static class AccreditationChangeEndpoints
         }
         else
         {
+            // The caller has refused a draft holding another accreditation, so this only takes up a free one.
+            draft.TryHoldAccreditation(applicationId, accreditation.AccreditationReference, accreditation.Year);
             draft.Sites.Add(requestSite);
             if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
                 return Results.Conflict(ConcurrentEditMessage);
@@ -578,11 +732,13 @@ public static class AccreditationChangeEndpoints
             return Results.Conflict(SitesFixedMessage);
         draft.Sites.RemoveAll(s => s.SiteId == siteId);
 
-        if (draft.Sites.Count == 0)
+        if (!draft.Items.Any())
             return await services.Requests.DeleteDraftAsync(draft, services.CancellationToken)
                 ? Results.NoContent()
                 : Results.Conflict(ConcurrentEditMessage);
 
+        // RA-659: a draft left with only registration items holds no accreditation, so any accreditation's can join.
+        draft.ReleaseAccreditationIfUnused();
         return await SaveAndViewAsync(draft, accreditation!, services);
     }
 
@@ -1061,18 +1217,40 @@ public static class AccreditationChangeEndpoints
         if (error is not null)
             return error;
 
+        return await SubmitDraftAsync(
+            draft!,
+            ChangeRequestApplicant.From(accreditation!),
+            accreditation!.OverseasSites?.Sites ?? [],
+            body,
+            services,
+            submit
+        );
+    }
+
+    // RA-659: submits a draft, whichever route reached it. Its accreditation items are checked and sent against the
+    // applicant's accreditation; a draft holding none is sent with the registration as its applicant.
+    private static async Task<IResult> SubmitDraftAsync(
+        AccreditationChangeRequest draft,
+        ChangeRequestApplicant applicant,
+        IReadOnlyList<OverseasSiteModel> orsSites,
+        SubmitRequest body,
+        ChangeServices services,
+        SubmitServices submit
+    )
+    {
         // RA-739: the validator is shared with application submit, where the payment reference is optional.
         // Case Management requires it on a charged change request: it is the reference the operator was told to
         // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none.
-        var chargeableSites = ChangeRequestRules.ChargeableSites(draft!);
+        var chargeableSites = ChangeRequestRules.ChargeableSites(draft);
         if (chargeableSites > 0 && string.IsNullOrWhiteSpace(body.PaymentReference))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]> { [PaymentReferenceField] = [PaymentReferenceRequiredMessage] }
             );
 
-        RebaseUpdatesOnCurrent(accreditation!, draft!);
+        if (applicant.Accreditation is { } accreditation)
+            RebaseUpdatesOnCurrent(accreditation, draft);
 
-        var incomplete = IncompleteProblems(accreditation!, draft!);
+        var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft);
         if (incomplete.Count > 0)
             return Results.ValidationProblem(
                 incomplete,
@@ -1080,7 +1258,7 @@ public static class AccreditationChangeEndpoints
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
 
-        return await SaveAndSendAsync(draft!, accreditation!, body, chargeableSites, services, submit);
+        return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, services, submit);
     }
 
     // RA-682 AC07: an update's previous details are the ORS's as it stands now, not when the change was started.
@@ -1098,8 +1276,10 @@ public static class AccreditationChangeEndpoints
 
     // AC02: nothing is submitted while any site is missing required information. A site Case Management may
     // hold is skipped: it is replayed as first sent, and it can't be changed or removed to put anything right.
+    // RA-659: each item is checked against its ORS among orsSites, the accreditation's or the registration's.
     private static Dictionary<string, string[]> IncompleteProblems(
-        AccreditationApplicationModel accreditation,
+        AccreditationApplicationModel? accreditation,
+        IReadOnlyList<OverseasSiteModel> orsSites,
         AccreditationChangeRequest draft
     )
     {
@@ -1108,7 +1288,7 @@ public static class AccreditationChangeEndpoints
             .SelectMany(requestSite =>
                 ChangeRequestRules
                     .MissingFields(
-                        ChangeRequestRules.FindSite(accreditation, requestSite.SiteId),
+                        orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(requestSite, site)),
                         requestSite
                     )
                     .Select(field =>
@@ -1121,14 +1301,17 @@ public static class AccreditationChangeEndpoints
             .ToDictionary(e => e.Key, e => new[] { e.Message });
         if (draft.Sites.Count == 0)
             incomplete["sites"] = ["Add at least one change."];
-        foreach (var (key, message) in BesEvidenceProblems(accreditation, draft))
-            incomplete[key] = [message];
+        // BES evidence is held on the accreditation, so only a draft holding one has any to check.
+        if (accreditation is not null)
+            foreach (var (key, message) in BesEvidenceProblems(accreditation, draft))
+                incomplete[key] = [message];
         return incomplete;
     }
 
     private static async Task<IResult> SaveAndSendAsync(
         AccreditationChangeRequest draft,
-        AccreditationApplicationModel accreditation,
+        ChangeRequestApplicant applicant,
+        IReadOnlyList<OverseasSiteModel> orsSites,
         SubmitRequest body,
         int chargeableSites,
         ChangeServices services,
@@ -1162,7 +1345,7 @@ public static class AccreditationChangeEndpoints
             // recognise a retry after work items it created but whose response never arrived (a timeout).
             result = await submit.CaseWorking.SubmitChangeRequestAsync(
                 draft,
-                accreditation,
+                applicant,
                 services.CancellationToken
             );
         }
@@ -1209,7 +1392,7 @@ public static class AccreditationChangeEndpoints
                 draft.RequestId,
                 string.Join(',', result.SubmissionReferences)
             );
-        return Results.Ok(ChangeRequestRules.ToView(draft, accreditation));
+        return Results.Ok(ChangeRequestRules.ToView(draft, orsSites));
     }
 
     // One submission, so every item shares its fate. A failure that may follow a save holds them; a refusal

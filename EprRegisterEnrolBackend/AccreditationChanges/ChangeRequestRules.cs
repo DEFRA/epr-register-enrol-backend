@@ -304,8 +304,9 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                                        IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
-                    QueryDetails(requestSite, site)
+                    IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
+                    QueryDetails(requestSite, site),
+                    request.AccreditationApplicationIdOf(requestSite)
                 );
             })
             .ToList();
@@ -351,7 +352,9 @@ public sealed record ChangeRequestSiteView(
     // RA-682: whether BES evidence files can be uploaded to the item now: its ORS takes BES evidence (outside the EU
     // and OECD, conditions of export not met) and Case Management can't hold the item. On an add or an update.
     bool BesEvidenceUploadAllowed = false,
-    QueryDetailsView? Query = null
+    QueryDetailsView? Query = null,
+    // RA-659: the accreditation application the item belongs to; null for a registration-only item.
+    string? AccreditationApplicationId = null
 );
 
 /// <summary>

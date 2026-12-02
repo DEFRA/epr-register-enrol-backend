@@ -2543,6 +2543,65 @@ public class HttpCaseWorkingApiAdapterTests
             .Should().Equal("operationCodes", "conditionsOfExport");
     }
 
+    // RA-659: a request holding no accreditation is sent with its registration as the applicant, and a site that
+    // belongs to no accreditation is sent without an accreditation application id, as are its ORS details it has none
+    // of. The request-level accreditation application id is gone: each site carries its own.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_WithoutAnAccreditation_SendsTheRegistrationAsTheApplicant()
+    {
+        var (adapter, handler) = ChangeRequestAdapter();
+        var (request, _) = CreateChangeRequest();
+        request.ApplicationId = null;
+        request.AccreditationReference = null;
+        var only = request.Sites[0];
+        request.Sites[0] = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            SiteId = only.SiteId,
+            OrsId = only.OrsId,
+            SiteName = only.SiteName,
+            Answers = only.Answers,
+        };
+        var applicant = new ChangeRequestApplicant(
+            null,
+            "Registered Only Ltd",
+            "R26EX0500190001PL",
+            Nation.Wales,
+            "exporter",
+            50019
+        );
+
+        await adapter.SubmitChangeRequestAsync(request, applicant, TestContext.Current.CancellationToken);
+
+        var payload = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!.AsObject();
+        payload["operatorRequestId"]!.GetValue<string>().Should().Be(request.RequestId);
+        payload["organisationName"]!.GetValue<string>().Should().Be("Registered Only Ltd");
+        payload["registrationReference"]!.GetValue<string>().Should().Be("R26EX0500190001PL");
+        payload["nation"]!.GetValue<string>().Should().Be("Wales");
+        payload["wasteProcessingType"]!.GetValue<string>().Should().Be("exporter");
+        payload["operatorOrgNumber"]!.GetValue<int>().Should().Be(50019);
+        payload.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        payload.ContainsKey("accreditationReference").Should().BeFalse();
+        var site = payload["sites"]![0]!.AsObject();
+        site.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        site["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        site["orsId"]!.GetValue<string>().Should().Be("007");
+    }
+
+    // RA-659: an accreditation item stored before items carried their own id is sent with the request's.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_AccreditationItemWithoutItsOwnId_IsSentWithTheRequests()
+    {
+        var (adapter, handler) = ChangeRequestAdapter();
+        var (request, accreditation) = CreateChangeRequest();
+        request.Sites[0].AccreditationApplicationId.Should().BeNull();
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var site = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!["sites"]![0]!;
+        site["accreditationApplicationId"]!.GetValue<string>().Should().Be(accreditation.ApplicationId);
+    }
+
     // ManagementBe builds the in-year change reference from typeId and accreditationYear alone, so the
     // postcodes its AP generator needed are no longer sent with a change request.
     [Fact]

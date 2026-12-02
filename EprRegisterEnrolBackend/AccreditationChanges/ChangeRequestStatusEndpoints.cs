@@ -125,7 +125,10 @@ public static class ChangeRequestStatusEndpoints
             {
                 return await unitOfWork.RunAsync(
                     Operation,
-                    known.ApplicationId ?? "",
+                    // RA-659: the pushed item's own accreditation; a registration-only item has none.
+                    known.Sites.Find(s => s.CaseManagementWorkItemId == workItemId) is { } pushed
+                        ? known.AccreditationApplicationIdOf(pushed) ?? ""
+                        : "",
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );

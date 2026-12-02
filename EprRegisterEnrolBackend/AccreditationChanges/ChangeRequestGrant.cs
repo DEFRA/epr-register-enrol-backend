@@ -60,12 +60,12 @@ internal static class ChangeRequestGrant
         if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
             return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
 
-        if (changeRequest.SubmittedAt is null || changeRequest.ApplicationId is null)
+        if (changeRequest.SubmittedAt is null || changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no submission date or accreditation to grant it on.");
 
         var application = await applications.GetByIdAsync(
             changeRequest.OrganisationId,
-            changeRequest.ApplicationId,
+            applicationId,
             session
         );
         var site = application?.OverseasSites?.Sites.Find(s =>

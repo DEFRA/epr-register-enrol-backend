@@ -23,6 +23,12 @@ public class AccreditationChangeRequest
     public const string UpdateOverseasSiteChangeType = "update-overseas-site";
     public const string UpgradeTonnageBandChangeType = "upgrade-tonnage-band";
 
+    /// <summary>
+    /// RA-659: the type of an item adding a brand-new ORS to the registration (RA-681's typeId). Registration-only: it
+    /// belongs to no accreditation.
+    /// </summary>
+    public const string AddNewOverseasSiteChangeType = "add-new-overseas-site";
+
     [BsonId]
     public string RequestId { get; set; } = Guid.NewGuid().ToString();
 
@@ -37,17 +43,26 @@ public class AccreditationChangeRequest
     public required string OrganisationId { get; set; }
 
     /// <summary>
-    /// The Approved accreditation application this request changes. RA-697: null for a registration-only request,
-    /// which is read by organisation, registration, material and year instead.
+    /// The Approved accreditation application this request's accreditation items change. RA-659: a request holds at
+    /// most one, and it is null while the request holds no accreditation item (a registration-only request). Each
+    /// item carries its own (<see cref="ChangeRequestItem.AccreditationApplicationId"/>), which is what Case
+    /// Management is sent.
     /// </summary>
     public string? ApplicationId { get; set; }
 
-    /// <summary>The ReEx registration id; what a registration-only request is keyed by.</summary>
+    /// <summary>
+    /// The ReEx registration id. RA-659: every request is scoped by organisation, registration and material, so one
+    /// draft holds registration-only and accreditation items alike.
+    /// </summary>
     public string? RegistrationId { get; set; }
 
     [BsonRepresentation(BsonType.String)]
     public required MaterialType MaterialType { get; set; }
 
+    /// <summary>
+    /// The year of the accreditation its accreditation items belong to (the current accreditation year). RA-659: not
+    /// part of the request's scope, as a registration has no year.
+    /// </summary>
     public required int Year { get; set; }
 
     public string? AccreditationReference { get; set; }
@@ -135,6 +150,49 @@ public class AccreditationChangeRequest
             site.ChargePence = null;
     }
 
+    /// <summary>
+    /// RA-659: whether items of this type belong to an accreditation: adding a registered ORS to it, updating an
+    /// approved ORS and a tonnage band upgrade. Any other type (a new registered ORS) belongs to the registration only.
+    /// </summary>
+    public static bool IsAccreditationChangeType(string changeType) =>
+        changeType
+            is AddOverseasSiteChangeType
+                or UpdateOverseasSiteChangeType
+                or UpgradeTonnageBandChangeType;
+
+    /// <summary>
+    /// RA-659: the accreditation application an item belongs to: its own, or for an accreditation item stored before
+    /// items carried one, the request's (it then held nothing else). Null for a registration-only item. RA-697's
+    /// registration-only ORS updates are of an accreditation type but carry none; they are only ever seeded, and
+    /// submitted, so their request never takes an accreditation to be misread as theirs.
+    /// </summary>
+    public string? AccreditationApplicationIdOf(ChangeRequestItem item) =>
+        item.AccreditationApplicationId
+        ?? (IsAccreditationChangeType(item.ChangeType) ? ApplicationId : null);
+
+    /// <summary>
+    /// RA-659: makes the request the accreditation's, when it holds none yet. False if it already holds another
+    /// accreditation: a request holds at most one.
+    /// </summary>
+    public bool TryHoldAccreditation(string applicationId, string? accreditationReference, int year)
+    {
+        if (ApplicationId is not null)
+            return ApplicationId == applicationId;
+        ApplicationId = applicationId;
+        AccreditationReference = accreditationReference;
+        Year = year;
+        return true;
+    }
+
+    /// <summary>RA-659: lets go of the request's accreditation once none of its items belongs to it.</summary>
+    public void ReleaseAccreditationIfUnused()
+    {
+        if (Items.Any(item => AccreditationApplicationIdOf(item) is not null))
+            return;
+        ApplicationId = null;
+        AccreditationReference = null;
+    }
+
     /// <summary>Moves every item with the request: to Submitted on submit, back to InProgress on reopen.</summary>
     public void SetItemStatuses(ChangeItemStatus status)
     {
@@ -159,6 +217,13 @@ public abstract class ChangeRequestItem
 
     [BsonRepresentation(BsonType.String)]
     public ChangeItemStatus Status { get; set; } = ChangeItemStatus.InProgress;
+
+    /// <summary>
+    /// RA-659: the Approved accreditation application an accreditation item belongs to, sent to Case Management with
+    /// the item. Null on a registration-only item, and on an accreditation item stored before RA-659: read it through
+    /// <see cref="AccreditationChangeRequest.AccreditationApplicationIdOf"/>.
+    /// </summary>
+    public string? AccreditationApplicationId { get; set; }
 
     /// <summary>When a granted change took effect.</summary>
     public DateTime? ValidFrom { get; set; }

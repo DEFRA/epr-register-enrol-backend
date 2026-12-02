@@ -108,7 +108,7 @@ public class HttpCaseWorkingApiAdapter(
     // items or none of them.
     public async Task<ChangeRequestSubmissionResult> SubmitChangeRequestAsync(
         AccreditationChangeRequest changeRequest,
-        AccreditationApplicationModel accreditation,
+        ChangeRequestApplicant applicant,
         CancellationToken cancellationToken = default
     )
     {
@@ -122,7 +122,7 @@ public class HttpCaseWorkingApiAdapter(
         {
             TypeId = SubmissionTypeId(changeRequest),
             Source = "operator-fe",
-            Payload = BuildChangeRequestPayload(changeRequest, accreditation, sites),
+            Payload = BuildChangeRequestPayload(changeRequest, applicant, sites),
         };
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -269,9 +269,12 @@ public class HttpCaseWorkingApiAdapter(
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
+    // RA-659: the applicant's details come from the request's accreditation, or its registration when it holds none.
+    // A request may mix accreditation and registration-only items, so the accreditation application id is each
+    // site's own, not the request's.
     internal static object BuildChangeRequestPayload(
         AccreditationChangeRequest changeRequest,
-        AccreditationApplicationModel accreditation,
+        ChangeRequestApplicant applicant,
         IReadOnlyList<ChangeRequestSite> sites
     )
     {
@@ -280,36 +283,40 @@ public class HttpCaseWorkingApiAdapter(
         {
             operatorRequestId = changeRequest.RequestId,
             operatorOrganisationId = changeRequest.OrganisationId,
-            accreditationApplicationId = changeRequest.ApplicationId,
-            organisationName = accreditation.OrganisationName,
+            organisationName = applicant.OrganisationName,
             registrationId = changeRequest.RegistrationId,
-            registrationReference = accreditation.RegistrationReference,
+            registrationReference = applicant.RegistrationReference,
             accreditationReference = changeRequest.AccreditationReference,
             material = changeRequest.MaterialType.ToString(),
             accreditationYear = changeRequest.Year,
-            nation = accreditation.Nation?.ToString(),
+            nation = applicant.Nation?.ToString(),
             // management-fe reads these two from every work item's payload, whatever its type:
             // wasteProcessingType for the worklist's applicant type (absent reads as
             // "Reprocessor") and operatorOrgNumber for the Org ID on the card, case header and
             // audit log. ManagementBe's in-year change reference uses only typeId and accreditationYear.
-            wasteProcessingType = accreditation.WasteProcessingType,
-            operatorOrgNumber = accreditation.OrgId,
+            wasteProcessingType = applicant.WasteProcessingType,
+            operatorOrgNumber = applicant.OrgNumber,
             chargePence = charged ? changeRequest.ChargePence : 0,
             submittedBy = changeRequest.SubmittedBy,
             paymentReference = charged ? changeRequest.PaymentReference : null,
             // RA-739: each site in re-accreditation's shape, with the values in force for this request (the
             // operator's answer where the ORS had none), the request's own BES evidence and the site's own charge.
             // RA-767: each site names its own work item type.
-            sites = sites.Select(site => SiteForCaseManagement(accreditation, site)),
+            sites = sites.Select(site =>
+                SiteForCaseManagement(applicant.Accreditation, site) with
+                {
+                    AccreditationApplicationId = changeRequest.AccreditationApplicationIdOf(site),
+                }
+            ),
         };
     }
 
     private static CaseManagementSite SiteForCaseManagement(
-        AccreditationApplicationModel accreditation,
+        AccreditationApplicationModel? accreditation,
         ChangeRequestSite site
     )
     {
-        var ors = ChangeRequestRules.FindSite(accreditation, site.SiteId);
+        var ors = accreditation is null ? null : ChangeRequestRules.FindSite(accreditation, site.SiteId);
         // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its
         // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
         // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
@@ -1197,6 +1204,11 @@ public class HttpCaseWorkingApiAdapter(
         // RA-767: a change request site's own work item type (add-overseas-site or update-overseas-site). Absent for
         // re-accreditation.
         public string? TypeId { get; init; }
+
+        // RA-659: the accreditation application a change request site's item belongs to. Absent for a registration-only
+        // item, and for re-accreditation, whose work item names its application at the top.
+        public string? AccreditationApplicationId { get; init; }
+
         public required int SiteId { get; init; }
         public bool? Selected { get; init; }
         public string? OrsId { get; init; }

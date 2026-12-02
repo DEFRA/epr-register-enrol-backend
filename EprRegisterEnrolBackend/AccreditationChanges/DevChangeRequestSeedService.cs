@@ -211,6 +211,7 @@ public class DevChangeRequestSeedService(
                 RequestedBand = band,
                 Status = item.Status,
                 ValidFrom = validFrom,
+                AccreditationApplicationId = target.ApplicationId,
             };
         var site = target.Sites.Single(s => s.OrsId == item.OrsId);
         return new ChangeRequestSite
@@ -224,6 +225,8 @@ public class DevChangeRequestSeedService(
                 : site.SiteId,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
+            // RA-659: each item names its own accreditation; a registration-only one has none.
+            AccreditationApplicationId = target.ApplicationId,
             Status = item.Status,
             ValidFrom = validFrom,
             WithdrawnAt = item.WithdrawnAt is { } at ? SeedDate(target.Year, at) : null,
