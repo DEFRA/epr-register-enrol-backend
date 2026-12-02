@@ -40,32 +40,30 @@ public sealed class OperatorJourneyStore(
         Builders<RegistrationEntity>.Filter.Eq(r => r.IsCurrent, true);
 
     /// <summary>
-    /// RA-754: the document of <paramref name="collection"/> with <c>_id</c> <paramref name="id"/> that matches
-    /// <paramref name="typeRestriction"/>, exactly as stored, or null when it has none.
+    /// RA-754: the document of <paramref name="recordType"/>'s collection with <c>_id</c> <paramref name="id"/> that
+    /// matches the type's restriction, exactly as stored, or null when it has none.
     /// </summary>
     internal async Task<BsonDocument?> DocumentAsync(
-        string collection,
-        BsonDocument? typeRestriction,
+        IOperatorJourneyRecordType recordType,
         ObjectId id,
         CancellationToken cancellationToken
     ) =>
-        await Collection<BsonDocument>(collection)
-            .Find(Restricted(new BsonDocument("_id", id), typeRestriction), FindOptions)
+        await Collection<BsonDocument>(recordType.CollectionName)
+            .Find(Restricted(new BsonDocument("_id", id), recordType.TypeRestriction), FindOptions)
             .Limit(1)
             .FirstOrDefaultAsync(cancellationToken);
 
     /// <summary>
-    /// RA-754: every version of <paramref name="entityId"/> in <paramref name="collection"/>, as stored, with only
-    /// the fields the version list shows. Empty when the record has no versions.
+    /// RA-754: every version of <paramref name="entityId"/> in <paramref name="recordType"/>'s collection that matches
+    /// the type's restriction, as stored, with only the fields the version list shows. Empty when the record has none.
     /// </summary>
     internal async Task<IReadOnlyList<BsonDocument>> VersionDocumentsAsync(
-        string collection,
-        BsonDocument? typeRestriction,
+        IOperatorJourneyRecordType recordType,
         ObjectId entityId,
         CancellationToken cancellationToken
     ) =>
-        await Collection<BsonDocument>(collection)
-            .Find(Restricted(new BsonDocument("entityId", entityId), typeRestriction), FindOptions)
+        await Collection<BsonDocument>(recordType.CollectionName)
+            .Find(Restricted(new BsonDocument("entityId", entityId), recordType.TypeRestriction), FindOptions)
             .Project<BsonDocument>(
                 Builders<BsonDocument>.Projection.Include(OperatorJourneyVersionReader.VersionElement)
                     .Include(OperatorJourneyVersionReader.ValidFromElement)

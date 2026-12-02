@@ -16,15 +16,12 @@ public static class ApplicationFields
 
     /// <summary>
     /// Accreditation applications only (the other types share the collection), as a raw filter document for reads
-    /// that are not typed. <see cref="Accreditations"/> is the same match.
+    /// that are not typed. <see cref="Accreditations"/> is this same match.
     /// </summary>
     public static BsonDocument AccreditationsDocument =>
         new(ApplicationType, nameof(Entities.ApplicationType.Accreditation));
 
     /// <summary>Accreditation applications only (the other types share the collection).</summary>
     public static FilterDefinition<ApplicationEntity> Accreditations =>
-        Builders<ApplicationEntity>.Filter.Eq(
-            ApplicationType,
-            nameof(Entities.ApplicationType.Accreditation)
-        );
+        new BsonDocumentFilterDefinition<ApplicationEntity>(AccreditationsDocument);
 }

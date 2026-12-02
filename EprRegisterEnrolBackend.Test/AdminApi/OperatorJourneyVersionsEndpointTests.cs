@@ -149,9 +149,21 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     }
 
     private static CapturingLoggerFactory.Entry TheError(CapturingLoggerFactory logs, string startsWith) =>
-        logs.Entries.Should()
-            .ContainSingle(e => e.LogLevel == LogLevel.Error && e.Message.StartsWith(startsWith))
-            .Subject;
+        TheEntry(logs, LogLevel.Error, startsWith);
+
+    // A caller's mistake (a malformed id, a query parameter) leaves a Warning: a trail, but not the Error the 5xx and
+    // Errors alert fires on (docs/monitoring.md).
+    private static CapturingLoggerFactory.Entry TheWarning(CapturingLoggerFactory logs, string startsWith) =>
+        TheEntry(logs, LogLevel.Warning, startsWith);
+
+    private static CapturingLoggerFactory.Entry TheEntry(CapturingLoggerFactory logs, LogLevel level, string startsWith)
+    {
+        var entry = logs.Entries.Should().ContainSingle(e => e.LogLevel == level && e.Message.StartsWith(startsWith)).Subject;
+        // Nothing the endpoints log about this request is an Error unless it is the one the test names.
+        if (level != LogLevel.Error)
+            logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Error && e.Message.StartsWith("Admin Operator journey"));
+        return entry;
+    }
 
     public static TheoryData<string> VersionedTypes =>
         ["accreditations", "accreditation-applications", "registrations", "overseas-sites"];
@@ -306,7 +318,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
         var (response, logs) = await GetLogged($"{Base}/organisations/{_world.Organisation}/versions?q=x");
 
         await AssertProblem(response, HttpStatusCode.BadRequest, "unknown_parameter");
-        TheError(logs, "Admin Operator journey read").Properties["Code"].Should().Be("unknown_parameter");
+        TheWarning(logs, "Admin Operator journey read").Properties["Code"].Should().Be("unknown_parameter");
     }
 
     // ---- AC04: a record that does not exist is a 404 the caller can tell from a failure ----
@@ -405,14 +417,14 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     [InlineData("6650f1c2a4b3d2e1f0a9b8cg")] // not hex
     [InlineData("%206650f1c2a4b3d2e1f0a9b8c7")] // padded
     [InlineData("%20")]
-    public async Task AMalformedId_Is400_AndLoggedAsAnError_WithoutTheValue(string id)
+    public async Task AMalformedId_Is400_AndLoggedAsAWarning_WithoutTheValue(string id)
     {
         foreach (var path in new[] { $"{Base}/registrations/{id}", $"{Base}/registrations/{id}/versions" })
         {
             var (response, logs) = await GetLogged(path);
 
             await AssertProblem(response, HttpStatusCode.BadRequest, "invalid_id");
-            var error = TheError(logs, "Admin Operator journey read");
+            var error = TheWarning(logs, "Admin Operator journey read");
             error.Properties["RecordTypePath"].Should().Be("registrations");
             error.Properties["Code"].Should().Be("invalid_id");
             error.Message.Should().NotContain("not-an-id");
@@ -423,7 +435,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     [InlineData("?q=x")]
     [InlineData("?limit=5")]
     [InlineData("?includeOlder=true")]
-    public async Task AQueryParameter_Is400_AndLoggedAsAnError(string query)
+    public async Task AQueryParameter_Is400_AndLoggedAsAWarning(string query)
     {
         foreach (var path in new[]
         {
@@ -434,17 +446,17 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
             var (response, logs) = await GetLogged(path);
 
             await AssertProblem(response, HttpStatusCode.BadRequest, "unknown_parameter");
-            TheError(logs, "Admin Operator journey read").Properties["Code"].Should().Be("unknown_parameter");
+            TheWarning(logs, "Admin Operator journey read").Properties["Code"].Should().Be("unknown_parameter");
         }
     }
 
     [Fact]
-    public async Task AReadThatNeverRefuses_LogsNoError()
+    public async Task ANotFound_IsNotLoggedAtWarningOrAbove()
     {
         var (response, logs) = await GetLogged($"{Base}/accreditations/{ObjectId.GenerateNewId()}");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Error && e.Message.StartsWith("Admin Operator journey"));
+        logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Warning && e.Message.StartsWith("Admin Operator journey"));
     }
 
     [Theory]
@@ -497,7 +509,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
         string named
     )
     {
-        var entityId = await _world.SeedBrokenAsync(Mongo, document =>
+        var entityId = await World.SeedBrokenAsync(Mongo, document =>
         {
             if (missing == "lastChange.reason")
                 document["lastChange"].AsBsonDocument.Remove("reason");
@@ -522,7 +534,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     [InlineData("status", "")]
     public async Task AVersionValueOfTheWrongType_Is500_AndLoggedAsAnError(string element, object value)
     {
-        var entityId = await _world.SeedBrokenAsync(Mongo, document => document[element] = BsonValue.Create(value));
+        var entityId = await World.SeedBrokenAsync(Mongo, document => document[element] = BsonValue.Create(value));
 
         var (response, logs) = await GetLogged($"{Base}/accreditations/{entityId}/versions");
 
@@ -537,7 +549,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     [InlineData("details")]
     public async Task AnOptionalChangeValueOfTheWrongType_Is500_NotDropped(string element)
     {
-        var entityId = await _world.SeedBrokenAsync(Mongo, document => document["lastChange"].AsBsonDocument[element] = 12);
+        var entityId = await World.SeedBrokenAsync(Mongo, document => document["lastChange"].AsBsonDocument[element] = 12);
 
         var (response, logs) = await GetLogged($"{Base}/accreditations/{entityId}/versions");
 
@@ -546,9 +558,22 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     }
 
     [Fact]
+    public async Task AVersionWhoseIdIsNotAnObjectId_Is500_AndLoggedAsAnError_NotAPlain500()
+    {
+        var entityId = await World.SeedWrongIdAsync(Mongo);
+
+        var (response, logs) = await GetLogged($"{Base}/accreditations/{entityId}/versions");
+
+        await AssertProblem(response, HttpStatusCode.InternalServerError, "invalid_stored_record");
+        var error = TheError(logs, "Admin Operator journey versions");
+        error.Properties["EntityId"].Should().Be(entityId.ToString());
+        error.Properties["Problem"]!.ToString().Should().Contain("_id");
+    }
+
+    [Fact]
     public async Task ARecordWithNoCurrentVersion_Is500_AndLoggedAsAnError()
     {
-        var entityId = await _world.SeedBrokenAsync(Mongo, document => document["isCurrent"] = false);
+        var entityId = await World.SeedBrokenAsync(Mongo, document => document["isCurrent"] = false);
 
         var (response, logs) = await GetLogged($"{Base}/accreditations/{entityId}/versions");
 
@@ -561,7 +586,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     [Fact]
     public async Task ARecordWithTwoCurrentVersions_Is500_AndLoggedAsAnError()
     {
-        var entityId = await _world.SeedTwoCurrentAsync(Mongo);
+        var entityId = await World.SeedTwoCurrentAsync(Mongo);
 
         var (response, logs) = await GetLogged($"{Base}/accreditations/{entityId}/versions");
 
@@ -809,7 +834,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
             };
 
         /// <summary>An accreditation whose current version <paramref name="break"/>s a stored value (its first version is whole).</summary>
-        public async Task<ObjectId> SeedBrokenAsync(IMongoDbClientFactory mongo, Action<BsonDocument> @break)
+        public static async Task<ObjectId> SeedBrokenAsync(IMongoDbClientFactory mongo, Action<BsonDocument> @break)
         {
             var entityId = ObjectId.GenerateNewId();
             var current = Stored(entityId, 2, current: true);
@@ -820,7 +845,17 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
             return entityId;
         }
 
-        public async Task<ObjectId> SeedTwoCurrentAsync(IMongoDbClientFactory mongo)
+        /// <summary>An accreditation with a version whose <c>_id</c> is text, not an ObjectId.</summary>
+        public static async Task<ObjectId> SeedWrongIdAsync(IMongoDbClientFactory mongo)
+        {
+            var entityId = ObjectId.GenerateNewId();
+            await mongo
+                .GetCollection<BsonDocument>(DomainModelCollections.AccreditationVersions)
+                .InsertOneAsync(Stored(entityId, 1, current: true).Set("_id", "not-an-object-id"));
+            return entityId;
+        }
+
+        public static async Task<ObjectId> SeedTwoCurrentAsync(IMongoDbClientFactory mongo)
         {
             var entityId = ObjectId.GenerateNewId();
             await mongo

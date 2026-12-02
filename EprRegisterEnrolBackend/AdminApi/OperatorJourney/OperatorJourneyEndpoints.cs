@@ -50,7 +50,7 @@ public static class OperatorJourneyEndpoints
         // segment such as overseas-site-countries is never an {id}: the router prefers it.
         foreach (var recordType in OperatorJourneyRecordTypes.All)
         {
-            var name = recordType.EndpointName["Search".Length..];
+            var name = string.Concat(recordType.Path.Split('-').Select(word => char.ToUpperInvariant(word[0]) + word[1..]));
             admin
                 .MapGet(
                     $"{PathPrefix}/{recordType.Path}/{{id}}",
@@ -62,7 +62,7 @@ public static class OperatorJourneyEndpoints
                         CancellationToken cancellationToken
                     ) => Read(recordType, id, http, store, loggerFactory, cancellationToken)
                 )
-                .WithName($"Get{name}");
+                .WithName($"GetOperatorJourney{name}");
             admin
                 .MapGet(
                     $"{PathPrefix}/{recordType.Path}/{{entityId}}/versions",
@@ -74,7 +74,7 @@ public static class OperatorJourneyEndpoints
                         CancellationToken cancellationToken
                     ) => Versions(recordType, entityId, http, store, loggerFactory, cancellationToken)
                 )
-                .WithName($"List{name}Versions");
+                .WithName($"ListOperatorJourney{name}Versions");
         }
 
         admin
@@ -144,7 +144,7 @@ public static class OperatorJourneyEndpoints
 
     /// <summary>
     /// RA-754: one document of the type's collection by <c>_id</c>, as stored (relaxed extended JSON), as the
-    /// Legacy read returns one. A malformed id, or a query parameter, is refused and logged at Error.
+    /// Legacy read returns one. A malformed id, or a query parameter, is refused and logged at Warning.
     /// </summary>
     private static async Task<IResult> Read(
         IOperatorJourneyRecordType recordType,
@@ -160,12 +160,7 @@ public static class OperatorJourneyEndpoints
         if (ParseId(id, "id", recordType, loggerFactory, out var documentId) is { } badId)
             return badId;
 
-        var stored = await store.DocumentAsync(
-            recordType.CollectionName,
-            recordType.TypeRestriction,
-            documentId,
-            cancellationToken
-        );
+        var stored = await store.DocumentAsync(recordType, documentId, cancellationToken);
         return stored is null ? RecordNotFound(recordType) : AdminApiEndpoints.RelaxedJson(stored);
     }
 
@@ -196,12 +191,7 @@ public static class OperatorJourneyEndpoints
         if (ParseId(entityId, "entityId", recordType, loggerFactory, out var id) is { } badId)
             return badId;
 
-        var documents = await store.VersionDocumentsAsync(
-            recordType.CollectionName,
-            recordType.TypeRestriction,
-            id,
-            cancellationToken
-        );
+        var documents = await store.VersionDocumentsAsync(recordType, id, cancellationToken);
         if (documents.Count == 0)
             return RecordNotFound(recordType);
 
@@ -236,8 +226,9 @@ public static class OperatorJourneyEndpoints
             $"No {recordType.Path} record has that id."
         );
 
-    // These paths take no query parameters. A refusal is a caller's bad input, so it is logged at Error with
-    // the route (the client is already in the access log's scope).
+    // These paths take no query parameters. A refusal is the caller's mistake, such as a mistyped id, so it is logged
+    // at Warning, as a trail but not an alert (the 5xx and Errors alert fires on any error-level line); the other
+    // admin 400s are not logged at all.
     private static ServiceProblemResult? ParseNoParameters(
         HttpContext http,
         IOperatorJourneyRecordType recordType,
@@ -269,7 +260,7 @@ public static class OperatorJourneyEndpoints
     private static void LogRefused(ILoggerFactory loggerFactory, IOperatorJourneyRecordType recordType, string code, string lengths) =>
         loggerFactory
             .CreateLogger(typeof(OperatorJourneyEndpoints).FullName!)
-            .LogError(
+            .LogWarning(
                 "Admin Operator journey read ({RecordTypePath}) refused with {Code}: length(s) of what was sent {Lengths}",
                 recordType.Path,
                 code,

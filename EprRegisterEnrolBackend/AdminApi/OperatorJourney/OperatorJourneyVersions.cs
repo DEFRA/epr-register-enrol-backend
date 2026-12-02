@@ -45,7 +45,10 @@ internal static class OperatorJourneyVersionReader
 
     private static OperatorJourneyVersionDto ReadVersion(ObjectId entityId, BsonDocument document)
     {
-        var id = document["_id"].AsObjectId;
+        // The _id of a version is an ObjectId, written by the driver; one that is not can't be passed back to the read.
+        if (!document.TryGetValue("_id", out var idValue) || !idValue.IsObjectId)
+            throw new OperatorJourneyVersionUnreadableException(entityId, null, "_id is missing or is not an id.");
+        var id = idValue.AsObjectId;
         BsonValue Required(BsonDocument from, string name, Func<BsonValue, bool> accepts, string expected, string prefix = "") =>
             from.TryGetValue(name, out var value) && accepts(value)
                 ? value
@@ -54,7 +57,14 @@ internal static class OperatorJourneyVersionReader
                     id,
                     $"{prefix}{name} is missing or is not {expected}."
                 );
-        T? Optional<T>(BsonDocument from, string name, Func<BsonValue, bool> accepts, Func<BsonValue, T> read, string expected)
+        T? Optional<T>(
+            BsonDocument from,
+            string name,
+            Func<BsonValue, bool> accepts,
+            Func<BsonValue, T> read,
+            string expected,
+            string prefix
+        )
             where T : class
         {
             if (!from.TryGetValue(name, out var value))
@@ -64,7 +74,7 @@ internal static class OperatorJourneyVersionReader
                 throw new OperatorJourneyVersionUnreadableException(
                     entityId,
                     id,
-                    $"{LastChangeElement}.{name} is not {expected}."
+                    $"{prefix}{name} is not {expected}."
                 );
             }
 
@@ -77,7 +87,8 @@ internal static class OperatorJourneyVersionReader
         var isCurrent = Required(document, IsCurrentElement, v => v.IsBoolean, "true or false");
         var status = Required(document, StatusElement, IsText, "text");
         var lastChange = Required(document, LastChangeElement, v => v.IsBsonDocument, "a document").AsBsonDocument;
-        var reason = Required(lastChange, ReasonElement, IsText, "text", LastChangeElement + ".");
+        var change = LastChangeElement + ".";
+        var reason = Required(lastChange, ReasonElement, IsText, "text", change);
 
         return new OperatorJourneyVersionDto(
             id.ToString(),
@@ -88,15 +99,16 @@ internal static class OperatorJourneyVersionReader
             status.AsString,
             new OperatorJourneyChangeDto(
                 reason.AsString,
-                Optional(lastChange, ChangedByElement, v => v.IsString, v => v.AsString, "text"),
-                Optional(lastChange, CorrelationIdElement, v => v.IsString, v => v.AsString, "text"),
-                Optional(lastChange, ApplicationIdElement, v => v.IsObjectId, v => v.AsObjectId.ToString(), "an id"),
+                Optional(lastChange, ChangedByElement, v => v.IsString, v => v.AsString, "text", change),
+                Optional(lastChange, CorrelationIdElement, v => v.IsString, v => v.AsString, "text", change),
+                Optional(lastChange, ApplicationIdElement, v => v.IsObjectId, v => v.AsObjectId.ToString(), "an id", change),
                 Optional(
                     lastChange,
                     DetailsElement,
                     v => v.IsBsonDocument && v.AsBsonDocument.All(pair => pair.Value.IsString),
                     v => v.AsBsonDocument.ToDictionary(pair => pair.Name, pair => pair.Value.AsString, StringComparer.Ordinal),
-                    "a document of text values"
+                    "a document of text values",
+                    change
                 )
             )
         );
