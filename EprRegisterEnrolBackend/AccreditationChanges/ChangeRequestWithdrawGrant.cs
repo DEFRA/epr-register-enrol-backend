@@ -65,7 +65,9 @@ internal static class ChangeRequestWithdrawGrant
             InterimSiteSync.Normalise(site);
             site.Selected = false;
             site.ValidTo = validToText;
-            foreach (var interim in InterimSiteSync.Active(site).ToList())
+            var active = InterimSiteSync.Active(site).ToList();
+            site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
+            foreach (var interim in active)
                 InterimSiteStatusHistory.Withdraw(interim, validTo);
             InterimSiteSync.SyncMirror(site);
             if (await applications.UpdateAsync(application, session) is null)
@@ -118,7 +120,7 @@ internal static class ChangeRequestWithdrawGrant
         // The interim sites this grant withdrew, under this ORS only: an interim site shared with another ORS is that
         // ORS's own entry and is not touched (RA-676 Q7). One ORS version for all of them; a versioned update that
         // changes nothing writes nothing, so a replay is a no-op.
-        foreach (var interim in InterimSiteSync.All(site).Where(i => i.RemovedAt == validTo))
+        foreach (var interim in InterimSiteSync.All(site).Where(i => site.WithdrawnInterimSiteIds.Contains(i.SiteId)))
             ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Withdrawn);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
 

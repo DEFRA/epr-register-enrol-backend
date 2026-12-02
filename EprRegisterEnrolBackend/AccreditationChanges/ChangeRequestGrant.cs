@@ -127,16 +127,18 @@ internal static class ChangeRequestGrant
 
     /// <summary>
     /// RA-676 AC05: an ORS added again after a withdrawal gets back the interim sites the withdrawal took, under their
-    /// own numbers: those withdrawn on the date the ORS was. One withdrawn earlier, by an update, stays withdrawn.
+    /// own numbers: those the withdrawal recorded as taking (<see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>).
+    /// One an update withdrew stays withdrawn, whatever date it was withdrawn on.
     /// </summary>
     internal static void RestoreWithdrawnInterimSites(OverseasSiteModel site, DateTime at)
     {
-        if (!ChangeRequestRules.IsWithdrawn(site) || SiteApprovalDate.Parse(site.ValidTo) is not { } withdrawnOn)
+        if (!ChangeRequestRules.IsWithdrawn(site))
             return;
 
         InterimSiteSync.Normalise(site);
-        foreach (var interim in InterimSiteSync.All(site).Where(i => i.RemovedAt == withdrawnOn).ToList())
+        foreach (var interim in InterimSiteSync.All(site).Where(i => site.WithdrawnInterimSiteIds.Contains(i.SiteId)).ToList())
             InterimSiteStatusHistory.Restore(interim, at);
+        site.WithdrawnInterimSiteIds = [];
         InterimSiteSync.SyncMirror(site);
     }
 

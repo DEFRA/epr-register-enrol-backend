@@ -1197,11 +1197,13 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
 
     // RA-676 AC05/AC07: an ORS approved by an in-year add, then withdrawn, keeps the date it was accredited from in
     // the model as in legacy; added again, it gets back the interim sites the withdrawal took, under their own
-    // numbers, while one withdrawn before then stays withdrawn.
+    // numbers, while one an update withdrew, even on the day the ORS was withdrawn, stays withdrawn.
     [Fact]
     public async Task AddWithdrawAndAddAgain_KeepsTheValidFromAndRestoresTheWithdrawnInterimSites()
     {
-        var earlier = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+        // The same day the ORS is withdrawn on: an update withdrew 003 at that date too, so a restore by date would
+        // bring it back (RA-676 review).
+        var earlier = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
         var registered = Site(2, GrantedOrsId, selected: false);
         var gone = Interim(23, "003", "Old Hub");
         InterimSiteStatusHistory.Withdraw(gone, earlier);
