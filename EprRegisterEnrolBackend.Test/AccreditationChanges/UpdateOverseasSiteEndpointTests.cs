@@ -329,6 +329,16 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         stored.SubmissionReference.Should().Be("SUB-2026-0001");
         stored.SubmissionReferences.Should().Equal("SUB-2026-0001");
         stored.ChangeType.Should().Be(AccreditationChangeRequest.AddOverseasSiteChangeType);
+
+        // RA-600: the operator is shown the reference the batch shares.
+        var view = await Json(await client.GetAsync(Base, Ct));
+        view.GetProperty("requests")
+            .EnumerateArray()
+            .Single()
+            .GetProperty("submissionReference")
+            .GetString()
+            .Should()
+            .Be("SUB-2026-0001");
     }
 
     // RA-767: a mixed request is one submission, so a failure that may have left it held fixes every item, adds and

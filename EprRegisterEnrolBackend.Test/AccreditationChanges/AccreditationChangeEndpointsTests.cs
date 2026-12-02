@@ -1033,7 +1033,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
         var siteRequest = RequestIn(view, sites.RequestId);
         siteRequest.TryGetProperty("caseManagementReference", out _).Should().BeFalse();
-        siteRequest.TryGetProperty("submissionReference", out _).Should().BeFalse();
+        siteRequest.GetProperty("submissionReference").ValueKind.Should().Be(JsonValueKind.Null);
         siteRequest.GetProperty("submittedBy").GetProperty("fullName").GetString().Should().Be("Jane Smith");
         siteRequest.GetProperty("submittedAt").GetDateTime().Should().Be(GrantedOn);
         siteRequest.GetProperty("tonnageBandUpgrade").ValueKind.Should().Be(JsonValueKind.Null);
@@ -1678,12 +1678,12 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             .Should().Equal((901910, "IYC-ORS-2026-00001"), (901911, "IYC-ORS-2026-00002"), (901912, "IYC-ORS-2026-00003"));
         stored.Sites.Select(s => s.CaseManagementWorkItemId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
 
-        // The operator's view shows each site's own reference, and not the submission reference.
+        // The operator's view shows each site's own reference, and (RA-600) the submission reference they share.
         var view = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         view.GetProperty("sites").EnumerateArray()
             .Select(s => s.GetProperty("caseManagementReference").GetString())
             .Should().Equal("IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003");
-        view.GetRawText().Should().NotContain("SUB-2026-0001");
+        view.GetProperty("submissionReference").GetString().Should().Be("SUB-2026-0001");
     }
 
     private static JsonNode SentSite(JsonNode request, int siteId) =>
