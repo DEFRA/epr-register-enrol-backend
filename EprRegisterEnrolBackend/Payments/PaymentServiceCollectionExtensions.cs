@@ -37,6 +37,7 @@ public static class PaymentServiceCollectionExtensions
         // GOV.UK Pay is on the internet, so in CDP it is reached through the platform's outbound proxy (HTTP_PROXY);
         // with none set, as locally, it is called directly.
         services.TryAddTransient<ProxyHttpMessageHandler>();
+        services.TryAddSingleton(TimeProvider.System);
         services
             .AddHttpClient<IGovPayClient, GovPayClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();

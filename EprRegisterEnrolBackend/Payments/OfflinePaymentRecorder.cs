@@ -11,6 +11,7 @@ namespace EprRegisterEnrolBackend.Payments;
 public sealed class OfflinePaymentRecorder(
     IPaymentPersistence payments,
     IAccreditationApplicationPersistence applications,
+    TimeProvider clock,
     ILogger<OfflinePaymentRecorder> logger
 )
 {
@@ -42,62 +43,41 @@ public sealed class OfflinePaymentRecorder(
             PaymentRules.RegulatorFor(accreditation?.Nation)
             ?? new PaymentRegulator { Code = "Other", Nation = accreditation?.Nation?.ToString() ?? "Unknown" };
 
-        var now = DateTime.UtcNow;
+        var now = clock.GetUtcNow().UtcDateTime;
         var paidAt = paymentDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var payment = new PaymentRecord
+        var payment = PaymentRecords.New(
+            request,
+            [item],
+            regulator,
+            previous.Count + 1,
+            request.PaymentReference,
+            PaymentMethod.Offline,
+            PaymentStatus.Received,
+            now
+        );
+        payment.Finished = true;
+        payment.Paid = true;
+        payment.PaidAmountPence = item.ChargePence.Value;
+        payment.PaidAt = paidAt;
+        payment.Offline = new OfflinePaymentDetails
         {
-            PaymentId = Guid.NewGuid().ToString(),
-            OrganisationId = request.OrganisationId,
-            Purpose = "OrsChange",
-            Regulator = regulator,
-            SubmissionReference = request.SubmissionReference,
-            Attempt = previous.Count + 1,
-            Applications =
-            [
-                new PaymentApplication
-                {
-                    Legacy = new PaymentLegacyLink
-                    {
-                        RequestId = request.RequestId,
-                        ItemId = item.ItemId,
-                        RequestVersion = request.Version,
-                    },
-                    ApplicationReference = item.CaseManagementReference,
-                    WorkItemId = workItemId,
-                    Label = item.OrsId is null ? item.SiteName : $"{item.SiteName} ({item.OrsId})",
-                    ChargePence = item.ChargePence.Value,
-                },
-            ],
-            AmountPence = item.ChargePence.Value,
-            PaymentReference = request.PaymentReference,
-            Method = PaymentMethod.Offline,
-            Status = PaymentStatus.Received,
-            Finished = true,
-            Paid = true,
-            PaidAmountPence = item.ChargePence.Value,
-            PaidAt = paidAt,
-            Offline = new OfflinePaymentDetails
-            {
-                Channel = "BankTransfer",
-                ReceivedDate = paidAt,
-                RecordedBy = recordedById,
-                RecordedByName = recordedByName,
-                RecordedVia = "RegulatorFrontend",
-                DulyMadeAt = now,
-            },
-            History =
-            [
-                new PaymentHistoryEntry
-                {
-                    At = now,
-                    Source = PaymentHistorySources.DulyMade,
-                    Status = PaymentStatus.Received,
-                },
-            ],
-            InitiatedBy = recordedById,
-            CreatedAt = now,
-            UpdatedAt = now,
+            Channel = "BankTransfer",
+            ReceivedDate = paidAt,
+            RecordedBy = recordedById,
+            RecordedByName = recordedByName,
+            RecordedVia = "RegulatorFrontend",
+            DulyMadeAt = now,
         };
+        payment.History =
+        [
+            new PaymentHistoryEntry
+            {
+                At = now,
+                Source = PaymentHistorySources.DulyMade,
+                Status = PaymentStatus.Received,
+            },
+        ];
+        payment.InitiatedBy = recordedById;
 
         // The one-paid-payment-per-item index refuses a second, so a retried push writes nothing new.
         if (await payments.InsertAsync(payment, cancellationToken))

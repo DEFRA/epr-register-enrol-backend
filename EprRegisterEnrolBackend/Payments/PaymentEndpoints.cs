@@ -60,6 +60,7 @@ public static class PaymentEndpoints
         IGovPayClient GovPay,
         IOptions<GovPayConfig> Config,
         PaymentLifecycle Lifecycle,
+        TimeProvider Clock,
         ILoggerFactory LoggerFactory
     );
 
@@ -89,20 +90,19 @@ public static class PaymentEndpoints
         if (request is null || request.Status != ChangeRequestStatus.Submitted)
             return Results.NotFound();
 
-        var allCharged = PaymentRules.ChargedItems(request);
-        if (allCharged.Count == 0)
+        var charged = PaymentRules.ChargedItems(request);
+        if (charged.Count == 0)
             return Problem(NothingToPay, StatusCodes.Status409Conflict);
 
         if (PaymentRules.RegulatorFor(accreditation!.Nation) is not { } regulator)
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
 
-        var previous = await payments.Lifecycle.PaymentsForAsync(allCharged, ct);
+        var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
         if (await OpenAttemptRefusalAsync(previous, payments, ct) is { } openRefusal)
             return openRefusal;
-        if (PaidRefusal(allCharged, previous) is { } paidRefusal)
+        if (PaidRefusal(charged, previous) is { } paidRefusal)
             return paidRefusal;
-        var charged = allCharged;
 
         var amount = charged.Sum(s => s.ChargePence!.Value);
         if (amount > config.CardLimitPence)
@@ -110,7 +110,20 @@ public static class PaymentEndpoints
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
-        var payment = NewCardPayment(request, charged, regulator, previous.Count + 1, description, token, config);
+        // RA-719: the reference GOV.UK Pay is given is the one we store, so the two always reconcile.
+        var reference = request.PaymentReference ?? request.RequestId;
+        var payment = PaymentRecords.New(
+            request,
+            charged,
+            regulator,
+            previous.Count + 1,
+            reference,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.Created,
+            payments.Clock.GetUtcNow().UtcDateTime
+        );
+        payment.Description = description;
+        payment.GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) };
 
         // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
         if (!await payments.Payments.InsertAsync(payment, ct))
@@ -124,7 +137,7 @@ public static class PaymentEndpoints
         {
             response = await payments.GovPay.CreatePaymentAsync(
                 amount,
-                request.PaymentReference ?? request.RequestId,
+                reference,
                 description,
                 returnUrl,
                 ct
@@ -152,13 +165,18 @@ public static class PaymentEndpoints
         var govUkPay = payment.GovUkPay!;
         govUkPay.PaymentId = response.PaymentId;
         govUkPay.CreatedDate = response.CreatedDate;
-        PaymentLifecycle.Apply(payment, response, PaymentHistorySources.Create);
+        PaymentLifecycle.Apply(payment, response, PaymentHistorySources.Create, payments.Clock.GetUtcNow().UtcDateTime);
+        // Unsaved, the record has no GOV.UK Pay id: it would be closed as never reaching GOV.UK Pay while the
+        // operator could still pay. So the operator isn't sent there; the unused GOV.UK Pay payment expires.
         if (!await payments.Payments.UpdateAsync(payment, CancellationToken.None))
+        {
             logger.LogError(
-                "Payment {PaymentId} was created in GOV.UK Pay as {GovUkPayId} but was not saved",
+                "Payment {PaymentId} was created in GOV.UK Pay as {GovUkPayId} but was not saved; the operator was not sent to pay",
                 payment.PaymentId,
                 response.PaymentId
             );
+            return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
+        }
 
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
     }
@@ -171,18 +189,11 @@ public static class PaymentEndpoints
         CancellationToken ct
     )
     {
-        for (var i = 0; i < previous.Count; i++)
-        {
-            if (previous[i].Finished || previous[i].GovUkPay?.PaymentId is null)
-                continue;
-            if (await payments.Lifecycle.RefreshAsync(previous[i], PaymentHistorySources.Recheck, ct) is not { } open)
-                return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
-            previous[i] = open;
-            await payments.Lifecycle.NotifyCaseManagementAsync(open);
-            if (!open.Finished)
-                return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
-        }
-        return null;
+        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
+            return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+        return previous.Exists(p => !p.Finished && p.GovUkPay?.PaymentId is not null)
+            ? Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle)
+            : null;
     }
 
     // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
@@ -196,53 +207,6 @@ public static class PaymentEndpoints
         return paidItems > 0
             ? Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle)
             : null;
-    }
-
-    private static PaymentRecord NewCardPayment(
-        AccreditationChangeRequest request,
-        List<ChangeRequestSite> charged,
-        PaymentRegulator regulator,
-        int attempt,
-        string description,
-        string token,
-        GovPayConfig config
-    )
-    {
-        var now = DateTime.UtcNow;
-        return new PaymentRecord
-        {
-            PaymentId = Guid.NewGuid().ToString(),
-            OrganisationId = request.OrganisationId,
-            Purpose = "OrsChange",
-            Regulator = regulator,
-            SubmissionReference = request.SubmissionReference,
-            Attempt = attempt,
-            Applications = charged
-                .Select(s => new PaymentApplication
-                {
-                    Legacy = new PaymentLegacyLink
-                    {
-                        RequestId = request.RequestId,
-                        ItemId = s.ItemId,
-                        RequestVersion = request.Version,
-                    },
-                    ApplicationReference = s.CaseManagementReference,
-                    WorkItemId = s.CaseManagementWorkItemId,
-                    Label = s.OrsId is null ? s.SiteName : $"{s.SiteName} ({s.OrsId})",
-                    ChargePence = s.ChargePence!.Value,
-                })
-                .ToList(),
-            AmountPence = charged.Sum(s => s.ChargePence!.Value),
-            PaymentReference = request.PaymentReference,
-            Description = description,
-            Method = PaymentMethod.GovUkPay,
-            Status = PaymentStatus.Created,
-            Finished = false,
-            Paid = false,
-            GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) },
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
     }
 
     private static async Task<IResult> GetPayment(

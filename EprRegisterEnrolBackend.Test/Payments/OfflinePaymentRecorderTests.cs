@@ -52,7 +52,7 @@ public class OfflinePaymentRecorderTests
     }
 
     private Task Record(AccreditationChangeRequest request) =>
-        new OfflinePaymentRecorder(_payments, _applications, NullLogger<OfflinePaymentRecorder>.Instance)
+        new OfflinePaymentRecorder(_payments, _applications, TimeProvider.System, NullLogger<OfflinePaymentRecorder>.Instance)
             .RecordFromDulyMadeAsync(
                 request,
                 new DulyMadePayment(_workItemId, new DateOnly(2026, 12, 1), "caseworker-1", "Casey Worker"),

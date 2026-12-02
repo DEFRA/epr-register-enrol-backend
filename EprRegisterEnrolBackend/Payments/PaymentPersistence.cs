@@ -43,8 +43,15 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
     internal const string OnePaidPaymentPerItemIndex = "one_paid_payment_per_item";
     internal const string OneOpenAttemptPerItemIndex = "one_open_attempt_per_item";
 
-    public PaymentPersistence(IMongoDbClientFactory connectionFactory, ILoggerFactory loggerFactory)
-        : base(connectionFactory, EnsureCollection(connectionFactory, loggerFactory), loggerFactory) { }
+    private readonly TimeProvider _clock;
+
+    public PaymentPersistence(
+        IMongoDbClientFactory connectionFactory,
+        ILoggerFactory loggerFactory,
+        TimeProvider? clock = null
+    )
+        : base(connectionFactory, EnsureCollection(connectionFactory, loggerFactory), loggerFactory) =>
+        _clock = clock ?? TimeProvider.System;
 
     private static FilterDefinitionBuilder<PaymentRecord> Filter => Builders<PaymentRecord>.Filter;
 
@@ -101,7 +108,7 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
     {
         var readVersion = payment.Version;
         payment.Version = readVersion + 1;
-        payment.UpdatedAt = DateTime.UtcNow;
+        payment.UpdatedAt = _clock.GetUtcNow().UtcDateTime;
         try
         {
             var result = await Collection.ReplaceOneAsync(

@@ -15,9 +15,12 @@ public sealed class PaymentLifecycle(
     IGovPayClient govPay,
     IOptions<GovPayConfig> config,
     ICaseWorkingApiAdapter caseWorking,
+    TimeProvider clock,
     ILogger<PaymentLifecycle> logger
 )
 {
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
+
     // Asks GOV.UK Pay for the payment's state and records it. Answers the record as it is now saved, or null when
     // GOV.UK Pay could not be asked. A lost version check means someone else recorded a newer state: that is read
     // again rather than overwritten. A success refused because another payment already paid one of its items (a
@@ -49,9 +52,12 @@ public sealed class PaymentLifecycle(
         }
 
         var readVersion = payment.Version;
-        Apply(payment, response, source);
+        Apply(payment, response, source, Now);
         if (await store.UpdateAsync(payment, CancellationToken.None))
+        {
+            LogOutcome(payment);
             return payment;
+        }
 
         var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
         if (stored is null || stored.Version != readVersion || !payment.Paid)
@@ -61,11 +67,7 @@ public sealed class PaymentLifecycle(
         }
 
         payment.Paid = false;
-        logger.LogError(
-            "GOV.UK Pay took payment {PaymentId} ({GovUkPayId}) for applications already paid another way; it needs a refund",
-            payment.PaymentId,
-            payment.GovUkPay!.PaymentId
-        );
+        LogOutcome(payment);
         return await store.UpdateAsync(payment, CancellationToken.None)
             ? payment
             : await store.GetAsync(payment.PaymentId, CancellationToken.None);
@@ -78,7 +80,7 @@ public sealed class PaymentLifecycle(
 
     public async Task ExpireOrphansAsync(List<PaymentRecord> records)
     {
-        var cutoff = DateTime.UtcNow - OrphanAfter;
+        var cutoff = Now - OrphanAfter;
         foreach (var orphan in records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is null && p.CreatedAt < cutoff))
         {
             logger.LogWarning("Payment {PaymentId} was never given a GOV.UK Pay id; closing it", orphan.PaymentId);
@@ -96,7 +98,7 @@ public sealed class PaymentLifecycle(
         var pending = payment.Applications.Where(a => a.WorkItemId is not null && a.CaseManagementNotifiedAt is null).ToList();
         if (pending.Count == 0)
             return;
-        var paidAt = payment.PaidAt ?? DateTime.UtcNow;
+        var paidAt = payment.PaidAt ?? Now;
         foreach (var application in pending)
         {
             var told = await caseWorking.RecordCardPaymentAsync(
@@ -111,7 +113,7 @@ public sealed class PaymentLifecycle(
                 CancellationToken.None
             );
             if (told)
-                application.CaseManagementNotifiedAt = DateTime.UtcNow;
+                application.CaseManagementNotifiedAt = Now;
             else
                 logger.LogWarning(
                     "Case Management was not told that work item {WorkItemId} was paid by payment {PaymentId}",
@@ -123,9 +125,59 @@ public sealed class PaymentLifecycle(
             logger.LogWarning("Payment {PaymentId} changed while recording Case Management notifications", payment.PaymentId);
     }
 
-    internal static void Apply(PaymentRecord payment, GovPayResponse response, string source)
+    // Asks GOV.UK Pay about each open attempt in records (replacing it with the record as now saved) and tells Case
+    // Management about any that is now paid. True when GOV.UK Pay could not be asked about one of them.
+    public async Task<bool> RefreshOpenAsync(List<PaymentRecord> records, string source, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
+        var unknown = false;
+        for (var i = 0; i < records.Count; i++)
+        {
+            if (records[i].Finished || records[i].GovUkPay?.PaymentId is null)
+                continue;
+            if (await RefreshAsync(records[i], source, ct) is { } current)
+                records[i] = current;
+            else
+                unknown = true;
+            await NotifyCaseManagementAsync(records[i]);
+        }
+        return unknown;
+    }
+
+    // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
+    // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied.
+    private void LogOutcome(PaymentRecord payment)
+    {
+        if (!payment.Finished)
+            return;
+        var state = payment.GovUkPay?.State;
+        if (payment.Paid)
+            logger.LogInformation(
+                "Card payment {PaymentId} succeeded for submission {SubmissionReference} on attempt {Attempt}",
+                payment.PaymentId,
+                payment.SubmissionReference,
+                payment.Attempt
+            );
+        else if (PaymentRecords.MoneyTaken(payment))
+            logger.LogError(
+                "Card payment {PaymentId} for submission {SubmissionReference} took the money but wasn't applied ({Status}); it needs a refund",
+                payment.PaymentId,
+                payment.SubmissionReference,
+                payment.Status
+            );
+        else
+            logger.LogWarning(
+                "Card payment {PaymentId} for submission {SubmissionReference} ended {Status} on attempt {Attempt}: {GovUkPayCode} {GovUkPayMessage}",
+                payment.PaymentId,
+                payment.SubmissionReference,
+                payment.Status,
+                payment.Attempt,
+                state?.Code,
+                state?.Message
+            );
+    }
+
+    internal static void Apply(PaymentRecord payment, GovPayResponse response, string source, DateTime now)
+    {
         var status = PaymentStatusRules.FromGovUkPay(response.Status, response.Code);
         if (status == PaymentStatus.Succeeded && response.Amount != payment.AmountPence)
             status = PaymentStatus.Error; // never mark paid unless the full charge was taken
@@ -172,7 +224,7 @@ public sealed class PaymentLifecycle(
         payment.History.Add(
             new PaymentHistoryEntry
             {
-                At = DateTime.UtcNow,
+                At = Now,
                 Source = source,
                 Status = PaymentStatus.Error,
                 GovUkPay = response is null
@@ -197,19 +249,8 @@ public sealed class PaymentLifecycle(
     {
         var charged = PaymentRules.ChargedItems(request);
         var records = await PaymentsForAsync(charged, ct);
-        var unknown = false;
         await ExpireOrphansAsync(records);
-        if (verify)
-            for (var i = 0; i < records.Count; i++)
-            {
-                if (records[i].Finished || records[i].GovUkPay?.PaymentId is null)
-                    continue;
-                if (await RefreshAsync(records[i], PaymentHistorySources.Recheck, ct) is { } open)
-                    records[i] = open;
-                else
-                    unknown = true;
-                await NotifyCaseManagementAsync(records[i]);
-            }
+        var unknown = verify && await RefreshOpenAsync(records, PaymentHistorySources.Recheck, ct);
 
         var items = charged
             .Select(s =>
@@ -218,7 +259,7 @@ public sealed class PaymentLifecycle(
                 return new ItemPaymentView(
                     s.ItemId,
                     s.CaseManagementReference,
-                    s.OrsId is null ? s.SiteName : $"{s.SiteName} ({s.OrsId})",
+                    PaymentRecords.SiteLabel(s),
                     s.ChargePence!.Value,
                     PaymentRules.IsItemPaid(s, records),
                     paidBy?.Method.ToString()

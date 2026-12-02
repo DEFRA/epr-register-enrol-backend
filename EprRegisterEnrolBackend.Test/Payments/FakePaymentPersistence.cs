@@ -64,10 +64,18 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
             );
     }
 
+    /// <summary>How many of the next updates are refused, as a lost write would be.</summary>
+    public int RefuseUpdates { get; set; }
+
     public Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default)
     {
         lock (_lock)
         {
+            if (RefuseUpdates > 0)
+            {
+                RefuseUpdates--;
+                return Task.FromResult(false);
+            }
             var stored = _payments.FindIndex(p => p.PaymentId == payment.PaymentId);
             if (stored < 0 || _payments[stored].Version != payment.Version || Clashes(payment))
                 return Task.FromResult(false);

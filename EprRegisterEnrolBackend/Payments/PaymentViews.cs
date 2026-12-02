@@ -18,7 +18,8 @@ public sealed record PaymentView(
     DateTime? PaidAt,
     DateTime CreatedAt,
     IReadOnlyList<PaymentApplicationView> Applications,
-    string? RequestId
+    string? RequestId,
+    bool MoneyTaken
 )
 {
     public static PaymentView From(PaymentRecord p) =>
@@ -39,7 +40,8 @@ public sealed record PaymentView(
                     new PaymentApplicationView(a.Label, a.ApplicationReference, a.ChargePence, a.Legacy.ItemId)
                 )
                 .ToList(),
-            p.Applications.FirstOrDefault()?.Legacy.RequestId
+            p.Applications.FirstOrDefault()?.Legacy.RequestId,
+            PaymentRecords.MoneyTaken(p)
         );
 }
 

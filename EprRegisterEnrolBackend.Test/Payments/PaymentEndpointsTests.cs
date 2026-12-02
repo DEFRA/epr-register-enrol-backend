@@ -12,6 +12,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 
 namespace EprRegisterEnrolBackend.Test.Payments;
@@ -33,6 +34,7 @@ public sealed class PaymentEndpointsTests : IDisposable
 
     private readonly FakePaymentPersistence _payments = new();
     private readonly FakeGovPayClient _govPay = new();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private PaymentTestFactory? _factory;
     private HttpClient? _client;
 
@@ -42,8 +44,12 @@ public sealed class PaymentEndpointsTests : IDisposable
         _factory?.Dispose();
     }
 
-    private sealed class PaymentTestFactory(FakePaymentPersistence payments, FakeGovPayClient govPay, int cardLimitPence)
-        : AccreditationChangeTestFactory
+    private sealed class PaymentTestFactory(
+        FakePaymentPersistence payments,
+        FakeGovPayClient govPay,
+        TimeProvider clock,
+        int cardLimitPence
+    ) : AccreditationChangeTestFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -54,13 +60,14 @@ public sealed class PaymentEndpointsTests : IDisposable
             {
                 services.AddSingleton<IPaymentPersistence>(payments);
                 services.AddSingleton<IGovPayClient>(govPay);
+                services.AddSingleton(clock);
             });
         }
     }
 
     private HttpClient Client(Nation nation = Nation.England, int cardLimitPence = 500_000)
     {
-        _factory = new PaymentTestFactory(_payments, _govPay, cardLimitPence);
+        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence);
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.Nation = nation;
         _factory.FakePersistence.Seed(accreditation);
@@ -81,6 +88,12 @@ public sealed class PaymentEndpointsTests : IDisposable
     private AccreditationChangeRequest Seed(
         ChangeRequestStatus status,
         params (int Charge, ChangeItemStatus Status)[] items
+    ) => Seed(status, "PR/PK/EXP/50019", items);
+
+    private AccreditationChangeRequest Seed(
+        ChangeRequestStatus status,
+        string? paymentReference,
+        params (int Charge, ChangeItemStatus Status)[] items
     )
     {
         var request = new AccreditationChangeRequest
@@ -90,7 +103,7 @@ public sealed class PaymentEndpointsTests : IDisposable
             MaterialType = MaterialType.Plastic,
             Year = Year,
             Status = status,
-            PaymentReference = "PR/PK/EXP/50019",
+            PaymentReference = paymentReference,
             Sites =
             [
                 .. items.Select(
@@ -362,6 +375,78 @@ public sealed class PaymentEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_does_not_send_the_operator_to_GOV_UK_Pay_when_the_new_payment_cannot_be_saved()
+    {
+        Client();
+        var request = Seed(Charged);
+        // The insert succeeds; the save of GOV.UK Pay's answer is refused.
+        _payments.RefuseUpdates = 1;
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().NotContain(FakeGovPayClient.NextUrl);
+    }
+
+    [Fact]
+    public async Task Create_stores_the_reference_it_sends_to_GOV_UK_Pay_when_the_request_has_none()
+    {
+        Client();
+        var request = Seed(ChangeRequestStatus.Submitted, null, Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var sent = _govPay.Created.Single().Reference;
+        sent.Should().Be(request.RequestId);
+        _payments.All.Single().PaymentReference.Should().Be(sent);
+    }
+
+    [Fact]
+    public async Task An_attempt_never_given_a_GOV_UK_Pay_id_blocks_card_payment_until_two_minutes_have_passed()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.Created,
+            finished: false,
+            govUkPayId: null,
+            createdAt: _clock.GetUtcNow().UtcDateTime
+        );
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _clock.Advance(TimeSpan.FromMinutes(3));
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Return_says_money_was_taken_when_GOV_UK_Pay_took_less_than_the_charge()
+    {
+        Client();
+        var request = Seed(Charged);
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.States["govpay1"] = ("success", null, 100);
+
+        var payment = await Return(ReturnToken());
+
+        payment.GetProperty("paid").GetBoolean().Should().BeFalse();
+        payment.GetProperty("status").GetString().Should().Be("Error");
+        payment.GetProperty("moneyTaken").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Return_does_not_say_money_was_taken_for_a_declined_card()
+    {
+        Client();
+        var request = Seed(Charged);
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.States["govpay1"] = ("failed", "P0010", null);
+
+        (await Return(ReturnToken())).GetProperty("moneyTaken").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Create_closes_an_attempt_that_was_never_given_a_GOV_UK_Pay_id_and_starts_a_new_one()
     {
         Client();
@@ -423,6 +508,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         stored.Status.Should().Be(PaymentStatus.Succeeded);
         stored.Finished.Should().BeTrue();
         stored.Paid.Should().BeFalse();
+        PaymentView.From(stored).MoneyTaken.Should().BeTrue();
         await _factory!
             .MockCaseWorkingAdapter.DidNotReceive()
             .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>());
