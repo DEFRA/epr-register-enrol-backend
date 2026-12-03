@@ -198,7 +198,7 @@ public sealed class PaymentLifecycle(
     // Case Management for paid ones it hasn't been told about, and asks GOV.UK Pay how each open attempt ended (an
     // operator who paid and never came back is recorded as paid and Case Management told). Answers how many
     // GOV.UK Pay could not be asked about. Each of those is moved to the back of the follow-up list, still open, so
-    // one GOV.UK Pay keeps answering about with an error (a 404, say) is tried again later without holding up others.
+    // a payment GOV.UK Pay keeps answering with an error (a 404, say) is tried again later without holding up others.
     public async Task<int> FollowUpAsync(List<PaymentRecord> records, CancellationToken ct)
     {
         await ExpireOrphansAsync(records);
