@@ -175,7 +175,7 @@ internal sealed class DevExporterOrg
 
     /// <summary>
     /// RA-600: manual test orgs, one per payment scenario, each named for its scenario. <c>Accredited</c> ORSs can be
-    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9037xx.
+    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9049xx.
     /// </summary>
     internal static readonly IReadOnlyList<PaymentScenario> PaymentScenarios =
     [
@@ -197,6 +197,20 @@ internal sealed class DevExporterOrg
             Scenario(50041, "Pay Test L Northern Ireland Ltd", Nation.NorthernIreland, "Belfast", "BT1 1AA"),
             Accredited: 1,
             Registered: 3
+        ),
+        // Nothing raised: for general exploratory testing, across all four regulators.
+        new(Scenario(50045, "Explore Test M England Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50046, "Explore Test N England Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA"), Accredited: 5, Registered: 5),
+        new(
+            Scenario(50048, "Explore Test P Scotland Ltd", Nation.Scotland, "Glasgow", "G1 1AA"),
+            Accredited: 5,
+            Registered: 5
+        ),
+        new(
+            Scenario(50049, "Explore Test Q Northern Ireland Ltd", Nation.NorthernIreland, "Derry", "BT48 6AA"),
+            Accredited: 5,
+            Registered: 5
         ),
     ];
 
