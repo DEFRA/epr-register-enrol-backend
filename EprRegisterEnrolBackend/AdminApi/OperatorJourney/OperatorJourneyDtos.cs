@@ -69,3 +69,35 @@ public sealed record OperatorJourneyOverseasSiteDto(
 
 /// <summary>The countries current overseas sites hold, for the <c>country</c> filter.</summary>
 public sealed record OverseasSiteCountriesDto(IReadOnlyList<string> Items);
+
+// RA-754: one record's versions, for the Admin UI's Versions tab (docs/openapi/admin-api.yaml).
+
+/// <summary>Why and by whom a version was written: the stored <c>lastChange</c>.</summary>
+public sealed record OperatorJourneyChangeDto(
+    string Reason,
+    string? ChangedBy,
+    string? CorrelationId,
+    string? ApplicationId,
+    IReadOnlyDictionary<string, string>? Details
+);
+
+/// <summary>
+/// One version. <c>Id</c> is the version's own <c>_id</c>, which the read-by-id path takes. The dates are text, in
+/// the millisecond form Mongo stores (<c>2026-11-01T10:00:00.000Z</c>): a <see cref="DateTime"/> would write the
+/// current version's <c>validTo</c> sentinel (the largest BSON date) as <c>9999-12-31T23:59:59.9999999Z</c>.
+/// </summary>
+public sealed record OperatorJourneyVersionDto(
+    string Id,
+    long Version,
+    string ValidFrom,
+    string ValidTo,
+    bool IsCurrent,
+    string Status,
+    OperatorJourneyChangeDto LastChange
+);
+
+public sealed record OperatorJourneyVersionsDto(
+    string EntityId,
+    int TotalVersions,
+    IReadOnlyList<OperatorJourneyVersionDto> Items
+);
