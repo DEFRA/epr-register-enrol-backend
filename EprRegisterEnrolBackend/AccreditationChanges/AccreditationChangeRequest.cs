@@ -120,7 +120,7 @@ public class AccreditationChangeRequest
     [BsonIgnore]
     [JsonIgnore]
     public IEnumerable<ChangeRequestItem> Items =>
-        TonnageBandUpgrade is null ? Sites : [.. Sites, TonnageBandUpgrade];
+        TonnageBandUpgrade is null ? Sites : Sites.Append<ChangeRequestItem>(TonnageBandUpgrade);
 
     /// <summary>
     /// RA-739: snapshots the charge at submit: the request's total and each site's own. RA-682 AC05: an update's own
