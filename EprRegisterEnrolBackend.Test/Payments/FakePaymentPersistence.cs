@@ -86,6 +86,36 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
         }
     }
 
+    public Task<List<PaymentRecord>> ListNeedingFollowUpAsync(
+        DateTime openBefore,
+        int limit,
+        CancellationToken ct = default
+    )
+    {
+        lock (_lock)
+            return Task.FromResult(
+                _payments
+                    .Where(p =>
+                        p.Method == PaymentMethod.GovUkPay
+                        && (
+                            (!p.Finished && p.UpdatedAt < openBefore)
+                            || (
+                                p.Paid
+                                && p.Applications.Exists(a =>
+                                    a.WorkItemId is not null
+                                    && a.CaseManagementNotifiedAt is null
+                                    && a.CaseManagementRejectedAt is null
+                                )
+                            )
+                        )
+                    )
+                    .OrderBy(p => p.UpdatedAt)
+                    .Take(limit)
+                    .Select(Copy)
+                    .ToList()
+            );
+    }
+
     public Task<(List<PaymentRecord> Items, long Total)> PageAsync(
         FilterDefinition<PaymentRecord> filter,
         long skip,

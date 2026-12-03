@@ -18,7 +18,8 @@ namespace EprRegisterEnrolBackend.Payments;
 /// <item>GOV.UK Pay sends the operator back to the frontend's return URL, which carries only our token.</item>
 /// <item>GET <c>payments/{token}</c> asks GOV.UK Pay for the outcome, records it and answers with it.</item>
 /// </list>
-/// Webhooks and the mop-up job are out of scope.
+/// An operator who pays and never comes back is followed up by <see cref="OpenPaymentFollowUpService"/>; GOV.UK Pay
+/// webhooks are not used.
 /// </summary>
 public static class PaymentEndpoints
 {

@@ -22,4 +22,16 @@ public class GovPayConfig
     public string Account { get; set; } = "test";
 
     public string ApiKey { get; set; } = "";
+
+    /// <summary>
+    /// RA-720 (F29): how often <see cref="OpenPaymentFollowUpService"/> follows up payments the operator didn't come
+    /// back to finish. Zero or less turns it off.
+    /// </summary>
+    public TimeSpan FollowUpInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long an open attempt is left alone first, so it isn't checked while the operator is still paying.</summary>
+    public TimeSpan FollowUpAfter { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The most payments followed up in one go.</summary>
+    public int FollowUpBatchSize { get; set; } = 100;
 }

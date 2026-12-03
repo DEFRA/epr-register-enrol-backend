@@ -19,6 +19,13 @@ public interface IPaymentPersistence
     /// <summary>Replaces the payment if its version hasn't moved since the read; false otherwise.</summary>
     Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default);
 
+    /// <summary>
+    /// RA-720 (F29): card payments the operator may never come back to finish: open attempts last changed before
+    /// <paramref name="openBefore"/>, and paid ones with a work item Case Management hasn't been told about yet.
+    /// Oldest change first, at most <paramref name="limit"/>.
+    /// </summary>
+    Task<List<PaymentRecord>> ListNeedingFollowUpAsync(DateTime openBefore, int limit, CancellationToken ct = default);
+
     /// <summary>RA-600: the admin search: a page of payments matching <paramref name="filter"/>, newest first.</summary>
     Task<(List<PaymentRecord> Items, long Total)> PageAsync(
         FilterDefinition<PaymentRecord> filter,
@@ -103,6 +110,22 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
             .Find(Filter.ElemMatch(p => p.Applications, a => itemIds.Contains(a.Legacy.ItemId)))
             .SortByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
+
+    public Task<List<PaymentRecord>> ListNeedingFollowUpAsync(
+        DateTime openBefore,
+        int limit,
+        CancellationToken ct = default
+    )
+    {
+        var card = Filter.Eq(p => p.Method, PaymentMethod.GovUkPay);
+        var open = Filter.Eq(p => p.Finished, false) & Filter.Lt(p => p.UpdatedAt, openBefore);
+        var notTold = Filter.Eq(p => p.Paid, true)
+            & Filter.ElemMatch(
+                p => p.Applications,
+                a => a.WorkItemId != null && a.CaseManagementNotifiedAt == null && a.CaseManagementRejectedAt == null
+            );
+        return Collection.Find(card & (open | notTold)).SortBy(p => p.UpdatedAt).Limit(limit).ToListAsync(ct);
+    }
 
     public async Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default)
     {

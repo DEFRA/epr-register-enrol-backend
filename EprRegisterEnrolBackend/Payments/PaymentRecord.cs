@@ -198,4 +198,7 @@ public static class PaymentHistorySources
 
     /// <summary>An attempt saved but never given a GOV.UK Pay id, closed so the operator can try again.</summary>
     public const string Orphaned = "Orphaned";
+
+    /// <summary>RA-720 (F29): checked by <see cref="OpenPaymentFollowUpService"/>, not by the operator coming back.</summary>
+    public const string FollowUp = "FollowUp";
 }

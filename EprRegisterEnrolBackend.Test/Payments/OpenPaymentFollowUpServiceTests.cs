@@ -1,0 +1,236 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.Payments;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+
+namespace EprRegisterEnrolBackend.Test.Payments;
+
+// RA-720 (F29): an operator who pays on GOV.UK Pay and never comes back to the service must still have the payment
+// recorded and Case Management told, without anyone opening a page.
+public class OpenPaymentFollowUpServiceTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakePaymentPersistence _store = new();
+    private readonly FakeGovPayClient _govPay = new();
+    private readonly ICaseWorkingApiAdapter _caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly GovPayConfig _config = new();
+
+    public OpenPaymentFollowUpServiceTests() =>
+        _caseWorking
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>())
+            .Returns(CardPaymentNoticeResult.Recorded);
+
+    private OpenPaymentFollowUpService Service()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<IPaymentPersistence>(_store)
+            .AddSingleton<IGovPayClient>(_govPay)
+            .AddSingleton(Options.Create(_config))
+            .AddSingleton(_caseWorking)
+            .AddSingleton<TimeProvider>(_clock)
+            .AddLogging()
+            .AddScoped<PaymentLifecycle>()
+            .BuildServiceProvider();
+        return new OpenPaymentFollowUpService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(_config),
+            _clock,
+            NullLogger<OpenPaymentFollowUpService>.Instance
+        );
+    }
+
+    private PaymentRecord Seed(
+        string? govUkPayId,
+        TimeSpan age,
+        bool paid = false,
+        DateTime? notified = null,
+        DateTime? rejected = null
+    )
+    {
+        var at = _clock.GetUtcNow().UtcDateTime - age;
+        var payment = new PaymentRecord
+        {
+            PaymentId = Guid.NewGuid().ToString(),
+            OrganisationId = "50030",
+            Purpose = "OrsChange",
+            Regulator = new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
+            Applications =
+            [
+                new PaymentApplication
+                {
+                    Legacy = new PaymentLegacyLink { RequestId = Guid.NewGuid().ToString(), ItemId = Guid.NewGuid() },
+                    WorkItemId = Guid.NewGuid(),
+                    ChargePence = 32800,
+                    CaseManagementNotifiedAt = notified,
+                    CaseManagementRejectedAt = rejected,
+                },
+            ],
+            AmountPence = 32800,
+            PaymentReference = "PR/PK/EXP/50030",
+            Method = PaymentMethod.GovUkPay,
+            Status = paid ? PaymentStatus.Succeeded : PaymentStatus.InProgress,
+            Finished = paid,
+            Paid = paid,
+            PaidAt = paid ? at : null,
+            PaidAmountPence = paid ? 32800 : null,
+            GovUkPay = new GovUkPayDetails
+            {
+                PaymentId = govUkPayId,
+                Account = "test",
+                ReturnTokenHash = Guid.NewGuid().ToString(),
+            },
+            CreatedAt = at,
+            UpdatedAt = at,
+        };
+        _store.Seed(payment);
+        return payment;
+    }
+
+    private PaymentRecord Stored(PaymentRecord payment) => _store.All.Single(p => p.PaymentId == payment.PaymentId);
+
+    [Fact]
+    public async Task A_payment_the_operator_never_came_back_to_is_recorded_as_paid_and_Case_Management_is_told()
+    {
+        var payment = Seed("govpay-left", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-left"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        var stored = Stored(payment);
+        stored.Paid.Should().BeTrue();
+        stored.Status.Should().Be(PaymentStatus.Succeeded);
+        stored.History.Should().ContainSingle(h => h.Source == PaymentHistorySources.FollowUp);
+        stored.Applications.Single().CaseManagementNotifiedAt.Should().NotBeNull();
+        await _caseWorking
+            .Received(1)
+            .RecordCardPaymentAsync(
+                payment.Applications[0].WorkItemId!.Value,
+                Arg.Is<CardPaymentNotice>(n => n.AmountPence == 32800 && n.PaymentReference == "PR/PK/EXP/50030"),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task An_attempt_that_ended_unpaid_is_recorded_as_such_and_Case_Management_is_not_told()
+    {
+        var payment = Seed("govpay-declined", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-declined"] = ("failed", "P0010", null);
+
+        await Service().RunOnceAsync(Ct);
+
+        var stored = Stored(payment);
+        stored.Finished.Should().BeTrue();
+        stored.Paid.Should().BeFalse();
+        stored.Status.Should().Be(PaymentStatus.Declined);
+        await _caseWorking
+            .DidNotReceiveWithAnyArgs()
+            .RecordCardPaymentAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task An_attempt_the_operator_may_still_be_paying_is_left_alone()
+    {
+        var payment = Seed("govpay-recent", TimeSpan.FromMinutes(1));
+        _govPay.States["govpay-recent"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        Stored(payment).Paid.Should().BeFalse();
+        Stored(payment).History.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Case_Management_is_told_again_about_a_paid_payment_it_missed()
+    {
+        var payment = Seed("govpay-paid", TimeSpan.FromMinutes(1), paid: true);
+
+        await Service().RunOnceAsync(Ct);
+
+        Stored(payment).Applications.Single().CaseManagementNotifiedAt.Should().NotBeNull();
+        await _caseWorking
+            .Received(1)
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_payment_Case_Management_already_has_or_refused_is_not_sent_again()
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        Seed("govpay-told", TimeSpan.FromMinutes(30), paid: true, notified: now);
+        Seed("govpay-refused", TimeSpan.FromMinutes(30), paid: true, rejected: now);
+
+        await Service().RunOnceAsync(Ct);
+
+        await _caseWorking
+            .DidNotReceiveWithAnyArgs()
+            .RecordCardPaymentAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task An_attempt_that_never_reached_GOV_UK_Pay_is_closed()
+    {
+        var payment = Seed(govUkPayId: null, TimeSpan.FromMinutes(20));
+
+        await Service().RunOnceAsync(Ct);
+
+        var stored = Stored(payment);
+        stored.Finished.Should().BeTrue();
+        stored.Paid.Should().BeFalse();
+        stored.History.Should().ContainSingle(h => h.Source == PaymentHistorySources.Orphaned);
+    }
+
+    [Fact]
+    public async Task When_GOV_UK_Pay_cannot_be_asked_the_attempt_stays_open_for_next_time()
+    {
+        var payment = Seed("govpay-down", TimeSpan.FromMinutes(20));
+        _govPay.GetThrows = new HttpRequestException("down");
+
+        await Service().RunOnceAsync(Ct);
+
+        var stored = Stored(payment);
+        stored.Finished.Should().BeFalse();
+        stored.Paid.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Turned_off_it_follows_nothing_up()
+    {
+        _config.FollowUpInterval = TimeSpan.Zero;
+        var payment = Seed("govpay-off", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-off"] = ("success", null, 32800);
+        var service = Service();
+
+        await service.StartAsync(Ct);
+        _clock.Advance(TimeSpan.FromHours(1));
+        await service.StopAsync(Ct);
+
+        Stored(payment).Paid.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task On_its_interval_it_follows_up_without_anyone_opening_a_page()
+    {
+        _config.FollowUpInterval = TimeSpan.FromMinutes(5);
+        var payment = Seed("govpay-timer", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-timer"] = ("success", null, 32800);
+        var service = Service();
+
+        // The service starts its loop on another thread, so the clock moves on until the timer has fired.
+        await service.StartAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!Stored(payment).Paid && DateTime.UtcNow < deadline)
+        {
+            _clock.Advance(TimeSpan.FromMinutes(5));
+            await Task.Delay(20, Ct);
+        }
+        await service.StopAsync(Ct);
+
+        Stored(payment).Paid.Should().BeTrue();
+    }
+}

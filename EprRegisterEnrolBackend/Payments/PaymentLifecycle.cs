@@ -164,6 +164,27 @@ public sealed class PaymentLifecycle(
         return unknown;
     }
 
+    // RA-720 (F29): follows up payments without the operator: closes attempts that never reached GOV.UK Pay, retries
+    // Case Management for paid ones it hasn't been told about, and asks GOV.UK Pay how each open attempt ended (an
+    // operator who paid and never came back is recorded as paid and Case Management told). Answers how many
+    // GOV.UK Pay could not be asked about.
+    public async Task<int> FollowUpAsync(List<PaymentRecord> records, CancellationToken ct)
+    {
+        await ExpireOrphansAsync(records);
+        foreach (var paid in records.Where(p => p.Paid))
+            await NotifyCaseManagementAsync(paid);
+        var open = records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null).ToList();
+        var unknown = 0;
+        foreach (var payment in open)
+        {
+            if (await RefreshAsync(payment, PaymentHistorySources.FollowUp, ct) is { } current)
+                await NotifyCaseManagementAsync(current);
+            else
+                unknown++;
+        }
+        return unknown;
+    }
+
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied.
     private void LogOutcome(PaymentRecord payment)
