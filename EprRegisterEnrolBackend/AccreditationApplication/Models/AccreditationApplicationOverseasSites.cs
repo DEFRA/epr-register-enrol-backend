@@ -83,14 +83,6 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
     [JsonIgnore]
     public List<int> WithdrawnInterimSiteIds { get; set; } = [];
 
-    // RA-676: the country and conditions of export the ORS had when it was withdrawn with BES evidence. The held evidence
-    // counts on a re-add only while both are unchanged. Server-owned: not taken from a request.
-    [JsonIgnore]
-    public string? HeldBesCountry { get; set; }
-
-    [JsonIgnore]
-    public bool? HeldBesConditionsOfExport { get; set; }
-
     // RA-580-1: when populated from ReEx (HttpReExApiAdapter.MapOverseasSite), this means "this
     // overseas site is approved/included in the accreditation", derived from whether ValidFrom
     // above is non-null — never a hardcoded literal. ReEx's ORS-A always returns every site on
