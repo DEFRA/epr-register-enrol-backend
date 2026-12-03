@@ -20,6 +20,8 @@ public static class PaymentServiceCollectionExtensions
             })
             // RA-718 AC04: the card limit is set in config; one below a penny would refuse every card payment.
             .Validate(config => config.CardLimitPence >= 1, "GovPay:CardLimitPence must be at least 1")
+            // RA-720 (F29): Mongo reads Limit(0) as no limit, so a zero would read every payment needing follow-up at once.
+            .Validate(config => config.FollowUpBatchSize >= 1, "GovPay:FollowUpBatchSize must be at least 1")
             // Unset is warned about at startup (some test stacks never take a card payment); set, it must be usable.
             .Validate(
                 config =>

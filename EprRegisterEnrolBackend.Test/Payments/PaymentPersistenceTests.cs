@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.Payments;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -156,5 +157,103 @@ public sealed class PaymentPersistenceTests : IDisposable
         var stored = await _persistence.GetStoredAsync(payment.PaymentId, TimeSpan.FromSeconds(5), Ct);
         stored!["status"].AsString.Should().Be("Declined");
         (await _persistence.GetStoredAsync("missing", null, Ct)).Should().BeNull();
+    }
+
+    // RA-720 (F29): the follow-up's query as the driver translates it, not as the fake writes it again in LINQ.
+    [Fact]
+    public async Task Lists_card_payments_needing_follow_up_oldest_change_first()
+    {
+        var now = DateTime.UtcNow;
+        PaymentRecord At(bool finished, bool paid, TimeSpan age)
+        {
+            var payment = Payment(finished, paid, createdAt: now - age, items: [Guid.NewGuid()]);
+            payment.Applications[0].WorkItemId = Guid.NewGuid();
+            return payment;
+        }
+        var openOld = At(finished: false, paid: false, TimeSpan.FromMinutes(20));
+        var openRecent = At(finished: false, paid: false, TimeSpan.FromMinutes(1));
+        var paidNotTold = At(finished: true, paid: true, TimeSpan.FromMinutes(30));
+        var told = At(finished: true, paid: true, TimeSpan.FromMinutes(40));
+        told.Applications[0].CaseManagementNotifiedAt = now;
+        var rejected = At(finished: true, paid: true, TimeSpan.FromMinutes(40));
+        rejected.Applications[0].CaseManagementRejectedAt = now;
+        var paidNoWorkItem = At(finished: true, paid: true, TimeSpan.FromMinutes(40));
+        paidNoWorkItem.Applications[0].WorkItemId = null;
+        var declined = At(finished: true, paid: false, TimeSpan.FromMinutes(40));
+        var offlineOpen = At(finished: false, paid: false, TimeSpan.FromMinutes(40));
+        offlineOpen.Method = PaymentMethod.Offline;
+        foreach (var payment in new[] { openOld, openRecent, paidNotTold, told, rejected, paidNoWorkItem, declined, offlineOpen })
+            (await _persistence.InsertAsync(payment, Ct)).Should().BeTrue();
+
+        var listed = await _persistence.ListNeedingFollowUpAsync(now - TimeSpan.FromMinutes(5), 10, Ct);
+
+        listed.Select(p => p.PaymentId).Should().Equal(paidNotTold.PaymentId, openOld.PaymentId);
+        (await _persistence.ListNeedingFollowUpAsync(now - TimeSpan.FromMinutes(5), 1, Ct)).Select(p => p.PaymentId)
+            .Should()
+            .Equal(paidNotTold.PaymentId);
+    }
+
+    [Fact]
+    public async Task Deferring_a_follow_up_moves_it_to_the_back_without_changing_its_version()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var persistence = new PaymentPersistence(_factory, NullLoggerFactory.Instance, clock);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var first = Payment(finished: false, paid: false, createdAt: now.AddMinutes(-30), items: [Guid.NewGuid()]);
+        var second = Payment(finished: false, paid: false, createdAt: now.AddMinutes(-20), items: [Guid.NewGuid()]);
+        await persistence.InsertAsync(first, Ct);
+        await persistence.InsertAsync(second, Ct);
+        clock.Advance(TimeSpan.FromMinutes(10));
+
+        await persistence.DeferFollowUpAsync(first.PaymentId, first.Version + 1, Ct); // a stale version: no change
+        await persistence.DeferFollowUpAsync(first.PaymentId, first.Version, Ct);
+
+        var cutoff = clock.GetUtcNow().UtcDateTime.AddMinutes(1);
+        (await persistence.ListNeedingFollowUpAsync(cutoff, 10, Ct)).Select(p => p.PaymentId)
+            .Should()
+            .Equal(second.PaymentId, first.PaymentId);
+        var stored = (await persistence.GetAsync(first.PaymentId, Ct))!;
+        stored.Version.Should().Be(first.Version);
+        stored.Finished.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task The_follow_up_query_uses_its_index()
+    {
+        var indexes = await (
+            await _factory.GetClient().GetDatabase(_databaseName).GetCollection<BsonDocument>(PaymentPersistence.CollectionName)
+                .Indexes.ListAsync(Ct)
+        ).ToListAsync(Ct);
+        var index = indexes.Single(i => i["name"] == PaymentPersistence.FollowUpIndex);
+        index["key"].AsBsonDocument.Should().BeEquivalentTo(new BsonDocument("updatedAt", 1));
+
+        var plan = await _factory
+            .GetClient()
+            .GetDatabase(_databaseName)
+            .RunCommandAsync<BsonDocument>(
+                new BsonDocument
+                {
+                    {
+                        "explain",
+                        new BsonDocument
+                        {
+                            { "find", PaymentPersistence.CollectionName },
+                            {
+                                "filter",
+                                new BsonDocument
+                                {
+                                    { "method", "GovUkPay" },
+                                    { "$or", new BsonArray { new BsonDocument("finished", false), new BsonDocument("paid", true) } },
+                                }
+                            },
+                            { "sort", new BsonDocument("updatedAt", 1) },
+                            { "limit", 100 },
+                        }
+                    },
+                },
+                cancellationToken: Ct
+            );
+
+        plan["queryPlanner"]["winningPlan"].ToJson().Should().Contain(PaymentPersistence.FollowUpIndex);
     }
 }

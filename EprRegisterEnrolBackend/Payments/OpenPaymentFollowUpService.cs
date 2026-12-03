@@ -6,7 +6,8 @@ namespace EprRegisterEnrolBackend.Payments;
 /// RA-720 (F29): every <see cref="GovPayConfig.FollowUpInterval"/>, follows up card payments the operator didn't come
 /// back to finish (<see cref="PaymentLifecycle.FollowUpAsync"/>), so a payment taken while the operator never returned
 /// to the service is still recorded and Case Management told. Several instances may run it at once: each write is
-/// version-checked, and Case Management accepts the same card payment again.
+/// version-checked, Case Management accepts the same card payment again, and an instance that loses a version check
+/// to another doesn't log the Error alerts again.
 /// </summary>
 public sealed class OpenPaymentFollowUpService(
     IServiceScopeFactory scopes,

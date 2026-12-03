@@ -92,7 +92,9 @@ public sealed class PaymentLifecycle(
     // Management. Not cancellable (the operator may have gone) and never fails the caller: a work item not told yet
     // keeps a null CaseManagementNotifiedAt and is tried again on the next read. One Case Management refuses as
     // invalid (400) gets CaseManagementRejectedAt instead and is not sent again, as resending won't change the
-    // answer; it is logged once at Error, to be alerted on and the work item marked as paid by hand.
+    // answer; it is logged at Error, to be alerted on and the work item marked as paid by hand. That Error is logged
+    // only by the caller whose save records the refusal, so a second instance sending the same notice at the same
+    // time (its save loses the version check) doesn't log it again.
     public async Task NotifyCaseManagementAsync(PaymentRecord payment)
     {
         if (!payment.Paid || payment.Method != PaymentMethod.GovUkPay || payment.GovUkPay?.PaymentId is not { } govUkPayId)
@@ -105,6 +107,7 @@ public sealed class PaymentLifecycle(
         if (pending.Count == 0)
             return;
         var paidAt = payment.PaidAt ?? Now;
+        var rejected = new List<PaymentApplication>();
         foreach (var application in pending)
         {
             var result = await caseWorking.RecordCardPaymentAsync(
@@ -125,13 +128,7 @@ public sealed class PaymentLifecycle(
                     break;
                 case CardPaymentNoticeResult.Rejected:
                     application.CaseManagementRejectedAt = Now;
-                    logger.LogError(
-                        "Case Management refused to record that work item {WorkItemId} was paid by payment {PaymentId} "
-                            + "for submission {SubmissionReference}; it will not be sent again and needs marking as paid by hand",
-                        application.WorkItemId,
-                        payment.PaymentId,
-                        payment.SubmissionReference
-                    );
+                    rejected.Add(application);
                     break;
                 default:
                     logger.LogWarning(
@@ -142,8 +139,41 @@ public sealed class PaymentLifecycle(
                     break;
             }
         }
-        if (!await store.UpdateAsync(payment, CancellationToken.None))
-            logger.LogWarning("Payment {PaymentId} changed while recording Case Management notifications", payment.PaymentId);
+        if (await store.UpdateAsync(payment, CancellationToken.None))
+        {
+            foreach (var application in rejected)
+                logger.LogError(
+                    "Case Management refused to record that work item {WorkItemId} was paid by payment {PaymentId} "
+                        + "for submission {SubmissionReference}; it will not be sent again and needs marking as paid by hand",
+                    application.WorkItemId,
+                    payment.PaymentId,
+                    payment.SubmissionReference
+                );
+            return;
+        }
+
+        logger.LogWarning("Payment {PaymentId} changed while recording Case Management notifications", payment.PaymentId);
+        if (rejected.Count == 0)
+            return;
+        var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
+        foreach (var application in rejected)
+        {
+            var recorded = stored?.Applications.Exists(a =>
+                a.Legacy.ItemId == application.Legacy.ItemId && a.CaseManagementRejectedAt is not null
+            ) == true;
+            if (recorded)
+                logger.LogInformation(
+                    "Case Management's refusal of work item {WorkItemId} for payment {PaymentId} was already recorded by another check",
+                    application.WorkItemId,
+                    payment.PaymentId
+                );
+            else
+                logger.LogWarning(
+                    "Case Management refused work item {WorkItemId} for payment {PaymentId}, but the refusal wasn't saved; it will be sent again",
+                    application.WorkItemId,
+                    payment.PaymentId
+                );
+        }
     }
 
     // Asks GOV.UK Pay about each open attempt in records (replacing it with the record as now saved) and tells Case
@@ -167,7 +197,8 @@ public sealed class PaymentLifecycle(
     // RA-720 (F29): follows up payments without the operator: closes attempts that never reached GOV.UK Pay, retries
     // Case Management for paid ones it hasn't been told about, and asks GOV.UK Pay how each open attempt ended (an
     // operator who paid and never came back is recorded as paid and Case Management told). Answers how many
-    // GOV.UK Pay could not be asked about.
+    // GOV.UK Pay could not be asked about. Each of those is moved to the back of the follow-up list, still open, so
+    // one GOV.UK Pay keeps answering about with an error (a 404, say) is tried again later without holding up others.
     public async Task<int> FollowUpAsync(List<PaymentRecord> records, CancellationToken ct)
     {
         await ExpireOrphansAsync(records);
@@ -180,7 +211,10 @@ public sealed class PaymentLifecycle(
             if (await RefreshAsync(payment, PaymentHistorySources.FollowUp, ct) is { } current)
                 await NotifyCaseManagementAsync(current);
             else
+            {
                 unknown++;
+                await store.DeferFollowUpAsync(payment.PaymentId, payment.Version, CancellationToken.None);
+            }
         }
         return unknown;
     }
@@ -278,7 +312,18 @@ public sealed class PaymentLifecycle(
                     },
             }
         );
-        if (!await store.UpdateAsync(payment, CancellationToken.None))
+        if (await store.UpdateAsync(payment, CancellationToken.None))
+            return;
+        // Losing the version check to a write that finished the payment (another instance closing the same orphan,
+        // say) leaves nothing wrong; only a payment still open afterwards needs looking at.
+        var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
+        if (stored?.Finished == true)
+            logger.LogInformation(
+                "Failed payment {PaymentId} was already finished ({Status}) by another check",
+                payment.PaymentId,
+                stored.Status
+            );
+        else
             logger.LogError("Failed payment {PaymentId} could not be marked as an error", payment.PaymentId);
     }
 

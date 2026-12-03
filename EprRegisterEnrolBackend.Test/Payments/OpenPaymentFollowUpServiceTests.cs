@@ -1,7 +1,9 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.Payments;
+using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -20,6 +22,7 @@ public class OpenPaymentFollowUpServiceTests
     private readonly ICaseWorkingApiAdapter _caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly GovPayConfig _config = new();
+    private readonly CapturingLogger<PaymentLifecycle> _lifecycleLog = new();
 
     public OpenPaymentFollowUpServiceTests() =>
         _caseWorking
@@ -35,6 +38,7 @@ public class OpenPaymentFollowUpServiceTests
             .AddSingleton(_caseWorking)
             .AddSingleton<TimeProvider>(_clock)
             .AddLogging()
+            .AddSingleton<ILogger<PaymentLifecycle>>(_lifecycleLog)
             .AddScoped<PaymentLifecycle>()
             .BuildServiceProvider();
         return new OpenPaymentFollowUpService(
@@ -94,6 +98,13 @@ public class OpenPaymentFollowUpServiceTests
 
     private PaymentRecord Stored(PaymentRecord payment) => _store.All.Single(p => p.PaymentId == payment.PaymentId);
 
+    // A second instance's lifecycle over the same store, as two instances running the same pass have.
+    private PaymentLifecycle Lifecycle() =>
+        new(_store, _govPay, Options.Create(_config), _caseWorking, _clock, _lifecycleLog);
+
+    private IEnumerable<CapturingLogger<PaymentLifecycle>.Entry> Errors =>
+        _lifecycleLog.Entries.Where(e => e.LogLevel == LogLevel.Error);
+
     [Fact]
     public async Task A_payment_the_operator_never_came_back_to_is_recorded_as_paid_and_Case_Management_is_told()
     {
@@ -130,7 +141,7 @@ public class OpenPaymentFollowUpServiceTests
         stored.Status.Should().Be(PaymentStatus.Declined);
         await _caseWorking
             .DidNotReceiveWithAnyArgs()
-            .RecordCardPaymentAsync(default, default!, default);
+            .RecordCardPaymentAsync(default, default!, Ct);
     }
 
     [Fact]
@@ -169,7 +180,7 @@ public class OpenPaymentFollowUpServiceTests
 
         await _caseWorking
             .DidNotReceiveWithAnyArgs()
-            .RecordCardPaymentAsync(default, default!, default);
+            .RecordCardPaymentAsync(default, default!, Ct);
     }
 
     [Fact]
@@ -199,6 +210,97 @@ public class OpenPaymentFollowUpServiceTests
     }
 
     [Fact]
+    public async Task An_attempt_GOV_UK_Pay_keeps_answering_with_an_error_goes_to_the_back_and_stays_open()
+    {
+        _config.FollowUpBatchSize = 1;
+        var missing = Seed("govpay-missing", TimeSpan.FromMinutes(30));
+        var waiting = Seed("govpay-waiting", TimeSpan.FromMinutes(20));
+        _govPay.GetHttpStatuses["govpay-missing"] = 404;
+        _govPay.States["govpay-waiting"] = ("success", null, 32800);
+        var service = Service();
+
+        await service.RunOnceAsync(Ct);
+
+        var stored = Stored(missing);
+        stored.Finished.Should().BeFalse();
+        stored.Version.Should().Be(missing.Version);
+        stored.History.Should().BeEmpty();
+        stored.UpdatedAt.Should().BeAfter(missing.UpdatedAt);
+        Stored(waiting).Paid.Should().BeFalse();
+
+        await service.RunOnceAsync(Ct);
+
+        Stored(waiting).Paid.Should().BeTrue();
+        Stored(missing).Finished.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_orphan_another_instance_closed_first_is_not_logged_as_an_error()
+    {
+        var orphan = Seed(govUkPayId: null, TimeSpan.FromMinutes(20));
+        var first = Stored(orphan);
+        var second = Stored(orphan);
+
+        await Lifecycle().FollowUpAsync([first], Ct);
+        await Lifecycle().FollowUpAsync([second], Ct);
+
+        Stored(orphan).Finished.Should().BeTrue();
+        Stored(orphan).History.Should().ContainSingle(h => h.Source == PaymentHistorySources.Orphaned);
+        Errors.Should().BeEmpty();
+        _lifecycleLog.Entries.Should().Contain(e => e.LogLevel == LogLevel.Information && e.Message.Contains("already finished"));
+    }
+
+    [Fact]
+    public async Task An_orphan_that_could_not_be_closed_and_is_still_open_is_logged_as_an_error()
+    {
+        var orphan = Seed(govUkPayId: null, TimeSpan.FromMinutes(20));
+        _store.RefuseUpdates = 1;
+
+        await Lifecycle().FollowUpAsync([Stored(orphan)], Ct);
+
+        Stored(orphan).Finished.Should().BeFalse();
+        Errors.Should().ContainSingle().Which.Message.Should().Contain("could not be marked as an error");
+    }
+
+    [Fact]
+    public async Task A_refusal_two_instances_both_get_is_logged_at_Error_once()
+    {
+        _caseWorking
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>())
+            .Returns(CardPaymentNoticeResult.Rejected);
+        var payment = Seed("govpay-refused-twice", TimeSpan.FromMinutes(20), paid: true);
+        var first = Stored(payment);
+        var second = Stored(payment);
+
+        await Lifecycle().FollowUpAsync([first], Ct);
+        await Lifecycle().FollowUpAsync([second], Ct);
+
+        Stored(payment).Applications.Single().CaseManagementRejectedAt.Should().NotBeNull();
+        Errors.Should().ContainSingle().Which.Message.Should().Contain("needs marking as paid by hand");
+        _lifecycleLog.Entries.Should().Contain(e => e.LogLevel == LogLevel.Information && e.Message.Contains("already recorded"));
+    }
+
+    [Fact]
+    public async Task A_refusal_whose_save_is_lost_is_not_logged_at_Error_until_it_is_saved()
+    {
+        _caseWorking
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>())
+            .Returns(CardPaymentNoticeResult.Rejected);
+        var payment = Seed("govpay-refused-lost", TimeSpan.FromMinutes(20), paid: true);
+        _store.RefuseUpdates = 1;
+
+        await Service().RunOnceAsync(Ct);
+
+        Errors.Should().BeEmpty();
+        Stored(payment).Applications.Single().CaseManagementRejectedAt.Should().BeNull();
+
+        await Service().RunOnceAsync(Ct);
+
+        Errors.Should().ContainSingle().Which.Message.Should().Contain("needs marking as paid by hand");
+        Stored(payment).Applications.Single().CaseManagementRejectedAt.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Turned_off_it_follows_nothing_up()
     {
         _config.FollowUpInterval = TimeSpan.Zero;
@@ -207,7 +309,15 @@ public class OpenPaymentFollowUpServiceTests
         var service = Service();
 
         await service.StartAsync(Ct);
-        _clock.Advance(TimeSpan.FromHours(1));
+        // Turned off, the loop ends at once; turned on, it would wait on the timer and this would time out.
+        await service.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        // And moving the clock on, as the interval test does, follows nothing up.
+        var deadline = DateTime.UtcNow.AddSeconds(1);
+        while (DateTime.UtcNow < deadline)
+        {
+            _clock.Advance(TimeSpan.FromMinutes(5));
+            await Task.Delay(20, Ct);
+        }
         await service.StopAsync(Ct);
 
         Stored(payment).Paid.Should().BeFalse();

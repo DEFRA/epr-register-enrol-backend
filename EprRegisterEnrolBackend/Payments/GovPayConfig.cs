@@ -32,6 +32,6 @@ public class GovPayConfig
     /// <summary>How long an open attempt is left alone first, so it isn't checked while the operator is still paying.</summary>
     public TimeSpan FollowUpAfter { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>The most payments followed up in one go.</summary>
+    /// <summary>The most payments followed up in one go. At least 1.</summary>
     public int FollowUpBatchSize { get; set; } = 100;
 }

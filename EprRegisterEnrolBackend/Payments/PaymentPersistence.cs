@@ -26,6 +26,14 @@ public interface IPaymentPersistence
     /// </summary>
     Task<List<PaymentRecord>> ListNeedingFollowUpAsync(DateTime openBefore, int limit, CancellationToken ct = default);
 
+    /// <summary>
+    /// RA-720 (F29): moves a payment the follow-up couldn't ask GOV.UK Pay about to the back of
+    /// <see cref="ListNeedingFollowUpAsync"/> by setting its <c>UpdatedAt</c> to now, leaving everything else (the
+    /// version too) as it is, so it is tried again later without holding up the others. Does nothing if the payment
+    /// has changed since <paramref name="version"/> was read, as that change moved it already.
+    /// </summary>
+    Task DeferFollowUpAsync(string paymentId, long version, CancellationToken ct = default);
+
     /// <summary>RA-600: the admin search: a page of payments matching <paramref name="filter"/>, newest first.</summary>
     Task<(List<PaymentRecord> Items, long Total)> PageAsync(
         FilterDefinition<PaymentRecord> filter,
@@ -49,6 +57,7 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
     public const string CollectionName = "payments";
     internal const string OnePaidPaymentPerItemIndex = "one_paid_payment_per_item";
     internal const string OneOpenAttemptPerItemIndex = "one_open_attempt_per_item";
+    internal const string FollowUpIndex = "card_payments_oldest_change_first";
 
     private readonly TimeProvider _clock;
 
@@ -126,6 +135,13 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
             );
         return Collection.Find(card & (open | notTold)).SortBy(p => p.UpdatedAt).Limit(limit).ToListAsync(ct);
     }
+
+    public Task DeferFollowUpAsync(string paymentId, long version, CancellationToken ct = default) =>
+        Collection.UpdateOneAsync(
+            Filter.Eq(p => p.PaymentId, paymentId) & Filter.Eq(p => p.Version, version),
+            Builders<PaymentRecord>.Update.Set(p => p.UpdatedAt, _clock.GetUtcNow().UtcDateTime),
+            cancellationToken: ct
+        );
 
     public async Task<bool> UpdateAsync(PaymentRecord payment, CancellationToken ct = default)
     {
@@ -214,6 +230,17 @@ public class PaymentPersistence : MongoService<PaymentRecord>, IPaymentPersisten
                 new CreateIndexOptions { Name = "by_item_newest_first" }
             ),
             new(builder.Ascending("applications.model.entityId"), new CreateIndexOptions { Name = "by_model_application" }),
+            // RA-720 (F29): the follow-up's read (ListNeedingFollowUpAsync), which every instance runs every few
+            // minutes. It walks card payments oldest change first and stops at the batch size, rather than scanning
+            // the collection and sorting.
+            new(
+                builder.Ascending(p => p.UpdatedAt),
+                new CreateIndexOptions<PaymentRecord>
+                {
+                    Name = FollowUpIndex,
+                    PartialFilterExpression = Filter.Eq(p => p.Method, PaymentMethod.GovUkPay),
+                }
+            ),
             // RA-721 AC04 / RA-777 AC04: no application is paid twice, by any mix of GOV.UK Pay and offline. A unique
             // index on an array field is enforced across documents.
             new(

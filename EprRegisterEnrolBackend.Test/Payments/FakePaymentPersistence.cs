@@ -116,6 +116,17 @@ public sealed class FakePaymentPersistence : IPaymentPersistence
             );
     }
 
+    public Task DeferFollowUpAsync(string paymentId, long version, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var stored = _payments.Find(p => p.PaymentId == paymentId && p.Version == version);
+            if (stored is not null)
+                stored.UpdatedAt = DateTime.UtcNow;
+            return Task.CompletedTask;
+        }
+    }
+
     public Task<(List<PaymentRecord> Items, long Total)> PageAsync(
         FilterDefinition<PaymentRecord> filter,
         long skip,

@@ -24,6 +24,9 @@ public sealed class FakeGovPayClient : IGovPayClient
     public Exception? GetThrows { get; set; }
     public int? GetHttpStatus { get; set; }
 
+    /// <summary>An error GET /v1/payments/{id} answers with for one GOV.UK Pay payment id only.</summary>
+    public Dictionary<string, int> GetHttpStatuses { get; } = [];
+
     private int _next;
 
     public Task<GovPayResponse> CreatePaymentAsync(
@@ -62,7 +65,7 @@ public sealed class FakeGovPayClient : IGovPayClient
     {
         if (GetThrows is not null)
             throw GetThrows;
-        if (GetHttpStatus is { } status)
+        if (GetHttpStatus is { } status || GetHttpStatuses.TryGetValue(paymentId, out status))
             return Task.FromResult(new GovPayResponse(status, new JsonObject()));
         var (state, code, amount) = States.GetValueOrDefault(paymentId, ("created", null, null));
         var stateNode = new JsonObject { ["status"] = state, ["finished"] = state is not ("created" or "started" or "submitted") };
