@@ -84,6 +84,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .BeEquivalentTo(
                 AccreditationChangeRequest.AddOverseasSiteChangeType,
                 AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+                AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
                 AccreditationChangeRequest.UpgradeTonnageBandChangeType
             );
         items.Select(i => i.ItemId).Should().OnlyHaveUniqueItems();
@@ -182,12 +183,16 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             var site = ExporterSites.Single(s => s.SiteId == item.SiteId);
             site.IsNewSite.Should().BeFalse();
             (item.OrsId, item.SiteName).Should().Be((site.OrsId, site.SiteName));
-            item.ChangeType.Should()
-                .Be(
-                    site.Selected
-                        ? AccreditationChangeRequest.UpdateOverseasSiteChangeType
-                        : AccreditationChangeRequest.AddOverseasSiteChangeType
-                );
+            // RA-676: a withdrawal, like an update, is of an approved ORS.
+            var accreditedTypes = new[]
+            {
+                AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+                AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
+            };
+            if (site.Selected)
+                item.ChangeType.Should().BeOneOf(accreditedTypes);
+            else
+                item.ChangeType.Should().Be(AccreditationChangeRequest.AddOverseasSiteChangeType);
         }
         requests.Should()
             .OnlyContain(r =>
@@ -471,7 +476,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .Should()
             .BeEquivalentTo("001", "002", "003", "004");
         view.GetProperty("activeRequest").GetProperty("sites")[0].GetProperty("orsId").GetString().Should().Be("004");
-        // RA-697 task 014: the registration-only ORS update is merged in: 14 items.
+        // RA-697 task 014: the registration-only ORS update is merged in, and RA-676's refused withdrawal: 15 items.
         var requests = view.GetProperty("requests").EnumerateArray().ToList();
         requests
             .Sum(r =>
@@ -479,7 +484,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
                 + (r.GetProperty("tonnageBandUpgrade").ValueKind == JsonValueKind.Null ? 0 : 1)
             )
             .Should()
-            .Be(14);
+            .Be(15);
         requests.Select(r => r.GetProperty("requestId").GetString())
             .Should()
             .Contain("00002026-0000-0000-a000-050018000012");

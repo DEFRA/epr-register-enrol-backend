@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AdminApi.Payments;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -77,6 +78,7 @@ public static class AdminApiEndpoints
 
         // RA-753: the Operator journey search over the domain-model collections.
         group.MapOperatorJourneyEndpoints();
+        group.MapPaymentAdminEndpoints();
     }
 
     /// <summary>
@@ -189,12 +191,16 @@ public static class AdminApiEndpoints
             );
         }
 
-        return Results.Text(
+        return RelaxedJson(stored);
+    }
+
+    /// <summary>A stored document as the admin reads return it: the raw document in relaxed extended JSON.</summary>
+    internal static IResult RelaxedJson(BsonDocument stored) =>
+        Results.Text(
             stored.ToJson(new JsonWriterSettings { OutputMode = JsonOutputMode.RelaxedExtendedJson }),
             "application/json",
             System.Text.Encoding.UTF8
         );
-    }
 
     private static async Task<IResult> SearchLegacyAccreditationApplications(
         HttpContext http,

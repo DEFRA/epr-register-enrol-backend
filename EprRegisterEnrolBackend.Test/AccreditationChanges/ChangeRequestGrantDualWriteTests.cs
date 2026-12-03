@@ -209,9 +209,15 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
     }
 
-    private Task<HttpResponseMessage> PushAsync(string toStateId, DateTime occurredAt, bool withEffectiveDate = true) =>
+    private Task<HttpResponseMessage> PushAsync(
+        string toStateId,
+        DateTime occurredAt,
+        bool withEffectiveDate = true,
+        DateOnly? effectiveDate = null,
+        Guid? workItemId = null
+    ) =>
         _client.PostAsJsonAsync(
-            $"/api/v1/accreditation-changes/case-management/{_workItemId}/status",
+            $"/api/v1/accreditation-changes/case-management/{workItemId ?? _workItemId}/status",
             new
             {
                 toStateId,
@@ -219,7 +225,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
                 actionId = toStateId,
                 actionDisplayName = toStateId,
                 occurredAt,
-                effectiveDate = toStateId == "approved" && withEffectiveDate ? EffectiveDate : (DateOnly?)null,
+                effectiveDate = toStateId == "approved" && withEffectiveDate
+                    ? effectiveDate ?? EffectiveDate
+                    : (DateOnly?)null,
             },
             Ct
         );
@@ -923,6 +931,357 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(2, site.InterimSites.Count);
         Assert.Null(site.BesEvidence);
         Assert.Equal(orsBefore.Version, (await OrsAsync(UpdatedOrsId)).Version);
+    }
+
+    // --- RA-676: withdrawing an approved ORS ---------------------------------------------------------------------
+
+    // The approved ORS 001 with its interim sites, and a submitted withdrawal of it.
+    private async Task<AccreditationApplicationModel> SubmittedWithdrawalAsync()
+    {
+        var site = AccreditedSiteWithInterims();
+        site.BesEvidence = SuppliedBesEvidence();
+        var accreditation = await AccreditationAsync(accreditedSite: site);
+        var inserted = await Requests.InsertAsync(
+            new AccreditationChangeRequest
+            {
+                ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
+                OrganisationId = OrganisationId,
+                ApplicationId = accreditation.Id.ToString(),
+                RegistrationId = ReExRegistrationId,
+                MaterialType = MaterialType.Steel,
+                Year = 2026,
+                Status = ChangeRequestStatus.Submitted,
+                SubmittedAt = SubmittedAt,
+                Sites =
+                [
+                    new ChangeRequestSite
+                    {
+                        ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
+                        SiteId = 1,
+                        OrsId = UpdatedOrsId,
+                        SiteName = site.SiteName,
+                        Status = ChangeItemStatus.DulyMade,
+                        CaseManagementWorkItemId = _workItemId,
+                        CaseManagementStatusUpdatedAt = Watermark,
+                    },
+                ],
+            },
+            Ct
+        );
+        Assert.True(inserted);
+        return accreditation;
+    }
+
+    [Fact]
+    public async Task ApprovedWithdrawal_WithdrawsTheOrsAndItsInterimSitesInLegacyAndTheModel()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        await MigrateAsync(application);
+        var orsBefore = await OrsAsync(UpdatedOrsId);
+        var accreditationBefore = await AccreditationEntityAsync(application);
+        Assert.Contains(accreditationBefore.AccreditationOverseasSites, e => e.OrsId == UpdatedOrsId);
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await ItemAsync();
+        Assert.Equal(ChangeItemStatus.Approved, item.Status);
+        Assert.Equal(AccreditedFrom, item.ValidFrom);
+        // The item records the interim sites it took, which the detail page lists.
+        Assert.Equal([11, 12], item.WithdrawnInterimSiteIds);
+
+        // Legacy: no longer selected, ended on the date the caseworker entered; answers and ids are kept, BES evidence is not (asked for again on a re-add).
+        var site = await LegacySiteAsync(application, 1);
+        Assert.False(site.Selected);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), site.ValidTo);
+        Assert.Equal("2026-01-01T00:00:00Z", site.ValidFrom);
+        Assert.Equal(["R4"], site.OperationCodes);
+        Assert.Null(site.BesEvidence);
+        Assert.Equal(UpdatedOrsId, site.OrsId);
+        Assert.Equal([11, 12], site.InterimSites.Select(i => i.SiteId));
+        Assert.All(site.InterimSites, i =>
+        {
+            Assert.Equal(AccreditedFrom, i.RemovedAt);
+            Assert.Equal(InterimSiteStatusHistory.Withdrawn, i.StatusHistory[^1].Status);
+        });
+
+        // Model: the Accreditation is a new version without the ORS; the ORS stays Active on the registration, with
+        // its interim sites withdrawn in one new version.
+        var accreditation = await AccreditationEntityAsync(application);
+        Assert.Equal(accreditationBefore.Version + 1, accreditation.Version);
+        Assert.DoesNotContain(accreditation.AccreditationOverseasSites, e => e.OrsId == UpdatedOrsId);
+        Assert.Equal(ChangeReason.ChangeRequestWithdrawalGranted, accreditation.LastChange.Reason);
+        var ors = await OrsAsync(UpdatedOrsId);
+        Assert.Equal(OverseasSiteStatus.Active, ors.Status);
+        Assert.Equal(orsBefore.EntityId, ors.EntityId);
+        Assert.Equal(orsBefore.Version + 1, ors.Version);
+        Assert.All(ors.InterimSites, i =>
+        {
+            Assert.Equal(InterimSiteStatus.Withdrawn, i.Status);
+            Assert.Equal(AccreditedFrom, i.RemovedAt);
+        });
+        var modelEntry = (await ApplicationEntityAsync(application))
+            .AsAccreditation()
+            .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
+        Assert.False(modelEntry.Selected);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), modelEntry.ValidTo);
+
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // The effective date may be in the future: the grant still applies at the push and only stores the date.
+    [Fact]
+    public async Task ApprovedWithdrawal_FutureEffectiveDate_AppliesAtThePushAndStoresTheDate()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        var future = new DateOnly(2027, 3, 1);
+
+        var response = await PushAsync("approved", DecidedAt, effectiveDate: future);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.False(site.Selected);
+        Assert.Equal(SiteApprovalDate.Format(new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc)), site.ValidTo);
+        Assert.DoesNotContain(
+            (await AccreditationEntityAsync(application)).AccreditationOverseasSites,
+            e => e.OrsId == UpdatedOrsId
+        );
+    }
+
+    [Fact]
+    public async Task ApprovedWithdrawal_WithoutAnEffectiveDate_IsRefusedAndWritesNothing()
+    {
+        var application = await SubmittedWithdrawalAsync();
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+        Assert.True((await LegacySiteAsync(application, 1)).Selected);
+    }
+
+    [Fact]
+    public async Task ApprovedWithdrawalAgain_WritesNothing()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+        var ors = await OrsAsync(UpdatedOrsId);
+        var accreditation = await AccreditationEntityAsync(application);
+        var legacy = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+
+        var response = await PushAsync("approved", DecidedAt.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ors.Version, (await OrsAsync(UpdatedOrsId)).Version);
+        Assert.Equal(accreditation.Version, (await AccreditationEntityAsync(application)).Version);
+        Assert.Equal(legacy!.Version, (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version);
+    }
+
+    [Fact]
+    public async Task ApprovedWithdrawal_ModelSyncFails_RollsEverythingBackAndARetryWithdrawsOnce()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        await MigrateAsync(application);
+        var orsBefore = await OrsAsync(UpdatedOrsId);
+        var accreditationBefore = await AccreditationEntityAsync(application);
+        _switches.FailSync = true;
+
+        var failed = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.True(site.Selected);
+        Assert.Null(site.ValidTo);
+        Assert.All(site.InterimSites, i => Assert.Null(i.RemovedAt));
+        Assert.Equal(orsBefore.Version, (await OrsAsync(UpdatedOrsId)).Version);
+        Assert.Equal(accreditationBefore.Version, (await AccreditationEntityAsync(application)).Version);
+
+        _switches.FailSync = false;
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt.AddMinutes(1))).StatusCode);
+
+        Assert.False((await LegacySiteAsync(application, 1)).Selected);
+        Assert.Equal(orsBefore.Version + 1, (await OrsAsync(UpdatedOrsId)).Version);
+        Assert.Equal(accreditationBefore.Version + 1, (await AccreditationEntityAsync(application)).Version);
+    }
+
+    [Fact]
+    public async Task ApprovedWithdrawal_OrsAlreadyWithdrawnAnotherWay_IsRefused()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        var legacy = (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!;
+        legacy.OverseasSites!.Sites.Single(s => s.SiteId == 1).Selected = false;
+        await Applications.UpdateAsync(legacy);
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+    }
+
+    // A refusal changes nothing on the ORS: it stays on the accreditation, in legacy and the model.
+    [Fact]
+    public async Task RejectedWithdrawal_LeavesTheOrsAccredited()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        await MigrateAsync(application);
+        var orsBefore = await OrsAsync(UpdatedOrsId);
+        var accreditationBefore = await AccreditationEntityAsync(application);
+
+        var response = await PushAsync("rejected", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ChangeItemStatus.Rejected, (await ItemAsync()).Status);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.True(site.Selected);
+        Assert.Null(site.ValidTo);
+        Assert.All(site.InterimSites, i => Assert.Null(i.RemovedAt));
+        Assert.Equal(orsBefore.Version, (await OrsAsync(UpdatedOrsId)).Version);
+        Assert.Equal(accreditationBefore.Version, (await AccreditationEntityAsync(application)).Version);
+    }
+
+    // RA-676 Q9: a withdrawn ORS added again through the normal journey is accredited again and holds no end date. Its
+    // old answers stay, so a request that supplies none still grants.
+    [Fact]
+    public async Task ApprovedAdd_OfAWithdrawnOrs_ClearsItsEndDate()
+    {
+        var withdrawn = Site(2, GrantedOrsId, selected: false);
+        withdrawn.ValidFrom = "2026-01-01T00:00:00Z";
+        withdrawn.ValidTo = "2026-03-01T00:00:00.000Z";
+        var application = await AccreditationAsync(registeredSite: withdrawn);
+        await SubmittedRequestAsync(application);
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 2);
+        Assert.True(site.Selected);
+        Assert.Null(site.ValidTo);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), site.ValidFrom);
+        Assert.Equal(["R4"], site.OperationCodes);
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // A submitted, duly made request of one item for registered site 002, under its own work item.
+    private async Task<Guid> SubmittedItemForSite2Async(AccreditationApplicationModel application, string changeType)
+    {
+        var workItemId = Guid.NewGuid();
+        var inserted = await Requests.InsertAsync(
+            new AccreditationChangeRequest
+            {
+                ChangeType = changeType,
+                OrganisationId = OrganisationId,
+                ApplicationId = application.Id.ToString(),
+                RegistrationId = ReExRegistrationId,
+                MaterialType = MaterialType.Steel,
+                Year = 2026,
+                Status = ChangeRequestStatus.Submitted,
+                SubmittedAt = SubmittedAt,
+                Sites =
+                [
+                    new ChangeRequestSite
+                    {
+                        ChangeType = changeType,
+                        SiteId = 2,
+                        OrsId = GrantedOrsId,
+                        SiteName = "Site 002",
+                        Status = ChangeItemStatus.DulyMade,
+                        CaseManagementWorkItemId = workItemId,
+                        CaseManagementStatusUpdatedAt = Watermark,
+                    },
+                ],
+            },
+            Ct
+        );
+        Assert.True(inserted);
+        return workItemId;
+    }
+
+    // RA-676 AC05/AC07: an ORS approved by an in-year add, then withdrawn, keeps the date it was accredited from in
+    // the model as in legacy; added again, it gets back the interim sites the withdrawal took, under their own
+    // numbers, while one an update withdrew, even on the day the ORS was withdrawn, stays withdrawn.
+    [Fact]
+    public async Task AddWithdrawAndAddAgain_KeepsTheValidFromAndRestoresTheWithdrawnInterimSites()
+    {
+        // The same day the ORS is withdrawn on: an update withdrew 003 at that date too, so a restore by date would
+        // bring it back (RA-676 review).
+        var earlier = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        var registered = Site(2, GrantedOrsId, selected: false);
+        var gone = Interim(23, "003", "Old Hub");
+        InterimSiteStatusHistory.Withdraw(gone, earlier);
+        registered.InterimSites = [Interim(21, "001", "Lyon Hub"), Interim(22, "002", "Lille Hub"), gone];
+        InterimSiteSync.SyncMirror(registered);
+        var application = await AccreditationAsync(registeredSite: registered);
+        var withdrawnOn = new DateOnly(2026, 6, 1);
+        var addedAgainOn = new DateOnly(2026, 7, 1);
+
+        var add = await SubmittedItemForSite2Async(application, AccreditationChangeRequest.AddOverseasSiteChangeType);
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt, workItemId: add)).StatusCode);
+        var withdrawal = await SubmittedItemForSite2Async(
+            application,
+            AccreditationChangeRequest.WithdrawOverseasSiteChangeType
+        );
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PushAsync("approved", DecidedAt, effectiveDate: withdrawnOn, workItemId: withdrawal)).StatusCode
+        );
+
+        // Withdrawn: the Accreditation entry that held the grant's date is gone, and the model keeps the date.
+        var site = await LegacySiteAsync(application, 2);
+        Assert.False(site.Selected);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), site.ValidFrom);
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.DoesNotContain(
+            (await AccreditationEntityAsync(application)).AccreditationOverseasSites,
+            e => e.OrsId == GrantedOrsId
+        );
+        var entry = (await ApplicationEntityAsync(application))
+            .AsAccreditation()
+            .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), entry.ValidFrom);
+        Assert.All(ors.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
+        Assert.Empty(await ReconciliationDifferencesAsync());
+
+        var again = await SubmittedItemForSite2Async(application, AccreditationChangeRequest.AddOverseasSiteChangeType);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PushAsync("approved", DecidedAt, effectiveDate: addedAgainOn, workItemId: again)).StatusCode
+        );
+
+        // Added again: the two interim sites the withdrawal took are back, under their own numbers; 003 is not.
+        var addedAt = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc);
+        site = await LegacySiteAsync(application, 2);
+        Assert.True(site.Selected);
+        Assert.Null(site.ValidTo);
+        Assert.Equal(SiteApprovalDate.Format(addedAt), site.ValidFrom);
+        Assert.Equal([21, 22, 23], site.InterimSites.Select(i => i.SiteId));
+        Assert.All(
+            site.InterimSites.Where(i => i.SiteId != 23),
+            i =>
+            {
+                Assert.Null(i.RemovedAt);
+                Assert.Equal(InterimSiteStatusHistory.Approved, i.StatusHistory[^1].Status);
+            }
+        );
+        Assert.Equal(earlier, site.InterimSites.Single(i => i.SiteId == 23).RemovedAt);
+
+        ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
+        Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        entry = (await ApplicationEntityAsync(application))
+            .AsAccreditation()
+            .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
+        Assert.Null(entry.ValidFrom);
+        // RA-781: the model does not hold an interim site's status history yet, so a withdrawal followed by a restore
+        // is reported as that known gap, and nothing else differs.
+        Assert.Equal(
+            [
+                "overseasSites.sites[].interimSite.statusHistory",
+                "overseasSites.sites[].interimSites[].statusHistory",
+            ],
+            (await ReconciliationDifferencesAsync()).Keys.Order()
+        );
     }
 
     // --- switchable stand-ins -------------------------------------------------------------------------------------

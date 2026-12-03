@@ -13,6 +13,9 @@ namespace EprRegisterEnrolBackend.DomainModel.Migration;
 /// </summary>
 public static class LegacyApplicationMapper
 {
+    /// <summary>RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn.</summary>
+    public static bool IsWithdrawn(OverseasSiteModel site) => site is { Selected: false, ValidTo: not null };
+
     /// <summary>The application's version 1, whose <c>entityId</c> is the legacy <c>_id</c> (Q33).</summary>
     public static ApplicationEntity ToEntity(
         AccreditationApplicationModel legacy,
@@ -108,6 +111,8 @@ public static class LegacyApplicationMapper
             SiteId = site.SiteId,
             OverseasSiteId = overseasSiteId,
             Selected = site.Selected,
+            ValidTo = site.ValidTo,
+            ValidFrom = IsWithdrawn(site) ? site.ValidFrom : null,
             IsNewSite = site.IsNewSite,
             RegisteredNowAccredited = site.RegisteredNowAccredited,
             ProposedChanges = proposedChanges,
@@ -175,6 +180,7 @@ public static class LegacyApplicationMapper
             IsEu = site.IsEu,
             IsOecd = site.IsOecd,
             ValidFrom = site.ValidFrom,
+            ValidTo = site.ValidTo,
             Selected = site.Selected,
             BesEvidence = ToBesEvidence(site.BesEvidence),
             IsNewSite = site.IsNewSite,

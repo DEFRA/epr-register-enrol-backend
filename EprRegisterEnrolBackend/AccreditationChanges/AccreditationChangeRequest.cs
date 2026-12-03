@@ -21,6 +21,12 @@ public class AccreditationChangeRequest
     /// <summary>The type of an item adding a registered ORS (RA-492).</summary>
     public const string AddOverseasSiteChangeType = "add-overseas-site";
     public const string UpdateOverseasSiteChangeType = "update-overseas-site";
+
+    /// <summary>
+    /// RA-676: withdraws an approved ORS, with its interim sites, from the accreditation. This withdrawal type is not
+    /// the "Withdrawn" item status, which means a cancelled item. "remove-overseas-site" is left for RA-683.
+    /// </summary>
+    public const string WithdrawOverseasSiteChangeType = "withdraw-overseas-site";
     public const string UpgradeTonnageBandChangeType = "upgrade-tonnage-band";
 
     /// <summary>
@@ -90,7 +96,8 @@ public class AccreditationChangeRequest
 
     /// <summary>
     /// RA-739: Case Management's <c>SUB-{yyyy}-{seq}</c> reference, shared by the work items one submission
-    /// created. Stored for support and not shown to the operator: each item holds its own application reference.
+    /// created. Shown to the operator on the change request and pay pages; each item also holds its own application
+    /// reference.
     /// </summary>
     public string? SubmissionReference { get; set; }
 
@@ -129,7 +136,7 @@ public class AccreditationChangeRequest
     [BsonIgnore]
     [JsonIgnore]
     public IEnumerable<ChangeRequestItem> Items =>
-        TonnageBandUpgrade is null ? Sites : [.. Sites, TonnageBandUpgrade];
+        TonnageBandUpgrade is null ? Sites : Sites.Append<ChangeRequestItem>(TonnageBandUpgrade);
 
     /// <summary>
     /// RA-739: snapshots the charge at submit: the request's total and each site's own. RA-682 AC05: an update's own
@@ -297,6 +304,11 @@ public class ChangeRequestSite : ChangeRequestItem
     [JsonIgnore]
     public bool IsNewSite => ChangeType == AccreditationChangeRequest.AddNewOverseasSiteChangeType;
 
+    /// <summary>RA-676: a withdraw-overseas-site item withdraws an approved ORS. It has no answers, evidence or charge.</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsWithdrawal => ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+
     /// <summary>
     /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
     /// ORS" / "New registered ORS" label follows (RA-681). False for every new ORS until RA-667; null on other types,
@@ -315,6 +327,13 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>RA-682 AC04: an update's interim site changes: changed, added and removed interim sites.</summary>
     public List<InterimSiteChange> InterimSiteChanges { get; set; } = [];
+
+    /// <summary>
+    /// RA-676: the SiteIds of the interim sites this withdrawal took, recorded by its grant. Null before it is granted,
+    /// and on an item granted before this was recorded. It is the item's own record, so it survives the ORS being added
+    /// again, which clears the ORS's own list.
+    /// </summary>
+    public List<int>? WithdrawnInterimSiteIds { get; set; }
 }
 
 /// <summary>
@@ -582,7 +601,7 @@ public class AddChangeRequestSiteRequest
 
     /// <summary>
     /// RA-682: <c>add-overseas-site</c> (the default, RA-492's) to add a registered ORS, or
-    /// <c>update-overseas-site</c> to change an accredited ORS's details.
+    /// <c>update-overseas-site</c> to change an approved ORS's details, or (RA-676) <c>withdraw-overseas-site</c> to withdraw it.
     /// </summary>
     public string? ChangeType { get; set; }
 }

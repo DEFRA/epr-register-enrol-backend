@@ -1,0 +1,315 @@
+using System.Security.Cryptography;
+using System.Text;
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.Auth;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using MongoDB.Bson;
+
+namespace EprRegisterEnrolBackend.Payments;
+
+/// <summary>
+/// RA-600: pay for a submitted in-year change request through GOV.UK Pay, synchronously.
+/// <list type="number">
+/// <item>POST <c>requests/{requestId}/payments</c> creates the GOV.UK Pay payment and answers with <c>nextUrl</c>,
+/// where the frontend sends the operator.</item>
+/// <item>GOV.UK Pay sends the operator back to the frontend's return URL, which carries only our token.</item>
+/// <item>GET <c>payments/{token}</c> asks GOV.UK Pay for the outcome, records it and answers with it.</item>
+/// </list>
+/// An operator who pays and never comes back is followed up by <see cref="OpenPaymentFollowUpService"/>; GOV.UK Pay
+/// webhooks are not used.
+/// </summary>
+public static class PaymentEndpoints
+{
+    private const string NothingToPay = "This request has no charge to pay.";
+    private const string NotAvailable = "Card payment through GOV.UK Pay is only available for the Environment Agency and Natural Resources Wales.";
+    private const string OverLimit = "The total charge is over the card payment limit, so it must be paid by bank transfer.";
+    private const string AlreadyPaid = "This request has already been paid.";
+    private const string InProgress = "A payment for this request is already in progress.";
+    private const string CouldNotStart = "The payment could not be started. Try again.";
+    private const string PayingByBankTransfer =
+        "Your regulator is recording your bank transfer for this request, so it cannot be paid by card.";
+    private const string CannotConfirm = "The status of an earlier payment cannot be confirmed right now. Try again later.";
+
+    // Problem titles the frontend tells apart.
+    internal const string AlreadyPaidTitle = "already-paid";
+    internal const string InProgressTitle = "payment-in-progress";
+    internal const string StatusUnknownTitle = "payment-status-unknown";
+    internal const string PayingByBankTransferTitle = "paying-by-bank-transfer";
+    internal const string CardNotAvailableTitle = "card-not-available";
+    internal const string OverCardLimitTitle = "over-card-limit";
+
+    public static void UsePaymentEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup(AccreditationChangeEndpoints.RoutePrefix)
+            .RequireAuthorization(policy =>
+                policy
+                    .AddAuthenticationSchemes(FrontendAuthenticationHandler.SchemeName)
+                    .RequireAuthenticatedUser()
+            );
+
+        group.MapPost("requests/{requestId}/payments", CreatePayment);
+        group.MapGet("payments/{token}", GetPayment);
+        group.MapGet("requests/{requestId}/payment-status", GetRequestPaymentStatus);
+        group.MapGet("payment-status", GetPaymentStatuses);
+    }
+
+    internal sealed record PaymentServices(
+        IPaymentPersistence Payments,
+        IGovPayClient GovPay,
+        IOptions<GovPayConfig> Config,
+        PaymentLifecycle Lifecycle,
+        TimeProvider Clock,
+        ILoggerFactory LoggerFactory
+    );
+
+    private static async Task<IResult> CreatePayment(
+        string organisationId,
+        string applicationId,
+        string requestId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments,
+        string? language = null
+    )
+    {
+        var ct = changes.CancellationToken;
+        var logger = payments.LoggerFactory.CreateLogger(typeof(PaymentEndpoints));
+        var config = payments.Config.Value;
+
+        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
+            organisationId,
+            applicationId,
+            changes
+        );
+        if (error is not null)
+            return error;
+
+        var request = (await changes.Requests.ListAsync(organisationId, applicationId, ct)).FirstOrDefault(r =>
+            r.RequestId == requestId
+        );
+        if (request is null || request.Status != ChangeRequestStatus.Submitted)
+            return Results.NotFound();
+
+        var charged = PaymentRules.ChargedItems(request);
+        if (charged.Count == 0)
+            return Problem(NothingToPay, StatusCodes.Status409Conflict);
+
+        if (PaymentRules.RegulatorFor(accreditation!.Nation) is not { } regulator)
+            return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
+
+        var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
+        await payments.Lifecycle.ExpireOrphansAsync(previous);
+        if (await OpenAttemptRefusalAsync(previous, payments, ct) is { } openRefusal)
+            return openRefusal;
+        if (PaidRefusal(charged, previous) is { } paidRefusal)
+            return paidRefusal;
+
+        var amount = charged.Sum(s => s.ChargePence!.Value);
+        if (amount > config.CardLimitPence)
+            return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
+
+        var token = NewToken();
+        var description = DescriptionFor(request, accreditation, charged.Count);
+        // RA-719: the reference GOV.UK Pay is given is the one we store, so the two always reconcile.
+        var reference = request.PaymentReference ?? request.RequestId;
+        var payment = PaymentRecords.New(
+            request,
+            charged,
+            regulator,
+            previous.Count + 1,
+            new NewPayment(PaymentMethod.GovUkPay, PaymentStatus.Created, reference),
+            payments.Clock.GetUtcNow().UtcDateTime
+        );
+        payment.Description = description;
+        payment.GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) };
+
+        // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
+        if (!await payments.Payments.InsertAsync(payment, ct))
+            return Problem(InProgress, StatusCodes.Status409Conflict);
+
+        var returnUrl =
+            $"{config.FrontendBaseUrl.TrimEnd('/')}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
+
+        GovPayResponse response;
+        try
+        {
+            response = await payments.GovPay.CreatePaymentAsync(
+                amount,
+                reference,
+                description,
+                returnUrl,
+                GovPayLanguage(language),
+                ct
+            );
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            logger.LogError(ex, "GOV.UK Pay could not be reached to create payment {PaymentId}", payment.PaymentId);
+            await payments.Lifecycle.FailAsync(payment, null);
+            return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (!response.IsSuccess || response.PaymentId is null || response.NextUrl is null)
+        {
+            logger.LogError(
+                "GOV.UK Pay refused payment {PaymentId}: HTTP {Status}",
+                payment.PaymentId,
+                response.HttpStatus
+            );
+            await payments.Lifecycle.FailAsync(payment, response);
+            return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var govUkPay = payment.GovUkPay;
+        govUkPay.PaymentId = response.PaymentId;
+        govUkPay.CreatedDate = response.CreatedDate;
+        PaymentLifecycle.Apply(payment, response, PaymentHistorySources.Create, payments.Clock.GetUtcNow().UtcDateTime);
+        // Unsaved, the record has no GOV.UK Pay id: it would be closed as never reaching GOV.UK Pay while the
+        // operator could still pay. So the operator isn't sent there; the unused GOV.UK Pay payment expires.
+        if (!await payments.Payments.UpdateAsync(payment, CancellationToken.None))
+        {
+            logger.LogError(
+                "Payment {PaymentId} was created in GOV.UK Pay as {GovUkPayId} but was not saved; the operator was not sent to pay",
+                payment.PaymentId,
+                response.PaymentId
+            );
+            return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
+    }
+
+    // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
+    // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
+    private static async Task<IResult?> OpenAttemptRefusalAsync(
+        List<PaymentRecord> previous,
+        PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
+            return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+        return previous.Exists(p => !p.Finished && p.GovUkPay?.PaymentId is not null)
+            ? Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle)
+            : null;
+    }
+
+    // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
+    // or by bank transfer once Case Management duly made it), no card payment is started: RA-721 AC04 when it
+    // is all paid, and the rest goes by bank transfer when the regulator has started recording one.
+    private static IResult? PaidRefusal(List<ChangeRequestSite> charged, List<PaymentRecord> previous)
+    {
+        var paidItems = charged.Count(s => PaymentRules.IsItemPaid(s, previous));
+        if (paidItems == charged.Count)
+            return Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle);
+        return paidItems > 0
+            ? Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle)
+            : null;
+    }
+
+    private static async Task<IResult> GetPayment(
+        string organisationId,
+        string token,
+        [AsParameters] PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        var payment = await payments.Payments.GetByReturnTokenHashAsync(Hash(token), ct);
+        if (payment is null || payment.OrganisationId != organisationId)
+            return Results.NotFound();
+
+        if (!payment.Finished && payment.GovUkPay?.PaymentId is not null)
+            payment = await payments.Lifecycle.RefreshAsync(payment, PaymentHistorySources.Return, ct) ?? payment;
+
+        // Also retries any work item Case Management wasn't told about last time.
+        await payments.Lifecycle.NotifyCaseManagementAsync(payment);
+
+        return Results.Ok(PaymentView.From(payment));
+    }
+
+    // GOV.UK Pay shows its pages in English or Welsh; the operator's language picks which.
+    internal static string GovPayLanguage(string? language) =>
+        string.Equals(language, "cy", StringComparison.OrdinalIgnoreCase) ? "cy" : "en";
+
+    // The description is shown on GOV.UK Pay's payment page and is English even when language=cy: the service's own
+    // Welsh copy hasn't been translated yet, so there is no agreed Welsh wording to send.
+    private static string DescriptionFor(
+        AccreditationChangeRequest request,
+        AccreditationApplicationModel accreditation,
+        int sites
+    )
+    {
+        var siteWord = sites == 1 ? "site" : "sites";
+        var perSite = request.Sites.First(s => s.ChargePence is > 0).ChargePence!.Value / 100m;
+        var text =
+            $"Application charges to add {sites} new overseas reprocessing {siteWord} to your {request.Year} accreditation for "
+            + $"{request.MaterialType.ToString().ToLowerInvariant()} ({accreditation.AccreditationReference}), charged at £{perSite:0.##} each.";
+        return text.Length <= 255 ? text : text[..255];
+    }
+
+    // RA-777 AC07: verify=true asks GOV.UK Pay about any open attempt first (the pay page); the dashboard leaves it
+    // false and shows an open attempt as in progress.
+    private static async Task<IResult> GetRequestPaymentStatus(
+        string organisationId,
+        string applicationId,
+        string requestId,
+        bool? verify,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments
+    )
+    {
+        var request = (
+            await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken)
+        ).FirstOrDefault(r => r.RequestId == requestId && r.Status == ChangeRequestStatus.Submitted);
+        if (request is null)
+            return Results.NotFound();
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        return Results.Ok(
+            await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, verify == true, changes.CancellationToken)
+        );
+    }
+
+    private static async Task<IResult> GetPaymentStatuses(
+        string organisationId,
+        string applicationId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments
+    )
+    {
+        var requests = await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken);
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        var views = new List<RequestPaymentView>();
+        foreach (var request in requests.Where(r => r.Status == ChangeRequestStatus.Submitted))
+            views.Add(
+                await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, false, changes.CancellationToken)
+            );
+        return Results.Ok(views);
+    }
+
+    private static async Task<bool> CardAvailableAsync(
+        string organisationId,
+        string applicationId,
+        AccreditationChangeEndpoints.ChangeServices changes
+    )
+    {
+        var (_, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
+            organisationId,
+            applicationId,
+            changes
+        );
+        return PaymentRules.RegulatorFor(accreditation?.Nation) is not null;
+    }
+
+    private static IResult Problem(string detail, int status, string? title = null) =>
+        Results.Problem(detail: detail, statusCode: status, title: title);
+
+    private static string NewToken() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    internal static string Hash(string token) =>
+        "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}

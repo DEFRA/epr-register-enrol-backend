@@ -1029,7 +1029,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
         var siteRequest = RequestIn(view, sites.RequestId);
         siteRequest.TryGetProperty("caseManagementReference", out _).Should().BeFalse();
-        // RA-659: the submission's one reference, which the operator's submitted page shows.
+        // Seeded with only the single reference, as a request stored before RA-682 is: it is still shown.
         siteRequest.GetProperty("submissionReference").GetString().Should().Be($"SUB-{GrantedOn:MMdd}");
         siteRequest.GetProperty("submittedBy").GetProperty("fullName").GetString().Should().Be("Jane Smith");
         siteRequest.GetProperty("submittedAt").GetDateTime().Should().Be(GrantedOn);
@@ -1751,8 +1751,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             .Should().Equal((901910, "IYC-ORS-2026-00001"), (901911, "IYC-ORS-2026-00002"), (901912, "IYC-ORS-2026-00003"));
         stored.Sites.Select(s => s.CaseManagementWorkItemId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
 
-        // The operator's view shows each site's own reference, and the submission reference once, on the
-        // request (RA-659: the submitted page shows it).
+        // The operator's view shows each site's own reference, and (RA-600) the submission reference they share.
         var view = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         view.GetProperty("sites").EnumerateArray()
             .Select(s => s.GetProperty("caseManagementReference").GetString())

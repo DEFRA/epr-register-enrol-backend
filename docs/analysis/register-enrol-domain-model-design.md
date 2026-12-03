@@ -644,6 +644,14 @@ From read-only sweeps of the sibling repos. Each item affects facade fidelity or
     `*Versions` collection.
   - Any id a service stores about another service's entity (for example management-be about an
     Accreditation) is that entity's `entityId`.
+  - **One exception, for the read-only support API (RA-754).** The admin API
+    (`docs/openapi/admin-api.yaml`, reachable by the admin service client only, and read-only) shows a
+    record's version history, so it does both things this rule forbids. `GET
+    /admin/operator-journey/{type}/{entityId}/versions` returns every version of a record, each with its
+    `_id` as `id`; and `GET /admin/operator-journey/{type}/{id}` finds one document with `find({_id})`
+    in the type's `*Versions` collection (or `organisations`, which has no versions), through
+    `OperatorJourneyStore`, not the repository. Nothing else crosses a boundary with a version `_id`: no
+    other route, header, event, work-item payload or message carries one.
 
 ### 3.2 Entities
 
@@ -676,6 +684,7 @@ has `isCurrent: true` (§4). Organisation is **not** versioned (Q1).
 - `siteId`: the existing per-application int, kept so `{siteId}` routes still resolve
 - `overseasSiteId`
 - `selected`, `isNewSite`, `registeredNowAccredited`
+- `validTo`, `validFrom` (RA-676): set while the ORS is withdrawn from the accreditation. `validTo` is the effective date of the withdrawal; `validFrom` is the date it was accredited from, kept here because the withdrawal removes the Accreditation's entry that held it. Both are retained (AC07); both are cleared when the ORS is added again, and `validFrom` is then served from the new Accreditation entry (the legacy mapper sets it only while the ORS is withdrawn)
 - `proposedChanges`: an overlay of ORS fields edited in this application
 - `previousSites`: the undo stack
 - `besEvidence{uploads[], doYouWantToUploadMoreEvidence}`
@@ -953,10 +962,10 @@ stateDiagram-v2
 ```
 
 `Withdrawn` applies to interim sites only, matching RA-603. An interim site added in an application can also be
-withdrawn and restored while it is still Proposed, and goes back to Proposed. An ORS is never withdrawn. A legacy
+withdrawn and restored while it is still Proposed, and goes back to Proposed. An ORS can be withdrawn from an accreditation (RA-676): its entry is removed from the Accreditation in a new version, its interim sites are withdrawn under that ORS only, and the ORS itself stays on the registration, Registered. The change reason is `ChangeRequestWithdrawalGranted`, and the legacy site keeps its `validFrom` and holds the effective date as `validTo`. Adding it again restores the interim sites that withdrawal took. A legacy
 interim site that already has `removedAt` is migrated, or first synced, straight in as Withdrawn. Code:
-`OverseasSiteTransitions.Registered` and `OverseasSiteTransitions.Interim`. Whether an ORS itself can be withdrawn from a
-registration is still open ([Q5](#q5), second part).
+`OverseasSiteTransitions.Registered` and `OverseasSiteTransitions.Interim`. Whether an ORS can be withdrawn from a
+registration (as opposed to an accreditation) is still open ([Q5](#q5), second part).
 
 The two RA-794 transitions are not lifecycle steps. A legacy site stored with a wrongly-defaulted `isNewSite: true`
 and no `orsId` was migrated as an operator proposal of its application: Proposed, or Discarded once the

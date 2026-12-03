@@ -15,7 +15,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 // would make; the accredited ORSs 001-003 have one ORS update each, Queried, Submitted and Updated, and the tonnage
 // band upgrade is Duly made. Granted, refused and withdrawn items make up the history. The exporter registration
 // also has one registration-only ORS update (Refused, on Dragon), which its accreditation view merges in: 14
-// items. Reprocessor: tonnage band upgrades only.
+// items, and the exporter accreditation has one more, a refused ORS withdrawal on ORS 003. Reprocessor: tonnage band upgrades only.
 // Orgs 50019 (RA-492's) and 50020 (the empty states') get none. Org 50021 (registration only) gets five
 // registration-only ORS updates (no accreditation), one item each across its seeded ORS records, none In
 // progress. Only change requests are written: the accreditations' site data is not changed to match the items'
@@ -34,7 +34,8 @@ public class DevChangeRequestSeedService(
 {
     private const string Add = AccreditationChangeRequest.AddOverseasSiteChangeType;
     private const string Update = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-    private const string Tonnage = AccreditationChangeRequest.UpgradeTonnageBandChangeType;
+    private const string Withdraw = AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+    private const string Tonnage =AccreditationChangeRequest.UpgradeTonnageBandChangeType;
 
     private sealed record ItemSeed(
         string? OrsId,
@@ -89,6 +90,14 @@ public class DevChangeRequestSeedService(
     private static readonly RequestSeed[] ExporterRegistrationOnlyRequests =
     [
         new(Update, 9, 15, [Ors("004", ChangeItemStatus.Rejected)]),
+    ];
+
+    // RA-676: org 50018's exporter accreditation also has a refused ORS withdrawal, on ORS 003 (Penang Polymers): a refusal leaves the
+    // ORS approved, so it stays on the accreditation, as its other items show. Numbered after the registration-only
+    // request, so the ids of the requests above don't move.
+    private static readonly RequestSeed[] ExporterWithdrawalRequests =
+    [
+        new(Withdraw, 4, 20, [Ors("003", ChangeItemStatus.Rejected)]),
     ];
 
     // RA-697: org 50021's, on DevExporterAccreditationSeedService's registered ORS records.
@@ -175,6 +184,12 @@ public class DevChangeRequestSeedService(
                 'a',
                 ExporterRegistrationOnlyRequests,
                 firstNumber: ExporterRequests.Length + 1
+            ),
+            .. Build(
+                Accredited(exporter),
+                'a',
+                ExporterWithdrawalRequests,
+                firstNumber: ExporterRequests.Length + ExporterRegistrationOnlyRequests.Length + 1
             ),
             .. Build(Accredited(DevExporterAccreditationSeedService.ReprocessorAccreditation(org, year)), 'b', ReprocessorRequests),
             .. Build(RegistrationOnly(DevExporterOrg.RegistrationOnly, year), 'a', RegistrationOnlyRequests),

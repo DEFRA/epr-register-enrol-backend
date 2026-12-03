@@ -64,13 +64,33 @@ public class DevExporterAccreditationSeedService(
 
     // Each dedicated exporter's ORSs, by the year they are accredited from.
     private static readonly Dictionary<DevExporterOrg, Func<int, List<OverseasSiteModel>>> SitesFor =
-        new()
+        new Dictionary<DevExporterOrg, Func<int, List<OverseasSiteModel>>>
         {
             [DevExporterOrg.Manage] = OverseasSites,
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
-        };
+            [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
+            [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
+            [DevExporterOrg.PaymentJourneys] = PaymentJourneysOverseasSites,
+        }
+            .Concat(
+                DevExporterOrg.PaymentScenarios.Select(scenario =>
+                    KeyValuePair.Create<DevExporterOrg, Func<int, List<OverseasSiteModel>>>(
+                        scenario.Org,
+                        year =>
+                            ManyRegisteredSites(
+                                year,
+                                scenario.FirstSiteId,
+                                scenario.Accredited + scenario.Registered,
+                                "Test Site",
+                                "Test Estate",
+                                scenario.Accredited
+                            )
+                    )
+                )
+            )
+            .ToDictionary();
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
@@ -274,7 +294,8 @@ public class DevExporterAccreditationSeedService(
             org.RegistrationId,
             org.RegistrationNumberFor(year),
             WasteProcessingKind.Exporter,
-            DevExporterOrg.Material
+            DevExporterOrg.Material,
+            org.Nation
         );
 
     // RA-697: its own entity id, as the exporter registration's (0e + org id) is one per org.
@@ -357,7 +378,7 @@ public class DevExporterAccreditationSeedService(
             Year = year,
             RegistrationId = org.RegistrationId.ToString(),
             IsExporter = true,
-            Nation = Nation.England,
+            Nation = org.Nation,
             CompanyRegisterAddressPostcode = org.Postcode,
             CompanyRegisteredAddress = org.RegisteredAddress,
             CompaniesHouseNumber = org.CompaniesHouseNumber,
@@ -653,6 +674,96 @@ public class DevExporterAccreditationSeedService(
         ];
         sites.ForEach(InterimSiteSync.SyncMirror);
         return sites;
+    }
+
+    // RA-600 (org 50043): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
+    // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9043xx.
+    internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
+        ManyRegisteredSites(year, 904300, 17, "Over Limit Site", "Dock Estate");
+
+    // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9044xx.
+    internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
+        ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate");
+
+    // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
+    private static List<OverseasSiteModel> ManyRegisteredSites(
+        int year,
+        int firstSiteId,
+        int count,
+        string namePrefix,
+        string estate,
+        int accredited = 1
+    )
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        string[] countries = ["France", "Germany", "Spain", "Italy", "Netherlands", "Belgium", "Poland", "Portugal"];
+        var models = Enumerable
+            .Range(1, count)
+            .Select(i =>
+            {
+                var country = countries[(i - 1) % countries.Length];
+                var siteId = firstSiteId + i;
+                return InYearChangeOrs(
+                    Ors(
+                        siteId,
+                        i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+                        $"{namePrefix} {i:D2} ({country})",
+                        $"{siteId} {estate}",
+                        country,
+                        i <= accredited ? accreditedFrom : null,
+                        []
+                    ),
+                    isEu: true,
+                    isOecd: true,
+                    coordinates: "50.0000, 5.0000",
+                    operationCodes: ["R3"],
+                    conditionsOfExport: true
+                );
+            })
+            .ToList();
+        models.ForEach(InterimSiteSync.SyncMirror);
+        return models;
+    }
+
+    // RA-600 (org 50042): two accredited ORSs to change and five registered ones to add, all complete, EU
+    // and OECD (so adding one needs no BES evidence), for one request with paid adds and free updates. Site ids
+    // 9042xx.
+    internal static List<OverseasSiteModel> InYearMixedOverseasSites(int year)
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        (int Id, string Name, string Country, string Coordinates, bool Accredited)[] sites =
+        [
+            (904201, "Antwerp Kunststof NV", "Belgium", "51.2194, 4.4025", true),
+            (904202, "Bremen Recycling GmbH", "Germany", "53.0793, 8.8017", true),
+            (904203, "Marseille Plastiques SAS", "France", "43.2965, 5.3698", false),
+            (904204, "Valencia Reciclaje SL", "Spain", "39.4699, -0.3763", false),
+            (904205, "Genova Riciclo Srl", "Italy", "44.4056, 8.9463", false),
+            (904206, "Aarhus Genbrug ApS", "Denmark", "56.1629, 10.2039", false),
+            (904207, "Dublin Polymer Recovery Ltd", "Ireland", "53.3498, -6.2603", false),
+        ];
+        var models = sites
+            .Select(
+                (s, i) =>
+                    InYearChangeOrs(
+                        Ors(
+                            s.Id,
+                            (i + 1).ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+                            s.Name,
+                            $"{s.Id} Quayside Estate",
+                            s.Country,
+                            s.Accredited ? accreditedFrom : null,
+                            []
+                        ),
+                        isEu: true,
+                        isOecd: true,
+                        coordinates: s.Coordinates,
+                        operationCodes: ["R3"],
+                        conditionsOfExport: true
+                    )
+            )
+            .ToList();
+        models.ForEach(InterimSiteSync.SyncMirror);
+        return models;
     }
 
     // The contact and waste details a registration holds, and only the given coordinates, R codes

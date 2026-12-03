@@ -247,7 +247,10 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         porto.GetProperty("repatriatedLoads").GetString().Should().Be("Returned to the UK.");
         porto.GetProperty("conditionsOfExport").GetBoolean().Should().BeTrue();
         porto.GetProperty("selected").GetBoolean().Should().BeFalse();
-        var interim = porto.GetProperty("interimSites").EnumerateArray().Should().ContainSingle().Subject;
+        // RA-676: a withdrawn interim site is listed too, so a withdrawn ORS still shows the ones it lost.
+        var interimSites = porto.GetProperty("interimSites").EnumerateArray().ToList();
+        interimSites.Select(i => i.GetProperty("siteName").GetString()).Should().Equal("Vigo Store", "Gone Store");
+        var interim = interimSites[0];
         interim.GetProperty("siteNumber").GetString().Should().Be("001");
         interim.GetProperty("siteName").GetString().Should().Be("Vigo Store");
         interim.GetProperty("country").GetString().Should().Be("Spain");

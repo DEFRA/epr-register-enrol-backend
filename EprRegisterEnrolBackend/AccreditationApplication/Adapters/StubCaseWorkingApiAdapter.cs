@@ -21,6 +21,8 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         [AccreditationChangeRequest.AddOverseasSiteChangeType] = "ORS",
         // RA-682: ORS updates share add-ORS's code, and so its reference series.
         [AccreditationChangeRequest.UpdateOverseasSiteChangeType] = "ORS",
+        // RA-676: ORS withdrawals share it too. The real code is declared by ManagementBe's own work item type (RA-813).
+        [AccreditationChangeRequest.WithdrawOverseasSiteChangeType] = "ORS",
     };
 
     // Stub only: ManagementBe owns the real sequences, one per change code per year for the
@@ -361,5 +363,19 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         }
 
         return material.Length <= 2 ? material : material[..2];
+    }
+
+    public Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
+        Guid workItemId,
+        CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    )
+    {
+        logger.LogInformation(
+            "Stub CaseWorkingApiAdapter: card payment {GovUkPayPaymentId} recorded for workItemId={WorkItemId}",
+            payment.GovUkPayPaymentId,
+            workItemId
+        );
+        return Task.FromResult(CardPaymentNoticeResult.Recorded);
     }
 }

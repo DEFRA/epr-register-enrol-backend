@@ -54,10 +54,12 @@ public static class NewOverseasSiteRules
     {
         var answers = item.Answers;
         static string? Required(string? sent, string? current) => sent is null ? current : sent.Trim();
-        static string? Optional(string? sent, string? current) =>
-            sent is null ? current
-            : string.IsNullOrWhiteSpace(sent) ? null
-            : sent.Trim();
+        static string? Optional(string? sent, string? current)
+        {
+            if (sent is null)
+                return current;
+            return string.IsNullOrWhiteSpace(sent) ? null : sent.Trim();
+        }
 
         answers.SiteName = Required(body.SiteName, answers.SiteName);
         item.SiteName = answers.SiteName ?? item.SiteName;

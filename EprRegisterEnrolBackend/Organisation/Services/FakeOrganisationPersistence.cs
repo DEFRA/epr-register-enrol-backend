@@ -727,6 +727,35 @@ public class FakeOrganisationPersistence
                     ["902501", "902502", "902503", "902504", "902505"]
                 )
             );
+            // RA-600: a mixed in-year change, paid adds and free updates in one request.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.InYearMixed,
+                    ["904201", "904202", "904203", "904204", "904205", "904206", "904207"]
+                )
+            );
+            // RA-600: more registered ORSs than a card payment can cover.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.OverCardLimit,
+                    [.. Enumerable.Range(904301, 17).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                )
+            );
+            // RA-600: registered ORSs to run the payment journeys again and again.
+            _store.Add(
+                DevExporterOrganisation(
+                    DevExporterOrg.PaymentJourneys,
+                    [.. Enumerable.Range(904401, 21).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                )
+            );
+            // RA-600: one org per manual payment test scenario.
+            foreach (var scenario in DevExporterOrg.PaymentScenarios)
+                _store.Add(
+                    DevExporterOrganisation(
+                        scenario.Org,
+                        [.. scenario.SiteIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+                    )
+                );
             // RA-765: the manage page's apply banner orgs. Any year's accreditation is served from here, so each
             // holds the years it was granted, which a new application is seeded from.
             foreach (var org in DevExporterOrg.Reapply)
@@ -805,7 +834,10 @@ public class FakeOrganisationPersistence
             WasteProcessingTypes = org.Reprocessor is null
                 ? [WasteProcessingTypeExporter]
                 : [WasteProcessingTypeExporter, WasteProcessingTypeReprocessor],
-            ReprocessingNations = [NationEngland],
+            ReprocessingNations = [org.NationName],
+            // RA-600: the agency scenarios name their regulator, as the perftest orgs do, for Case Management's
+            // nation filter. The English dev orgs never have, so they are left as they were.
+            SubmittedToRegulator = org.NationName == NationEngland ? null : org.RegulatorCode,
             CompanyDetails = new CompanyDetailsModel
             {
                 Name = org.Name,
