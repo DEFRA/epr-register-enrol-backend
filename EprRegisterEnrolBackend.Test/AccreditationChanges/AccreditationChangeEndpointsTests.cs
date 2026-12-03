@@ -1027,7 +1027,8 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
         var siteRequest = RequestIn(view, sites.RequestId);
         siteRequest.TryGetProperty("caseManagementReference", out _).Should().BeFalse();
-        siteRequest.GetProperty("submissionReference").ValueKind.Should().Be(JsonValueKind.Null);
+        // Seeded with only the single reference, as a request stored before RA-682 is: it is still shown.
+        siteRequest.GetProperty("submissionReference").GetString().Should().Be($"SUB-{GrantedOn:MMdd}");
         siteRequest.GetProperty("submittedBy").GetProperty("fullName").GetString().Should().Be("Jane Smith");
         siteRequest.GetProperty("submittedAt").GetDateTime().Should().Be(GrantedOn);
         siteRequest.GetProperty("tonnageBandUpgrade").ValueKind.Should().Be(JsonValueKind.Null);
