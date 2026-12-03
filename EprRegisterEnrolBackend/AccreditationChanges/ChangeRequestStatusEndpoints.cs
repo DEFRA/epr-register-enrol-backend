@@ -17,6 +17,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// is accredited from; without it the push is a 400 and nothing is written. RA-782: an update-ORS item takes effect from
 /// its approval date, which Case Management sends as <c>effectiveDate</c> (the UK date the update was determined). A
 /// push without one, from a Case Management that predates it, falls back to the UK date of <c>occurredAt</c>.
+/// RA-676: <c>approved</c> for a withdraw-ORS item must carry the <c>effectiveDate</c> the caseworker entered, which the
+/// site is withdrawn from, like an add.
 /// </summary>
 public static class ChangeRequestStatusEndpoints
 {
@@ -168,7 +170,8 @@ public static class ChangeRequestStatusEndpoints
         );
     }
 
-    // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-782: an
+    // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-676: a
+    // withdrawal is withdrawn from the date the caseworker entered, so it needs one too. RA-782: an
     // update falls back to occurredAt's date, so a Case Management that doesn't send one yet is still accepted.
     // Checked before the unit of work, so nothing is written.
     private static IResult? RejectMissingEffectiveDate(ILogger logger, AccreditationChangeRequest known, Push push)
@@ -183,15 +186,18 @@ public static class ChangeRequestStatusEndpoints
             push.WorkItemId,
             push.CorrelationId
         );
+        var withdrawal = known.Sites.Single(s => s.CaseManagementWorkItemId == push.WorkItemId).IsWithdrawal;
         return Results.Problem(
-            detail: "An approved push must name the effectiveDate the site is accredited from.",
+            detail: withdrawal
+                ? "An approved push must name the effectiveDate the site is withdrawn from."
+                : "An approved push must name the effectiveDate the site is accredited from.",
             statusCode: StatusCodes.Status400BadRequest
         );
     }
 
-    // An add is accredited from the date the caseworker entered. RA-782 AC6: an update from its approval date, the
+    // An add is accredited from, and a withdrawal withdrawn from, the date the caseworker entered. RA-782 AC6: an update from its approval date, the
     // effectiveDate Case Management sends (the UK date it was determined); without one, from an older Case Management,
-    // the UK date of occurredAt, when it confirmed the contact. RejectMissingEffectiveDate has made sure an add has one.
+    // the UK date of occurredAt, when it confirmed the contact. RejectMissingEffectiveDate has made sure an add or a withdrawal has one.
     private static ChangeRequestDecision Decision(StatusChangedFromCaseManagementRequest request)
     {
         var decidedAt =

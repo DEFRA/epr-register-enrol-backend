@@ -56,6 +56,18 @@ internal static class ChangeRequestGrant
                 cancellationToken
             );
 
+        // RA-676: a withdrawal is granted by ChangeRequestWithdrawGrant, from the date the caseworker entered.
+        if (item.IsWithdrawal)
+            return await ChangeRequestWithdrawGrant.ApplyAsync(
+                changeRequest,
+                item,
+                decision.ValidFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+
         // An add-ORS item is granted by accrediting its site; any other change type has no grant here.
         if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
             return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
@@ -83,8 +95,11 @@ internal static class ChangeRequestGrant
 
         if (!site.Selected)
         {
+            RestoreWithdrawnInterimSites(site, accreditedFrom);
             site.Selected = true;
             site.ValidFrom = validFrom;
+            // RA-676 Q9: an ORS added again after a withdrawal is accredited again, so it holds no end date.
+            site.ValidTo = null;
             ApplySuppliedAnswers(site, item.Answers);
             AddBesEvidence(site, item.BesEvidence);
             if (await applications.UpdateAsync(application, session) is null)
@@ -108,6 +123,23 @@ internal static class ChangeRequestGrant
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// RA-676 AC05: an ORS added again after a withdrawal gets back the interim sites the withdrawal took, under their
+    /// own numbers: those the withdrawal recorded as taking (<see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>).
+    /// One an update withdrew stays withdrawn, whatever date it was withdrawn on.
+    /// </summary>
+    internal static void RestoreWithdrawnInterimSites(OverseasSiteModel site, DateTime at)
+    {
+        if (!ChangeRequestRules.IsWithdrawn(site))
+            return;
+
+        InterimSiteSync.Normalise(site);
+        foreach (var interim in InterimSiteSync.All(site).Where(i => site.WithdrawnInterimSiteIds.Contains(i.SiteId)).ToList())
+            InterimSiteStatusHistory.Restore(interim, at);
+        site.WithdrawnInterimSiteIds = [];
+        InterimSiteSync.SyncMirror(site);
     }
 
     /// <summary>
@@ -276,6 +308,14 @@ internal static class ChangeRequestGrant
         // The ORS's first approved date is when it was first approved ever, so one it already has stays. It is not what
         // the site is served as validFrom: that is the Accreditation entry's, below (3bb.43).
         ApplySuppliedAnswers(ors, answers, site);
+        // RA-676 AC05: the interim sites the legacy grant restored are active again in the model, under their own
+        // numbers. Only the ones the model still holds as withdrawn, so a replay changes nothing.
+        foreach (
+            var interim in InterimSiteSync
+                .Active(site)
+                .Where(i => LegacySiteMapper.FindInterim(ors, i.SiteNumber) is { Status: InterimSiteStatus.Withdrawn })
+        )
+            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Active);
         if (ors.FirstApprovedAt is null)
             ors.RecordFirstApproval(accreditedFrom, FirstApprovalSource.ChangeRequest);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);

@@ -100,7 +100,7 @@ public class HttpCaseWorkingApiAdapter(
 
     // RA-492: an in-year change request. Only called when FeatureFlags:InYearChangesEnabled is on, and
     // ManagementBe must register each work-item type the request holds (add-overseas-site, RA-682's
-    // update-overseas-site) before that flag is switched on.
+    // update-overseas-site, RA-676's withdraw-overseas-site) before that flag is switched on.
     // RA-739: ManagementBe splits a submission into one work item per site, in one transaction, and answers
     // { submissionReference, workItems: [{ siteId, id, applicationReference }] }: each site's in-year change reference
     // (format: see "Application reference" in ManagementBe's docs/work-items.md) and the SUB reference they share.
@@ -260,12 +260,17 @@ public class HttpCaseWorkingApiAdapter(
 
     /// <summary>
     /// RA-767: the submission's work item type. A request holding any add is an add-ORS submission; one holding only
-    /// updates is an update-ORS submission. Each site names its own type in the payload.
+    /// updates (or withdrawals with updates) is an update-ORS submission. RA-676: one holding only withdrawals is a
+    /// withdraw-ORS submission. Each site names its own type in the payload.
     /// </summary>
-    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
-        changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable)
-            ? AccreditationChangeRequest.AddOverseasSiteChangeType
+    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest)
+    {
+        if (changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable))
+            return AccreditationChangeRequest.AddOverseasSiteChangeType;
+        return changeRequest.Sites.TrueForAll(site => site.IsWithdrawal)
+            ? AccreditationChangeRequest.WithdrawOverseasSiteChangeType
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+    }
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
@@ -310,6 +315,26 @@ public class HttpCaseWorkingApiAdapter(
     )
     {
         var ors = ChangeRequestRules.FindSite(accreditation, site.SiteId);
+        // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
+        // evidence or charge (ChargePence is 0, as for every item that isn't an add). RA-681: it sends the ORS's
+        // selected flag, as adds and updates do; only an approved ORS can be withdrawn, so it is true.
+        if (site.IsWithdrawal)
+        {
+            var withdrawn =
+                ors
+                ?? throw new InvalidOperationException(
+                    $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
+                );
+            return CaseManagementSiteFrom(withdrawn) with
+            {
+                TypeId = site.ChangeType,
+                SiteId = site.SiteId,
+                OrsId = site.OrsId,
+                SiteName = site.SiteName,
+                ChargePence = site.ChargePence ?? 0,
+                Selected = withdrawn.Selected,
+            };
+        }
         // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its
         // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
         // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
@@ -1238,12 +1263,13 @@ public class HttpCaseWorkingApiAdapter(
 
     // Serialised in declaration order, which re-accreditation's payload has always had; nulls are dropped by
     // JsonOptions, so a field one case type leaves unset is not sent at all.
+    // Selected is sent for every case type that has one: re-accreditation, and adds, updates and withdrawals of an ORS
+    // (RA-681: on an ORS update it sets Case Management's "approved"/"registered" label).
     // Re-accreditation only: IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
-    // All of them: Selected (RA-681: on an ORS update it sets Case Management's "approved"/"registered" label).
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
     private sealed record CaseManagementSite
     {
-        // RA-767: a change request site's own work item type (add-overseas-site or update-overseas-site). Absent for
+        // RA-767: a change request site's own work item type (add-, update- or withdraw-overseas-site). Absent for
         // re-accreditation.
         public string? TypeId { get; init; }
         public required int SiteId { get; init; }

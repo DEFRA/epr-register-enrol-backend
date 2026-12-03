@@ -41,7 +41,7 @@ after the migration (domain model design, decision D3).
 | `formSubmissionTime` | Application data. |
 | `businessPlan`, `prnIssuance.prnIncomeBusinessPlan` | Commercially sensitive. Not available through this API at all. |
 | Overseas site `code1`, `code2`, `code3` | Duplicates of `operationCodes`. |
-| Overseas site `isNewSite`, `selected`, `registeredNowAccredited` | Application-time flags. The application holds every registered site, with `selected` marking those chosen for accreditation. The accreditation routes return only the chosen ones, so they do not need the flag. Getting a registration returns every site with `selected`. |
+| Overseas site `isNewSite`, `selected`, `registeredNowAccredited` | Application-time flags. The application holds every registered site, with `selected` marking those chosen for accreditation. The accreditation routes return only the chosen ones, so they do not need the flag. Getting a registration returns every site with `selected`. RA-676: an ORS withdrawn from the accreditation is no longer selected, so the accreditation routes stop returning it; the rule is unchanged. |
 | Interim site `isNewSite` | Application-time flag. |
 | Interim-site endpoints, `interimSiteIds` | Interim sites are returned inside their overseas site (`interimSites[]`). |
 | `material` filter on search | Search is by year only. |

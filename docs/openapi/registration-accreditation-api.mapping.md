@@ -269,7 +269,7 @@ Mongo paths below are relative to `overseasSites.sites[].`.
 | `repatriatedLoads`, `conditionsOfExport`, `isEu`, `isOecd` | same | same | |
 | `interimSiteIds[]` | `InterimSites` | `interimSites[].siteId` | **derived**: sites where `removedAt` is absent |
 | `validFrom` | `ValidFrom` | `validFrom` | accredited variant only; raw ISO string |
-| `selected` | `Selected` | `selected` | accredited variant only |
+| `selected` | `Selected` | `selected` | accredited variant only. RA-676: a withdrawn ORS has `Selected` false and is no longer served |
 | `registeredNowAccredited`, `isNewSite` | same | same | accredited variant only |
 | `besEvidence.doYouWantToUploadMoreEvidence` | `BesEvidence.DoYouWantToUploadMoreEvidence` | `besEvidence.doYouWantToUploadMoreEvidence` | accredited variant only |
 | `besEvidence.besEvidenceUploads[]` | `BesEvidence.BesEvidenceUploads` | `besEvidence.besEvidenceUploads` | `fileId`, `filename`, `contentType`, `scanStatus` (string here), `besEvidenceValidFromDate`, `besEvidenceExpiryDate`, `uploadedAt`, `uploadedBy` |
