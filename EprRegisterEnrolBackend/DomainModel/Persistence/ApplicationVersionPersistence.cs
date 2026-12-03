@@ -23,6 +23,7 @@ public class ApplicationVersionPersistence(
     )
     {
         var indexes = VersionedIndexes.Identity<ApplicationEntity>();
+        indexes.Add(VersionedIndexes.NewestFirst<ApplicationEntity>());
         indexes.Add(
             VersionedIndexes.ForeignKeyAsOf(
                 "registrationId_asof",

@@ -23,6 +23,7 @@ public class AccreditationPersistence(
     )
     {
         var indexes = VersionedIndexes.Identity<AccreditationEntity>();
+        indexes.Add(VersionedIndexes.NewestFirst<AccreditationEntity>());
         indexes.Add(
             VersionedIndexes.ForeignKeyAsOf(
                 "registrationId_asof",

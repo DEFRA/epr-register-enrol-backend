@@ -406,7 +406,7 @@ public sealed class ModelBackedApplicationPersistence(
             .Where(a =>
                 a.MaterialType == materialType
                 && a.Year == year
-                && a.ApplicationStatus != ApplicationStatus.Withdrawn
+                && a.ApplicationStatus.IsLive()
             )
             .OrderByDescending(a => a.CreatedAt)
             .ThenByDescending(a => a.Id)
@@ -794,19 +794,6 @@ public sealed class ModelBackedApplicationPersistence(
             )
             .OrderBy(a => a.Id)
             .ToList();
-    }
-
-    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByYearAsync(
-        int year,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var results = await ProjectCurrentAsync(
-            Builders<ApplicationEntity>.Filter.Empty,
-            null,
-            cancellationToken
-        );
-        return results.Where(a => a.Year == year).OrderBy(a => a.Id).ToList();
     }
 
     public async Task<AccreditationApplicationModel?> UpdateAsync(

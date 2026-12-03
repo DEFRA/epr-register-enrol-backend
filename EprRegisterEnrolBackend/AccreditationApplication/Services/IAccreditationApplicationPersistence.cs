@@ -23,8 +23,8 @@ public interface IAccreditationApplicationPersistence
 
     /// <summary>
     /// RA-516: server-side equivalent of "GetByOrganisationAsync then filter by
-    /// RegistrationId/MaterialType/Year, exclude Withdrawn, take the newest" - used by Seed's
-    /// idempotency check. Returns null when nothing matches.
+    /// RegistrationId/MaterialType/Year, exclude Withdrawn and Rejected (RA-765), take the newest" -
+    /// used by Seed's idempotency check. Returns null when nothing matches.
     /// </summary>
     Task<AccreditationApplicationModel?> GetLiveByRegistrationAsync(
         string organisationId,
@@ -195,9 +195,9 @@ public interface IAccreditationApplicationPersistence
     );
 
     /// <summary>
-    /// RA-691: every application currently holding <paramref name="accreditationReference"/> as
-    /// its AccreditationReference. A list, not a single result: nothing enforces uniqueness on
-    /// that field, and AccreditationReferenceCorrectionMigration must be able to see (and refuse
+    /// Every application currently holding <paramref name="accreditationReference"/> as its
+    /// AccreditationReference. A list, not a single result: nothing enforces uniqueness on that
+    /// field, and AccreditationNumberCorrectionMigration (RA-785) must be able to see (and refuse
     /// to act on) a value held by more than one record.
     /// </summary>
     Task<IReadOnlyList<AccreditationApplicationModel>> GetByAccreditationReferenceAsync(
@@ -213,16 +213,6 @@ public interface IAccreditationApplicationPersistence
     /// </summary>
     Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAndYearAsync(
         int orgId,
-        int year,
-        CancellationToken cancellationToken = default
-    );
-
-    /// <summary>
-    /// RA-784: every application applying for <paramref name="year"/>, whatever its status, oldest first. Used by
-    /// LastYearsAccreditationBackfillMigration to check each one against the 2026 public register.
-    /// RA-784 one-off; removed with LastYearsAccreditationBackfillMigration - do not use elsewhere.
-    /// </summary>
-    Task<IReadOnlyList<AccreditationApplicationModel>> GetByYearAsync(
         int year,
         CancellationToken cancellationToken = default
     );

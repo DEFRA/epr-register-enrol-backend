@@ -168,7 +168,8 @@ Points that are easy to miss:
   tests and `test/api/validation.test.js` in `epr-register-enrol-fe-tests`.
 - **Derived fields.** `latestStatus` and `statusTimeline` are both worked out from `statusHistory`
   (`StatusHistoryBuilder`, `StatusTimelineBuilder`) and must agree. They share one ordering rule,
-  `InPrecedenceOrder`: change it there. A new record with a `statusHistory` needs both.
+  `InPrecedenceOrder`: change it there. A new record with a `statusHistory` needs both. Search items have the
+  accreditation's `statusTimeline` without its history.
 - **Code shared outside `/v1`.** Case management's accreditation summary uses the mapper's site order
   (`OrderedAccreditedSites`), exporter rule (`IsExporter`) and blank-value rule (`Blank`). Changing them changes
   that endpoint too.

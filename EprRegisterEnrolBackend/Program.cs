@@ -143,9 +143,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     if (builder.Configuration.GetValue<bool>(FeatureFlags.InYearChangesEnabledKey))
     {
         builder.Services.AddSingleton<IChangeRequestPersistence, ChangeRequestPersistence>();
-        builder.Services.Configure<AccreditationChangesConfig>(
-            builder.Configuration.GetSection(AccreditationChangesConfig.SectionName)
-        );
         // RA-697: one-off backfill of the item id and status of change requests stored before RA-697.
         // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
         builder.Services.Configure<ChangeRequestItemBackfillOptions>(
@@ -211,12 +208,13 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     // path) rather than on whichever request first resolves the singleton.
     builder.Services.AddHostedService<MongoIndexInitializerService>();
 
-    // RA-691: one-off correction of three incorrectly generated accreditation references.
-    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<AccreditationReferenceCorrectionOptions>(
-        builder.Configuration.GetSection(AccreditationReferenceCorrectionOptions.SectionName)
+    // RA-785: corrects one accreditation number (issued wrongly, or changed at the regulator's
+    // request), given in config, so a correction needs no release. Off by default; Mode DryRun
+    // logs and writes nothing - see the class comment.
+    builder.Services.Configure<AccreditationNumberCorrectionOptions>(
+        builder.Configuration.GetSection(AccreditationNumberCorrectionOptions.SectionName)
     );
-    builder.Services.AddHostedService<AccreditationReferenceCorrectionMigration>();
+    builder.Services.AddHostedService<AccreditationNumberCorrectionMigration>();
 
     // RA-764: one-off rename of organisation 500069 on its 2027 accreditation data.
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
@@ -224,14 +222,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         builder.Configuration.GetSection(OrganisationNameCorrectionOptions.SectionName)
     );
     builder.Services.AddHostedService<OrganisationNameCorrectionMigration>();
-
-    // RA-784: one-off backfill of last year's accreditation number onto 2027 applications that don't
-    // hold one, from the 2026 public register. It never replaces a number already held.
-    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<LastYearsAccreditationBackfillOptions>(
-        builder.Configuration.GetSection(LastYearsAccreditationBackfillOptions.SectionName)
-    );
-    builder.Services.AddHostedService<LastYearsAccreditationBackfillMigration>();
 
     // RA-788: one-off find-and-delete of duplicate draft accreditation applications (INC2560371).
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
@@ -396,7 +386,7 @@ static void ConfigureDevelopmentServices(WebApplicationBuilder builder)
         builder.Services.AddHostedService<DevRegistrationSeedService>();
     }
 
-    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697 and 50025 for RA-682). Also seedable on their own,
+    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and 50026 to 50029 for RA-765). Also seedable on their own,
     // for the fe-tests stack, whose other specs must not see the Delta Green data above. The same check
     // decides whether the stub ReEx registry has the orgs (see ReExApiAdapterRegistration).
     if (DevExporterAccreditationSeedService.IsEnabled(builder.Configuration, builder.Environment))

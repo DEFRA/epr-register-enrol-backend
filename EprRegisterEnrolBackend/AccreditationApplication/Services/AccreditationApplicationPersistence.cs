@@ -107,9 +107,9 @@ public class AccreditationApplicationPersistence(
             ),
             Builders<AccreditationApplicationModel>.Filter.Eq(a => a.MaterialType, materialType),
             Builders<AccreditationApplicationModel>.Filter.Eq(a => a.Year, year),
-            Builders<AccreditationApplicationModel>.Filter.Ne(
+            Builders<AccreditationApplicationModel>.Filter.Nin(
                 a => a.ApplicationStatus,
-                ApplicationStatus.Withdrawn
+                ApplicationStatusExtensions.NotLive
             )
         );
 
@@ -678,15 +678,6 @@ public class AccreditationApplicationPersistence(
     ) =>
         await Collection
             .Find(a => a.OrgId == orgId && a.Year == year)
-            .SortBy(a => a.Id)
-            .ToListAsync(cancellationToken);
-
-    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByYearAsync(
-        int year,
-        CancellationToken cancellationToken = default
-    ) =>
-        await Collection
-            .Find(a => a.Year == year)
             .SortBy(a => a.Id)
             .ToListAsync(cancellationToken);
 

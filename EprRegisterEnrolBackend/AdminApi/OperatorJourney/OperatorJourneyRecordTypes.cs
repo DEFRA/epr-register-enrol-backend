@@ -427,6 +427,7 @@ internal sealed class OrganisationRecordType : OperatorJourneyRecordType<Organis
     // Organisations are not versioned: every one is searched.
     protected override FilterDefinition<OrganisationEntity> Scope => Filter.Empty;
 
+    // The organisations' updatedAt_id index holds this order.
     protected override SortDefinition<OrganisationEntity> Order =>
         Builders<OrganisationEntity>.Sort.Descending(o => o.UpdatedAt).Descending(o => o.Id);
 

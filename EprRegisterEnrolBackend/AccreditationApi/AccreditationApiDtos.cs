@@ -46,13 +46,21 @@ public record AccreditationSummaryDto
 }
 
 /// <summary>
-/// A search result item (RA-802): the summary plus, for an exporter, the same <c>overseasSites</c>
-/// the single-accreditation response carries, so paging through search once gives every
-/// accreditation with its sites. Reprocessor items leave the property out. Only search uses it:
-/// the summary itself is unchanged.
+/// A search result item: the summary plus the accreditation's <c>statusTimeline</c> (RA-831) and,
+/// for an exporter, its <c>overseasSites</c> (RA-802), both as on the single-accreditation response,
+/// so paging through search once gives every accreditation with its status on any date and its
+/// sites. Reprocessor items leave <c>overseasSites</c> out. Only search uses it: the summary itself
+/// is unchanged.
 /// </summary>
 public sealed record AccreditationSearchItemDto : AccreditationSummaryDto
 {
+    /// <summary>
+    /// The accreditation's status history as periods that don't overlap, as on
+    /// <see cref="AccreditationDto"/>: use it for the status on a date. The history itself is not
+    /// sent by search.
+    /// </summary>
+    public required IReadOnlyList<StatusTimelinePeriodDto> StatusTimeline { get; init; }
+
     /// <summary>
     /// Exporters only, ordered by ORS id, as on <see cref="AccreditationDto"/>; <c>[]</c> when an
     /// exporter has no selected sites. For a reprocessor the property is left out.

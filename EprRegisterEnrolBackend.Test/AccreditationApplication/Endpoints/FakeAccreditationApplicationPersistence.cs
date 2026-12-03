@@ -143,7 +143,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
                 && a.RegistrationId == registrationId
                 && a.MaterialType == materialType
                 && a.Year == year
-                && a.ApplicationStatus != ApplicationStatus.Withdrawn
+                && a.ApplicationStatus.IsLive()
             )
             .NewestFirst()
             .FirstOrDefault();
@@ -390,14 +390,6 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
     ) =>
         Task.FromResult<IReadOnlyList<AccreditationApplicationModel>>(
             _store.Where(a => a.OrgId == orgId && a.Year == year).Select(ShallowCopy).ToList()
-        );
-
-    public Task<IReadOnlyList<AccreditationApplicationModel>> GetByYearAsync(
-        int year,
-        CancellationToken cancellationToken = default
-    ) =>
-        Task.FromResult<IReadOnlyList<AccreditationApplicationModel>>(
-            _store.Where(a => a.Year == year).Select(ShallowCopy).ToList()
         );
 
     public Task<IReadOnlyList<AccreditationApplicationModel>> GetCreatedBeforeWithOverseasSitesAsync(
