@@ -672,7 +672,7 @@ has `isCurrent: true` (§4). Organisation is **not** versioned (Q1).
 - `siteId`: the existing per-application int, kept so `{siteId}` routes still resolve
 - `overseasSiteId`
 - `selected`, `isNewSite`, `registeredNowAccredited`
-- `validTo`, `validFrom` (RA-676): set while the ORS is withdrawn from the accreditation. `validTo` is the effective date of the withdrawal; `validFrom` is the date it was accredited from, kept here because the withdrawal removes the Accreditation's entry that held it. Both are retained (AC07); `validTo` is cleared when the ORS is added again
+- `validTo`, `validFrom` (RA-676): set while the ORS is withdrawn from the accreditation. `validTo` is the effective date of the withdrawal; `validFrom` is the date it was accredited from, kept here because the withdrawal removes the Accreditation's entry that held it. Both are retained (AC07); both are cleared when the ORS is added again, and `validFrom` is then served from the new Accreditation entry (the legacy mapper sets it only while the ORS is withdrawn)
 - `proposedChanges`: an overlay of ORS fields edited in this application
 - `previousSites`: the undo stack
 - `besEvidence{uploads[], doYouWantToUploadMoreEvidence}`
