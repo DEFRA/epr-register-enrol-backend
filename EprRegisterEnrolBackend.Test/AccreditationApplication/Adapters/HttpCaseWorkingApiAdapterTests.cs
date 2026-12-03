@@ -2583,7 +2583,8 @@ public class HttpCaseWorkingApiAdapterTests
         payload.ContainsKey("accreditationApplicationId").Should().BeFalse();
         payload.ContainsKey("accreditationReference").Should().BeFalse();
         var site = payload["sites"]![0]!.AsObject();
-        site.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        site.ContainsKey("accreditationApplicationId").Should().BeTrue();
+        site["accreditationApplicationId"].Should().BeNull();
         site["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
         site["orsId"]!.GetValue<string>().Should().Be("007");
     }
@@ -2644,7 +2645,8 @@ public class HttpCaseWorkingApiAdapterTests
         site["siteId"]!.GetValue<int>().Should().Be(-1);
         site["orsId"]!.GetValue<string>().Should().Be("016");
         site["selected"]!.GetValue<bool>().Should().BeFalse();
-        site.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        site.ContainsKey("accreditationApplicationId").Should().BeTrue();
+        site["accreditationApplicationId"].Should().BeNull();
         site["chargePence"]!.GetValue<int>().Should().Be(0);
         site["siteName"]!.GetValue<string>().Should().Be("Lisbon Plastics");
         site["siteAddress"]!.GetValue<string>().Should().Be("1 Rua Nova, Lisbon, Portugal");
@@ -2662,7 +2664,9 @@ public class HttpCaseWorkingApiAdapterTests
     }
 
     // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and
-    // the new ORS with none; the request holds a charged add, so it is an add-ORS submission.
+    // the new ORS with an explicit null, since Case Management reads a missing key as the request's own. The request's
+    // id is still sent at the top, for a Case Management that reads only that. The request holds a charged add, so it
+    // is an add-ORS submission.
     [Fact]
     public async Task SubmitChangeRequestAsync_Mixed_SendsEachSiteWithItsOwnAccreditationApplicationId()
     {
@@ -2679,12 +2683,14 @@ public class HttpCaseWorkingApiAdapterTests
 
         var body = JsonNode.Parse(handler.CapturedRequestBody!)!;
         body["typeId"]!.GetValue<string>().Should().Be("add-overseas-site");
+        body["payload"]!["accreditationApplicationId"]!.GetValue<string>().Should().Be(accreditation.ApplicationId);
         var sites = body["payload"]!["sites"]!.AsArray().Select(s => s!.AsObject()).ToList();
+        sites.Should().OnlyContain(s => s.ContainsKey("accreditationApplicationId"));
         sites.Select(s => (
                 s["typeId"]!.GetValue<string>(),
                 s["orsId"]!.GetValue<string>(),
                 s["selected"]!.GetValue<bool>(),
-                s.ContainsKey("accreditationApplicationId") ? s["accreditationApplicationId"]!.GetValue<string>() : null
+                s["accreditationApplicationId"]?.GetValue<string>()
             ))
             .Should()
             .Equal(

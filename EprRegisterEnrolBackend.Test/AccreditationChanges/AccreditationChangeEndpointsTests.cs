@@ -1905,7 +1905,8 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
     }
 
     // RA-659: a request may mix accreditation and registration-only items, so the accreditation application id is
-    // each site's own, stored on the item and sent with it. The request's identity, operatorRequestId, is unchanged.
+    // each site's own, stored on the item and sent with it. The request's identity, operatorRequestId, is unchanged, and
+    // its accreditation application is still sent at the top for a Case Management that reads only that.
     [Fact]
     public async Task Submit_SendsEachSitesOwnAccreditationApplicationId_AndTheRequestIdAsOperatorRequestId()
     {
@@ -1917,7 +1918,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
         stored.Sites.Should().OnlyContain(s => s.AccreditationApplicationId == AppId);
         var payload = _managementBe.Requests.Single()["payload"]!.AsObject();
         payload["operatorRequestId"]!.GetValue<string>().Should().Be(stored.RequestId);
-        payload.ContainsKey("accreditationApplicationId").Should().BeFalse();
+        payload["accreditationApplicationId"]!.GetValue<string>().Should().Be(AppId);
         payload["sites"]!.AsArray()
             .Select(s => s!["accreditationApplicationId"]!.GetValue<string>())
             .Should()

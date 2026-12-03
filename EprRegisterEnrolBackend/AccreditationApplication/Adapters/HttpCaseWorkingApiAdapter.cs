@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -278,8 +279,9 @@ public class HttpCaseWorkingApiAdapter(
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
     // RA-659: the applicant's details come from the request's accreditation, or its registration when it holds none.
-    // A request may mix accreditation and registration-only items, so the accreditation application id is each
-    // site's own, not the request's.
+    // A request may mix accreditation and registration-only items, so each site names its own accreditation
+    // application. The request's is still sent at the top when it has one: Case Management before RA-659 reads only
+    // that, so either service can deploy first.
     internal static object BuildChangeRequestPayload(
         AccreditationChangeRequest changeRequest,
         ChangeRequestApplicant applicant,
@@ -291,6 +293,7 @@ public class HttpCaseWorkingApiAdapter(
         {
             operatorRequestId = changeRequest.RequestId,
             operatorOrganisationId = changeRequest.OrganisationId,
+            accreditationApplicationId = changeRequest.ApplicationId,
             organisationName = applicant.OrganisationName,
             registrationId = changeRequest.RegistrationId,
             registrationReference = applicant.RegistrationReference,
@@ -310,12 +313,10 @@ public class HttpCaseWorkingApiAdapter(
             // RA-739: each site in re-accreditation's shape, with the values in force for this request (the
             // operator's answer where the ORS had none), the request's own BES evidence and the site's own charge.
             // RA-767: each site names its own work item type.
-            sites = sites.Select(site =>
-                SiteForCaseManagement(applicant.Accreditation, site) with
-                {
-                    AccreditationApplicationId = changeRequest.AccreditationApplicationIdOf(site),
-                }
-            ),
+            sites = sites.Select(site => new ChangeRequestCaseManagementSite(
+                SiteForCaseManagement(applicant.Accreditation, site),
+                changeRequest.AccreditationApplicationIdOf(site)
+            )),
         };
     }
 
@@ -1309,15 +1310,11 @@ public class HttpCaseWorkingApiAdapter(
     // (RA-681: on an ORS update it sets Case Management's "approved"/"registered" label).
     // Re-accreditation only: IsNewSite, RegisteredNowAccredited and the InterimSite mirror.
     // Add-ORS only: SuppliedFields and ChargePence (the site's own charge).
-    private sealed record CaseManagementSite
+    private record CaseManagementSite
     {
         // RA-767: a change request site's own work item type (add-, update- or withdraw-overseas-site). Absent for
         // re-accreditation.
         public string? TypeId { get; init; }
-
-        // RA-659: the accreditation application a change request site's item belongs to. Absent for a registration-only
-        // item, and for re-accreditation, whose work item names its application at the top.
-        public string? AccreditationApplicationId { get; init; }
 
         public required int SiteId { get; init; }
         public bool? Selected { get; init; }
@@ -1360,6 +1357,20 @@ public class HttpCaseWorkingApiAdapter(
 
         // RA-682 AC02: the BES evidence files an update adds to the ORS's own (BesEvidence). Absent when it adds none.
         public object? AddedBesEvidence { get; init; }
+    }
+
+    // RA-659: a change request site names the accreditation application its item belongs to, null for a
+    // registration-only item. The key is always sent: Case Management reads a missing one as "the work item's own",
+    // which would put a registration-only item under the request's accreditation. Re-accreditation sends none, its
+    // work item naming its application at the top.
+    private sealed record ChangeRequestCaseManagementSite : CaseManagementSite
+    {
+        [SetsRequiredMembers]
+        public ChangeRequestCaseManagementSite(CaseManagementSite site, string? accreditationApplicationId)
+            : base(site) => AccreditationApplicationId = accreditationApplicationId;
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public string? AccreditationApplicationId { get; init; }
     }
 
     // Shared by BuildPayload and BuildSectionsPayload, as above.
