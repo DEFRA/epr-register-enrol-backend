@@ -158,13 +158,15 @@ public class AccreditationChangeRequest
     }
 
     /// <summary>
-    /// RA-659: whether items of this type belong to an accreditation: adding a registered ORS to it, updating an
-    /// approved ORS and a tonnage band upgrade. Any other type (a new registered ORS) belongs to the registration only.
+    /// RA-659: whether items of this type belong to an accreditation: adding a registered ORS to it, updating or
+    /// withdrawing (RA-676) an approved ORS, and a tonnage band upgrade. Any other type (a new registered ORS) belongs
+    /// to the registration only.
     /// </summary>
     public static bool IsAccreditationChangeType(string changeType) =>
         changeType
             is AddOverseasSiteChangeType
                 or UpdateOverseasSiteChangeType
+                or WithdrawOverseasSiteChangeType
                 or UpgradeTonnageBandChangeType;
 
     /// <summary>
