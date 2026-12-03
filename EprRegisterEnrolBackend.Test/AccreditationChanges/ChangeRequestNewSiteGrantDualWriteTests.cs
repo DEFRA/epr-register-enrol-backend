@@ -16,6 +16,7 @@ using EprRegisterEnrolBackend.Test.TestSupport;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
@@ -62,6 +63,8 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                 ["DomainModel:ExpandEnabled"] = "true",
                 ["DomainModel:DualWrite"] = "true",
                 [FeatureFlags.InYearChangesEnabledKey] = "true",
+                // On as on the test environments; it changes nothing while a 2026 accreditation exists.
+                [FeatureFlags.InYearChanges2027FallbackEnabledKey] = "true",
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>
@@ -106,10 +109,11 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                 cancellationToken: Ct
             );
 
-    // An accredited operator's current-year accreditation, with one approved and one registered ORS, migrated into
-    // the model as any earlier write would.
-    private async Task<AccreditationApplicationModel> AccreditationAsync()
+    // An accredited operator's accreditation (by default the grant year's), with one approved and one registered ORS,
+    // migrated into the model as any earlier write would.
+    private async Task<AccreditationApplicationModel> AccreditationAsync(int year = 2026)
     {
+        var suffix = year % 100;
         var created = (
             await Applications.CreateAsync(
                 new AccreditationApplicationModel
@@ -122,10 +126,10 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                     WasteProcessingType = "exporter",
                     Nation = Nation.England,
                     MaterialType = MaterialType.Plastic,
-                    Year = 2026,
+                    Year = year,
                     ApplicationStatus = ApplicationStatus.Approved,
-                    RegistrationReference = "R26EX0500110001PL",
-                    AccreditationReference = "A26EX0500110001PL",
+                    RegistrationReference = $"R{suffix}EX0500110001PL",
+                    AccreditationReference = $"A{suffix}EX0500110001PL",
                     OverseasSites = new AccreditationApplicationOverseasSites
                     {
                         Sites = [Site(1, "001", selected: true), Site(2, "002", selected: false)],
@@ -337,6 +341,66 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
         Assert.False(entry.Selected);
         Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // TEMPORARY, with the 2027 fallback (delete in January 2027): test environments have no 2026 accreditations, so
+    // the /manage pages show the Approved 2027 one, and a 2026 grant adds the site to that one.
+    [Fact]
+    public async Task Approved_In2026_With2027FallbackAndNo2026Accreditation_AddsTheSiteToThe2027One()
+    {
+        var application2027 = await AccreditationAsync(2027);
+        await SubmittedNewSiteAsync();
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sites = await LegacySitesAsync(application2027);
+        Assert.Equal(["001", "002", NewOrsId], sites.Select(s => s.OrsId));
+        Assert.False(sites.Single(s => s.OrsId == NewOrsId).Selected);
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    [Fact]
+    public async Task Approved_In2026_With2027Fallback_PrefersThe2026Accreditation()
+    {
+        var application2026 = await AccreditationAsync(2026);
+        var application2027 = await AccreditationAsync(2027);
+        await SubmittedNewSiteAsync();
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(NewOrsId, (await LegacySitesAsync(application2026)).Select(s => s.OrsId));
+        Assert.DoesNotContain(NewOrsId, (await LegacySitesAsync(application2027)).Select(s => s.OrsId));
+    }
+
+    [Fact]
+    public async Task GrantAccreditation_In2026WithoutThe2027Fallback_IgnoresThe2027Accreditation()
+    {
+        await AccreditationAsync(2027);
+        var fallbackOff = new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { [FeatureFlags.InYearChanges2027FallbackEnabledKey] = "false" }
+            )
+            .Build();
+        var changeRequest = new AccreditationChangeRequest
+        {
+            OrganisationId = OrganisationId,
+            RegistrationId = ReExRegistrationId,
+            MaterialType = MaterialType.Plastic,
+            Year = 2026,
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+        };
+
+        var found = await ChangeRequestNewSiteGrant.AccreditationAsync(
+            Applications,
+            fallbackOff,
+            changeRequest,
+            ValidFrom,
+            session: null
+        );
+
+        Assert.Null(found);
     }
 
     // AC: an approval without a date is still rejected, and nothing is written.

@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
@@ -28,13 +29,20 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </remarks>
 internal static class ChangeRequestNewSiteGrant
 {
+    // TEMPORARY, with FeatureFlags.InYearChanges2027FallbackEnabledKey: delete with the flag in January 2027.
+    private const int FallbackFromYear = 2026;
+    private const int FallbackToYear = 2027;
+
     /// <summary>
     /// The registration's current Approved accreditation application for the grant's year, which the site is also
-    /// added to in legacy; null for a registration-only operator. The status push resolves it before the unit of work,
-    /// so the unit of work migrates and syncs it, and the grant reads it again in the session.
+    /// added to in legacy; null for a registration-only operator. It is the one the operator's /manage pages show, so
+    /// with the temporary 2027 fallback on, a 2026 grant with no Approved 2026 accreditation uses the 2027 one. The
+    /// status push resolves it before the unit of work, so the unit of work migrates and syncs it, and the grant reads
+    /// it again in the session.
     /// </summary>
     public static async Task<AccreditationApplicationModel?> AccreditationAsync(
         IAccreditationApplicationPersistence applications,
+        IConfiguration configuration,
         AccreditationChangeRequest changeRequest,
         DateTime validFrom,
         IClientSessionHandle? session
@@ -42,14 +50,25 @@ internal static class ChangeRequestNewSiteGrant
     {
         if (changeRequest.RegistrationId is not { } registrationId)
             return null;
-        var live = await applications.GetLiveByRegistrationAsync(
-            changeRequest.OrganisationId,
-            registrationId,
-            changeRequest.MaterialType,
-            validFrom.Year,
-            session
-        );
-        return live is { ApplicationStatus: ApplicationStatus.Approved } ? live : null;
+        async Task<AccreditationApplicationModel?> ApprovedForAsync(int year)
+        {
+            var live = await applications.GetLiveByRegistrationAsync(
+                changeRequest.OrganisationId,
+                registrationId,
+                changeRequest.MaterialType,
+                year,
+                session
+            );
+            return live is { ApplicationStatus: ApplicationStatus.Approved } ? live : null;
+        }
+        var approved = await ApprovedForAsync(validFrom.Year);
+        if (
+            approved is null
+            && validFrom.Year == FallbackFromYear
+            && configuration.GetValue<bool>(FeatureFlags.InYearChanges2027FallbackEnabledKey)
+        )
+            return await ApprovedForAsync(FallbackToYear);
+        return approved;
     }
 
     /// <summary>
@@ -90,7 +109,13 @@ internal static class ChangeRequestNewSiteGrant
                 );
         }
 
-        var accreditation = await AccreditationAsync(applications, changeRequest, validFrom, session);
+        var accreditation = await AccreditationAsync(
+            applications,
+            services.GetRequiredService<IConfiguration>(),
+            changeRequest,
+            validFrom,
+            session
+        );
         var held = accreditation?.OverseasSites?.Sites.Find(s => s.OrsId == item.OrsId);
         if (held is not null && (held.Selected || held.ValidFrom != site.ValidFrom))
             return Results.Conflict(

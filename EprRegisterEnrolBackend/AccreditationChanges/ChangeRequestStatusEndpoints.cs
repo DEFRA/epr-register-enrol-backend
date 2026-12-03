@@ -121,7 +121,12 @@ public static class ChangeRequestStatusEndpoints
             if (RejectMissingEffectiveDate(logger, known, push) is { } missingEffectiveDate)
                 return missingEffectiveDate;
 
-            var unitApplicationId = await UnitApplicationIdAsync(known, push, applications);
+            var unitApplicationId = await UnitApplicationIdAsync(
+                known,
+                push,
+                applications,
+                httpContext.RequestServices.GetRequiredService<IConfiguration>()
+            );
             try
             {
                 return await unitOfWork.RunAsync(
@@ -155,7 +160,8 @@ public static class ChangeRequestStatusEndpoints
     private static async Task<string> UnitApplicationIdAsync(
         AccreditationChangeRequest known,
         Push push,
-        IAccreditationApplicationPersistence applications
+        IAccreditationApplicationPersistence applications,
+        IConfiguration configuration
     )
     {
         if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
@@ -166,6 +172,7 @@ public static class ChangeRequestStatusEndpoints
             return "";
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,
+            configuration,
             known,
             Decision(push.Request).ValidFrom,
             session: null
