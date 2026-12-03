@@ -153,8 +153,14 @@ public sealed class PaymentLifecycle(
         }
 
         logger.LogWarning("Payment {PaymentId} changed while recording Case Management notifications", payment.PaymentId);
-        if (rejected.Count == 0)
-            return;
+        if (rejected.Count > 0)
+            await LogRefusalsLostToAnotherSaveAsync(payment, rejected);
+    }
+
+    // The save recording Case Management's refusals lost the version check: another check may have recorded them
+    // (and logged the Error), or they will be sent again on the next pass.
+    private async Task LogRefusalsLostToAnotherSaveAsync(PaymentRecord payment, List<PaymentApplication> rejected)
+    {
         var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
         foreach (var application in rejected)
         {
