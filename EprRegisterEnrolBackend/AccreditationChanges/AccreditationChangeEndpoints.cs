@@ -110,6 +110,19 @@ public static class AccreditationChangeEndpoints
         ILoggerFactory LoggerFactory
     );
 
+    // The registration route's keys, bound as one [AsParameters] argument so handlers stay under Sonar's
+    // 7-parameter limit (S107).
+    internal sealed record RegistrationRouteKeys(string OrganisationId, string RegistrationId, string MaterialType);
+
+    // RegistrationServices less its LoggerFactory, for a handler that also binds SubmitServices: [AsParameters]
+    // records may not share a member name.
+    internal sealed record RegistrationStores(
+        RegistrationVersionStore Registrations,
+        OverseasSiteVersionStore OverseasSites,
+        IReExApiAdapter ReEx,
+        TimeProvider Clock
+    );
+
     internal sealed record ChangeServices(
         IAccreditationApplicationPersistence Applications,
         IChangeRequestPersistence Requests,
@@ -595,9 +608,7 @@ public static class AccreditationChangeEndpoints
     }
 
     private static async Task<IResult> PatchNewSite(
-        string organisationId,
-        string registrationId,
-        string materialType,
+        [AsParameters] RegistrationRouteKeys route,
         Guid itemId,
         NewOverseasSiteRequest body,
         IValidator<NewOverseasSiteRequest> validator,
@@ -610,9 +621,9 @@ public static class AccreditationChangeEndpoints
             return Results.ValidationProblem(validation.ToDictionary());
 
         var (error, loaded, item) = await LoadNewSiteAsync(
-            organisationId,
-            registrationId,
-            materialType,
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
             itemId,
             registrations,
             services
@@ -684,20 +695,22 @@ public static class AccreditationChangeEndpoints
     // RA-659: submits the registration's draft with the declaration, as the accreditation's Submit does. The applicant
     // Case Management is sent is the draft's accreditation, or the registration when it holds none.
     private static async Task<IResult> SubmitForRegistration(
-        string organisationId,
-        string registrationId,
-        string materialType,
+        [AsParameters] RegistrationRouteKeys route,
         SubmitRequest body,
-        RegistrationVersionStore registrationStore,
-        OverseasSiteVersionStore overseasSites,
-        IReExApiAdapter reEx,
-        TimeProvider clock,
+        [AsParameters] RegistrationStores stores,
         [AsParameters] ChangeServices services,
         [AsParameters] SubmitServices submit
     )
     {
+        var (organisationId, registrationId, materialType) = route;
         // Built here, not bound: [AsParameters] records may not share a member name (LoggerFactory).
-        var registrations = new RegistrationServices(registrationStore, overseasSites, reEx, clock, submit.LoggerFactory);
+        var registrations = new RegistrationServices(
+            stores.Registrations,
+            stores.OverseasSites,
+            stores.ReEx,
+            stores.Clock,
+            submit.LoggerFactory
+        );
         var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
         var errors = validation.ToDictionary();
         if (errors.Count > 0)
@@ -722,8 +735,8 @@ public static class AccreditationChangeEndpoints
             accreditation,
             services.Applications,
             services.Requests,
-            registrationStore,
-            overseasSites
+            stores.Registrations,
+            stores.OverseasSites
         );
         return await SubmitDraftAsync(draft, applicant, sites, orsIds, body, services, submit);
     }
