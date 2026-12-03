@@ -75,7 +75,8 @@ public class AccreditationChangeRequest
 
     /// <summary>
     /// RA-739: Case Management's <c>SUB-{yyyy}-{seq}</c> reference, shared by the work items one submission
-    /// created. Stored for support and not shown to the operator: each item holds its own application reference.
+    /// created. Shown to the operator on the change request and pay pages; each item also holds its own application
+    /// reference.
     /// </summary>
     public string? SubmissionReference { get; set; }
 
@@ -114,7 +115,7 @@ public class AccreditationChangeRequest
     [BsonIgnore]
     [JsonIgnore]
     public IEnumerable<ChangeRequestItem> Items =>
-        TonnageBandUpgrade is null ? Sites : [.. Sites, TonnageBandUpgrade];
+        TonnageBandUpgrade is null ? Sites : Sites.Append<ChangeRequestItem>(TonnageBandUpgrade);
 
     /// <summary>
     /// RA-739: snapshots the charge at submit: the request's total and each site's own. RA-682 AC05: an update's own

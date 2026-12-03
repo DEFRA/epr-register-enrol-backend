@@ -125,6 +125,122 @@ internal sealed class DevExporterOrg
         Postcode = "BS1 5AA",
     };
 
+    /// <summary>
+    /// RA-600: an Approved exporter for a mixed in-year change, many paid adds alongside free updates in one
+    /// request. Two accredited ORSs to change and five registered ones to add.
+    /// </summary>
+    internal static readonly DevExporterOrg InYearMixed = new()
+    {
+        OrgId = 50042,
+        Name = "In-Year Mixed Exports Ltd",
+        TradingName = "In-Year Mixed Exports",
+        Email = "info@inyearmixedexports.example.com",
+        CompaniesHouseNumber = "XX050042",
+        AddressLine1 = "42 Quayside",
+        Town = "Newcastle",
+        Postcode = "NE1 3AA",
+    };
+
+    /// <summary>
+    /// RA-600: an Approved exporter with enough registered ORSs (sixteen) that adding them all costs more than
+    /// GOV.UK Pay's card limit, so the request must be paid by bank transfer.
+    /// </summary>
+    internal static readonly DevExporterOrg OverCardLimit = new()
+    {
+        OrgId = 50043,
+        Name = "Over Limit Exports Ltd",
+        TradingName = "Over Limit Exports",
+        Email = "info@overlimitexports.example.com",
+        CompaniesHouseNumber = "XX050043",
+        AddressLine1 = "43 Dock Road",
+        Town = "Tilbury",
+        Postcode = "RM18 7AA",
+    };
+
+    /// <summary>
+    /// RA-600: an Approved exporter with twenty registered ORSs, so card and bank transfer journeys (declined,
+    /// cancelled, failed, paid) can be run again and again without freeing sites in Case Management.
+    /// </summary>
+    internal static readonly DevExporterOrg PaymentJourneys = new()
+    {
+        OrgId = 50044,
+        Name = "Payment Journeys Exports Ltd",
+        TradingName = "Payment Journeys Exports",
+        Email = "info@paymentjourneysexports.example.com",
+        CompaniesHouseNumber = "XX050044",
+        AddressLine1 = "44 Wharf Road",
+        Town = "Ipswich",
+        Postcode = "IP3 0AA",
+    };
+
+    /// <summary>
+    /// RA-600: manual test orgs, one per payment scenario, each named for its scenario. <c>Accredited</c> ORSs can be
+    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9049xx.
+    /// </summary>
+    internal static readonly IReadOnlyList<PaymentScenario> PaymentScenarios =
+    [
+        new(Scenario(50030, "Pay Test A One Paid Card Ltd"), Accredited: 1, Registered: 1),
+        new(Scenario(50031, "Pay Test B One Paid Bank Ltd"), Accredited: 1, Registered: 1),
+        new(Scenario(50032, "Pay Test C One Free Ltd"), Accredited: 1, Registered: 0),
+        new(Scenario(50033, "Pay Test D Mixed Card Ltd"), Accredited: 3, Registered: 5),
+        new(Scenario(50034, "Pay Test E Mixed Bank Ltd"), Accredited: 3, Registered: 5),
+        new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 20),
+        // Nothing raised yet: the operator adds sites, submits and pays straight after the declaration.
+        new(Scenario(50036, "Pay Test G Direct Card Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50037, "Pay Test H Direct Bank Ltd"), Accredited: 5, Registered: 5),
+        // One per regulator, to check each agency's routing: GOV.UK Pay takes cards for the EA and NRW only, so SEPA
+        // and NIEA are bank transfer only, and each shows its own bank details and payment reference.
+        new(Scenario(50038, "Pay Test I England Ltd"), Accredited: 1, Registered: 3),
+        new(Scenario(50039, "Pay Test J Wales Ltd", Nation.Wales, "Cardiff", "CF10 1AA"), Accredited: 1, Registered: 3),
+        new(Scenario(50040, "Pay Test K Scotland Ltd", Nation.Scotland, "Edinburgh", "EH1 1AA"), Accredited: 1, Registered: 3),
+        new(
+            Scenario(50041, "Pay Test L Northern Ireland Ltd", Nation.NorthernIreland, "Belfast", "BT1 1AA"),
+            Accredited: 1,
+            Registered: 3
+        ),
+        // Nothing raised: for general exploratory testing, across all four regulators.
+        new(Scenario(50045, "Explore Test M England Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50046, "Explore Test N England Ltd"), Accredited: 5, Registered: 5),
+        new(Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA"), Accredited: 5, Registered: 5),
+        new(
+            Scenario(50048, "Explore Test P Scotland Ltd", Nation.Scotland, "Glasgow", "G1 1AA"),
+            Accredited: 5,
+            Registered: 5
+        ),
+        new(
+            Scenario(50049, "Explore Test Q Northern Ireland Ltd", Nation.NorthernIreland, "Derry", "BT48 6AA"),
+            Accredited: 5,
+            Registered: 5
+        ),
+    ];
+
+    internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered)
+    {
+        internal int FirstSiteId => 900000 + ((Org.OrgId - 50000) * 100);
+        internal IEnumerable<int> SiteIds => Enumerable.Range(FirstSiteId + 1, Accredited + Registered);
+    }
+
+    private static DevExporterOrg Scenario(
+        int orgId,
+        string name,
+        Nation nation = Nation.England,
+        string town = "Reading",
+        string postcode = "RG1 1AA"
+    ) =>
+        new()
+        {
+            OrgId = orgId,
+            Nation = nation,
+            Name = name,
+            TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
+            Email = $"info@paytest{orgId}.example.com",
+            CompaniesHouseNumber = $"XX0{orgId}",
+            AddressLine1 = $"{orgId - 50000} Test Street",
+            Town = town,
+            Postcode = postcode,
+        };
+
+
     // RA-765: four exporters whose applications, by year relative to the clock's (Y), set which accreditation year
     // the manage page's apply banner offers. Their own orgs, so no other spec's data changes what the banner offers.
 
@@ -205,6 +321,10 @@ internal sealed class DevExporterOrg
         RegistrationOnly,
         NoOverseasSites,
         InYearUpdate,
+        InYearMixed,
+        OverCardLimit,
+        PaymentJourneys,
+        .. PaymentScenarios.Select(s => s.Org),
         .. Reapply,
     ];
 
@@ -226,6 +346,28 @@ internal sealed class DevExporterOrg
     internal required string Postcode { get; init; }
     internal string RegisteredAddress => $"{AddressLine1}, {Town}, {Postcode}";
 
+    /// <summary>RA-600: the regulator's nation. England unless a payment scenario says otherwise.</summary>
+    internal Nation Nation { get; init; } = Nation.England;
+
+    /// <summary>The stub ReEx registry's nation and regulator code for <see cref="Nation"/>.</summary>
+    internal string NationName =>
+        Nation switch
+        {
+            Nation.Wales => "wales",
+            Nation.Scotland => "scotland",
+            Nation.NorthernIreland => "northern_ireland",
+            _ => "england",
+        };
+
+    internal string RegulatorCode =>
+        Nation switch
+        {
+            Nation.Wales => "nrw",
+            Nation.Scotland => "sepa",
+            Nation.NorthernIreland => "niea",
+            _ => "ea",
+        };
+
     /// <summary>
     /// The exporter registration's plastic accreditation applications: by default one Approved for the current year,
     /// and none for an org the seed gives a registration but no accreditation (RA-697).
@@ -245,7 +387,7 @@ internal sealed class DevExporterOrg
             .For(
                 new RegulatoryNumberSpec
                 {
-                    Nation = Nation.England,
+                    Nation = Nation,
                     IsExporter = true,
                     OrgId = OrgId,
                     Material = Material,

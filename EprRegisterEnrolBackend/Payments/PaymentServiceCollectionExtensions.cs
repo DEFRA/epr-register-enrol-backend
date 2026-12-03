@@ -1,0 +1,49 @@
+using EprRegisterEnrolBackend.Utils.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace EprRegisterEnrolBackend.Payments;
+
+public static class PaymentServiceCollectionExtensions
+{
+    /// <summary>
+    /// RA-600: the payments collection and the GOV.UK Pay client. The API key comes from the flat CDP secret
+    /// GOV_PAY__API_KEY (config key GOV_PAY:API_KEY), never from cdp-app-config.
+    /// </summary>
+    public static IServiceCollection AddPayments(this IServiceCollection services, IConfiguration configuration)
+    {
+        services
+            .AddOptions<GovPayConfig>()
+            .Configure(config =>
+            {
+                configuration.GetSection(GovPayConfig.SectionName).Bind(config);
+                config.ApiKey = configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey) ?? string.Empty;
+            })
+            // RA-718 AC04: the card limit is set in config; one below a penny would refuse every card payment.
+            .Validate(config => config.CardLimitPence >= 1, "GovPay:CardLimitPence must be at least 1")
+            // RA-720 (F29): Mongo reads Limit(0) as no limit, so a zero would read every payment needing follow-up at once.
+            .Validate(config => config.FollowUpBatchSize >= 1, "GovPay:FollowUpBatchSize must be at least 1")
+            // Unset is warned about at startup (some test stacks never take a card payment); set, it must be usable.
+            .Validate(
+                config =>
+                    string.IsNullOrWhiteSpace(config.FrontendBaseUrl)
+                    || (
+                        Uri.TryCreate(config.FrontendBaseUrl, UriKind.Absolute, out var url)
+                        && (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp)
+                    ),
+                "GovPay:FrontendBaseUrl must be an absolute http(s) URL"
+            )
+            .ValidateOnStart();
+        services.AddSingleton<IPaymentPersistence, PaymentPersistence>();
+        services.AddScoped<PaymentLifecycle>();
+        services.AddScoped<OfflinePaymentRecorder>();
+        services.AddHostedService<OpenPaymentFollowUpService>();
+        // GOV.UK Pay is on the internet, so in CDP it is reached through the platform's outbound proxy (HTTP_PROXY);
+        // with none set, as locally, it is called directly.
+        services.TryAddTransient<ProxyHttpMessageHandler>();
+        services.TryAddSingleton(TimeProvider.System);
+        services
+            .AddHttpClient<IGovPayClient, GovPayClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();
+        return services;
+    }
+}

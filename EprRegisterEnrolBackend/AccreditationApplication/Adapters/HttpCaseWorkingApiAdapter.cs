@@ -738,6 +738,55 @@ public class HttpCaseWorkingApiAdapter(
         }
     }
 
+    public async Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
+        Guid workItemId,
+        CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError(
+                "CaseWorking API URL is not configured. Cannot record a card payment for workItemId={WorkItemId}.",
+                workItemId
+            );
+            return CardPaymentNoticeResult.Retry;
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/{workItemId}/card-payment";
+        var body = new
+        {
+            amountPence = payment.AmountPence,
+            totalPaidPence = payment.TotalPaidPence,
+            paymentReference = payment.PaymentReference,
+            paidAt = payment.PaidAt,
+            govUkPayPaymentId = payment.GovUkPayPaymentId,
+        };
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Post, endpoint, body, "gov-uk-pay", "GOV.UK Pay");
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            var result = await client.SendAsync(request, cancellationToken);
+            if (result.IsSuccessStatusCode)
+                return CardPaymentNoticeResult.Recorded;
+
+            // A 400 (the amount doesn't match the charge, or the body is incomplete) won't change on a retry, so the
+            // caller stops trying and logs it once at Error. Anything else is retried on the next read. Either way
+            // this is a Warning, so a retried failure doesn't log an Error on every read.
+            var responseBody = await result.Content.ReadAsStringAsync(cancellationToken);
+            LogManagementBeError(LogLevel.Warning, (int)result.StatusCode, endpoint, responseBody);
+            return result.StatusCode == HttpStatusCode.BadRequest
+                ? CardPaymentNoticeResult.Rejected
+                : CardPaymentNoticeResult.Retry;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
+            return CardPaymentNoticeResult.Retry;
+        }
+    }
+
     public async Task<WithdrawResult> WithdrawApplicationAsync(
         AccreditationApplicationModel application,
         QuerySubmitterContactDetails contactDetails,
