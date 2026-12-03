@@ -76,6 +76,11 @@ internal static class ChangeRequestWithdrawGrant
                 throw new ChangeRequestWriteConflictException();
         }
 
+        // The item keeps its own record of the interim sites it took. On a replay the ORS still holds them, unless it
+        // has been added again since, which clears them: then what the item already recorded stands.
+        if (site.WithdrawnInterimSiteIds.Count > 0 || item.WithdrawnInterimSiteIds is null)
+            item.WithdrawnInterimSiteIds = [.. site.WithdrawnInterimSiteIds];
+
         // Without dual-write there is no session and no model to write, as for every other write path.
         if (session is not null)
         {

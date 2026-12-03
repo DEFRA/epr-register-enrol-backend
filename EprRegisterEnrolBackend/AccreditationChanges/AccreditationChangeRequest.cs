@@ -249,6 +249,13 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>RA-682 AC04: an update's interim site changes: changed, added and removed interim sites.</summary>
     public List<InterimSiteChange> InterimSiteChanges { get; set; } = [];
+
+    /// <summary>
+    /// RA-676: the SiteIds of the interim sites this withdrawal took, recorded by its grant. Null before it is granted,
+    /// and on an item granted before this was recorded. It is the item's own record, so it survives the ORS being added
+    /// again, which clears the ORS's own list.
+    /// </summary>
+    public List<int>? WithdrawnInterimSiteIds { get; set; }
 }
 
 /// <summary>

@@ -987,6 +987,8 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var item = await ItemAsync();
         Assert.Equal(ChangeItemStatus.Approved, item.Status);
         Assert.Equal(AccreditedFrom, item.ValidFrom);
+        // The item records the interim sites it took, which the detail page lists.
+        Assert.Equal([11, 12], item.WithdrawnInterimSiteIds);
 
         // Legacy: no longer selected, ended on the date the caseworker entered; answers and ids are kept, BES evidence is not (asked for again on a re-add).
         var site = await LegacySiteAsync(application, 1);

@@ -356,7 +356,8 @@ public static class ChangeRequestRules
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
                     !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
-                    QueryDetails(requestSite, site)
+                    QueryDetails(requestSite, site),
+                    requestSite.WithdrawnInterimSiteIds
                 );
             })
             .ToList();
@@ -402,7 +403,9 @@ public sealed record ChangeRequestSiteView(
     // RA-682: whether BES evidence files can be uploaded to the item now: its ORS takes BES evidence (outside the EU
     // and OECD, conditions of export not met) and Case Management can't hold the item. On an add or an update.
     bool BesEvidenceUploadAllowed = false,
-    QueryDetailsView? Query = null
+    QueryDetailsView? Query = null,
+    // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
+    List<int>? WithdrawnInterimSiteIds = null
 );
 
 /// <summary>
