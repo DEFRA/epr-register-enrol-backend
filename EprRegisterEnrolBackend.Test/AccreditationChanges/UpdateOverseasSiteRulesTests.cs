@@ -148,7 +148,7 @@ public sealed class UpdateOverseasSiteRulesTests
     [Fact]
     public void An_update_whose_ORS_is_no_longer_accredited_is_missing_its_site()
     {
-        ChangeRequestRules.MissingFields(null, Update(902501), MaterialType.Plastic).Should().Equal(ChangeRequestRules.Site);
+        ChangeRequestRules.MissingFields(null, Update(902501)).Should().Equal(ChangeRequestRules.Site);
     }
 
     [Fact]
@@ -161,9 +161,9 @@ public sealed class UpdateOverseasSiteRulesTests
         };
 
         UpdateOverseasSiteRules.HasChanges(item).Should().BeTrue();
-        ChangeRequestRules.MissingFields(Ors(902501), item, MaterialType.Plastic).Should().Equal(ChangeRequestRules.BesEvidence);
+        ChangeRequestRules.MissingFields(Ors(902501), item).Should().Equal(ChangeRequestRules.BesEvidence);
         item.BesEvidence.BesEvidenceUploads[0].ScanStatus = "Clean";
-        ChangeRequestRules.MissingFields(Ors(902501), item, MaterialType.Plastic).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(Ors(902501), item).Should().BeEmpty();
     }
 
     [Fact]

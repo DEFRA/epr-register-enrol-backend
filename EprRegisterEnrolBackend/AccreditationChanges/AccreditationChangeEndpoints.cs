@@ -100,16 +100,6 @@ public static class AccreditationChangeEndpoints
         registration.MapPost("requests/current/new-sites", AddNewSite);
         registration.MapPatch("requests/current/new-sites/{itemId:guid}", PatchNewSite);
         registration.MapDelete("requests/current/new-sites/{itemId:guid}", RemoveNewSite);
-        // RA-659 (user, 2026-12-03): a new ORS's interim sites, as re-accreditation's add-ORS takes them.
-        registration.MapPost("requests/current/new-sites/{itemId:guid}/interim-sites", AddNewSiteInterimSite);
-        registration.MapPatch(
-            "requests/current/new-sites/{itemId:guid}/interim-sites/{changeId:guid}",
-            ChangeNewSiteInterimSite
-        );
-        registration.MapDelete(
-            "requests/current/new-sites/{itemId:guid}/interim-sites/{changeId:guid}",
-            RemoveNewSiteInterimSite
-        );
     }
 
     internal sealed record RegistrationServices(
@@ -671,125 +661,6 @@ public static class AccreditationChangeEndpoints
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
-    }
-
-    // RA-659: the draft's new ORS, open to change, for one of its interim site endpoints.
-    private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadOpenNewSiteAsync(
-        string organisationId,
-        string registrationId,
-        string materialType,
-        Guid itemId,
-        RegistrationServices registrations,
-        ChangeServices services
-    )
-    {
-        var (error, loaded, item) = await LoadNewSiteAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            itemId,
-            registrations,
-            services
-        );
-        if (error is not null)
-            return (error, null, null);
-        if (loaded!.Draft.IsFixed(item!))
-            return (Results.Conflict(ItemFixedMessage), null, null);
-        return (null, loaded, item);
-    }
-
-    private static async Task<IResult> SaveNewSiteDraftAsync(RegistrationDraft loaded, ChangeServices services) =>
-        await services.Requests.UpdateAsync(loaded.Draft, services.CancellationToken)
-            ? Results.Ok(ChangeRequestRules.ToView(loaded.Draft, loaded.Sites))
-            : Results.Conflict(ConcurrentEditMessage);
-
-    private static async Task<IResult> AddNewSiteInterimSite(
-        string organisationId,
-        string registrationId,
-        string materialType,
-        Guid itemId,
-        AddInterimSiteRequest body,
-        IValidator<AddInterimSiteRequest> validator,
-        [AsParameters] RegistrationServices registrations,
-        [AsParameters] ChangeServices services
-    )
-    {
-        var validation = await validator.ValidateAsync(body, services.CancellationToken);
-        if (!validation.IsValid)
-            return Results.ValidationProblem(validation.ToDictionary());
-        var (error, loaded, item) = await LoadOpenNewSiteAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            itemId,
-            registrations,
-            services
-        );
-        if (error is not null)
-            return error;
-
-        item!.InterimSiteChanges.Add(
-            new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = InterimSiteDetails.From(body) }
-        );
-        return await SaveNewSiteDraftAsync(loaded!, services);
-    }
-
-    private static async Task<IResult> ChangeNewSiteInterimSite(
-        string organisationId,
-        string registrationId,
-        string materialType,
-        Guid itemId,
-        Guid changeId,
-        AddInterimSiteRequest body,
-        IValidator<AddInterimSiteRequest> validator,
-        [AsParameters] RegistrationServices registrations,
-        [AsParameters] ChangeServices services
-    )
-    {
-        var validation = await validator.ValidateAsync(body, services.CancellationToken);
-        if (!validation.IsValid)
-            return Results.ValidationProblem(validation.ToDictionary());
-        var (error, loaded, item) = await LoadOpenNewSiteAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            itemId,
-            registrations,
-            services
-        );
-        if (error is not null)
-            return error;
-        var addition = item!.InterimSiteChanges.Find(c => c.ChangeId == changeId);
-        if (addition is null)
-            return Results.NotFound();
-
-        addition.Proposed = InterimSiteDetails.From(body);
-        return await SaveNewSiteDraftAsync(loaded!, services);
-    }
-
-    private static async Task<IResult> RemoveNewSiteInterimSite(
-        string organisationId,
-        string registrationId,
-        string materialType,
-        Guid itemId,
-        Guid changeId,
-        [AsParameters] RegistrationServices registrations,
-        [AsParameters] ChangeServices services
-    )
-    {
-        var (error, loaded, item) = await LoadOpenNewSiteAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            itemId,
-            registrations,
-            services
-        );
-        if (error is not null)
-            return error;
-        if (item!.InterimSiteChanges.RemoveAll(c => c.ChangeId == changeId) == 0)
-            return Results.NotFound();
-        return await SaveNewSiteDraftAsync(loaded!, services);
     }
 
     private static async Task<IResult> GetRegistrationDraft(
@@ -1653,8 +1524,7 @@ public static class AccreditationChangeEndpoints
                 ChangeRequestRules
                     .MissingFields(
                         orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(requestSite, site)),
-                        requestSite,
-                        draft.MaterialType
+                        requestSite
                     )
                     .Select(field =>
                         (

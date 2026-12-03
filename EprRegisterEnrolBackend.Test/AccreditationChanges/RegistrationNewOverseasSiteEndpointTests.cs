@@ -33,24 +33,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
             contactEmail = "ana@example.com",
             contactPhone = "+351 21 000 0000",
             operationCodes = new[] { "R3", "R13" },
-            baselOecdCodes = new[] { "b3011", "GC030" },
-            repatriatedLoads = "Returned to the UK by sea.",
         };
-
-    private static object InterimSite(string siteName = "Porto Transfer") =>
-        new
-        {
-            country = "Portugal",
-            siteName,
-            addressLine1 = "2 Rua Velha",
-            townOrCity = "Porto",
-            contactName = "Rui Costa",
-            contactEmail = "rui@example.com",
-            contactPhone = "+351 22 000 0000",
-            operationCodes = new[] { "R13" },
-        };
-
-    private static string InterimSitesPath(string itemId) => $"{NewSitePath(itemId)}/interim-sites";
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
@@ -90,15 +73,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         item.GetProperty("selected").GetBoolean().Should().BeFalse();
         item.GetProperty("isComplete").GetBoolean().Should().BeFalse();
         item.GetProperty("missingFields").EnumerateArray().Select(f => f.GetString()).Should().BeEquivalentTo(
-            "addressLine1",
-            "townOrCity",
-            "country",
-            "coordinates",
-            "contactName",
-            "contactEmail",
-            "operationCodes",
-            "baselOecdCodes",
-            "repatriatedLoads"
+            "addressLine1", "townOrCity", "country", "coordinates", "contactName", "contactEmail", "operationCodes"
         );
         body.GetProperty("request").GetProperty("charge").GetProperty("totalPence").GetInt32().Should().Be(0);
 
@@ -199,8 +174,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         answers.GetProperty("postcode").GetString().Should().Be("1000-001");
         answers.GetProperty("contactPhone").GetString().Should().Be("+351 21 000 0000");
         answers.GetProperty("operationCodes").EnumerateArray().Select(c => c.GetString()).Should().Equal("R3", "R13");
-        answers.GetProperty("baselOecdCodes").EnumerateArray().Select(c => c.GetString()).Should().Equal("B3011", "GC030");
-        answers.GetProperty("rejectedLoadsArrangements").GetString().Should().Be("Returned to the UK by sea.");
         view.GetProperty("isComplete").GetBoolean().Should().BeTrue();
         view.GetProperty("charge").GetProperty("chargeableSites").GetInt32().Should().Be(0);
     }
@@ -265,94 +238,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         (await client.PatchAsJsonAsync(NewSitePath(itemId), new { operationCodes = new[] { "R99" } }, Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.BadRequest);
-    }
-
-    [Theory]
-    [InlineData("NOT-A-CODE")]
-    [InlineData("B3011,b3011")]
-    [InlineData("B3011,GC030,B3025,B3020")]
-    [InlineData("")]
-    public async Task PatchNewSite_InvalidBaselOecdCodes_Returns400(string sent)
-    {
-        var codes = sent.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        using var factory = Factory();
-        using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
-        var itemId = await StartNewSite(client);
-
-        var response = await client.PatchAsJsonAsync(NewSitePath(itemId), new { baselOecdCodes = codes }, Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await StoredDraft(factory))!.Sites.Single().Answers.BaselOecdCodes.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task PatchNewSite_ConditionsOfExport_IsKept()
-    {
-        using var factory = Factory();
-        using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
-        var itemId = await StartNewSite(client);
-
-        (await client.PatchAsJsonAsync(NewSitePath(itemId), new { conditionsOfExport = false }, Ct))
-            .StatusCode.Should()
-            .Be(HttpStatusCode.OK);
-
-        (await StoredDraft(factory))!.Sites.Single().Answers.ConditionsOfExport.Should().BeFalse();
-    }
-
-    // RA-659 (user, 2026-12-03): a new ORS's interim sites are added, changed and removed with it.
-    [Fact]
-    public async Task NewSiteInterimSites_AddChangeAndRemove()
-    {
-        using var factory = Factory();
-        using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
-        var itemId = await StartNewSite(client);
-
-        var added = await client.PostAsJsonAsync(InterimSitesPath(itemId), InterimSite(), Ct);
-        added.StatusCode.Should().Be(HttpStatusCode.OK);
-        var change = ItemIn(await Json(added), itemId).GetProperty("interimSiteChanges").EnumerateArray().Single();
-        change.GetProperty("action").GetString().Should().Be("add");
-        var changeId = change.GetProperty("changeId").GetString()!;
-
-        (await client.PatchAsJsonAsync($"{InterimSitesPath(itemId)}/{changeId}", InterimSite("Porto Hub"), Ct))
-            .StatusCode.Should()
-            .Be(HttpStatusCode.OK);
-        (await StoredDraft(factory))!.Sites.Single().InterimSiteChanges.Single().Proposed!.SiteName.Should().Be("Porto Hub");
-
-        (await client.DeleteAsync($"{InterimSitesPath(itemId)}/{changeId}", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await StoredDraft(factory))!.Sites.Single().InterimSiteChanges.Should().BeEmpty();
-        (await client.DeleteAsync($"{InterimSitesPath(itemId)}/{changeId}", Ct))
-            .StatusCode.Should()
-            .Be(HttpStatusCode.NotFound);
-    }
-
-    [Fact]
-    public async Task NewSiteInterimSites_InvalidInterimSite_Returns400()
-    {
-        using var factory = Factory();
-        using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
-        var itemId = await StartNewSite(client);
-
-        (await client.PostAsJsonAsync(InterimSitesPath(itemId), new { siteName = "No address" }, Ct))
-            .StatusCode.Should()
-            .Be(HttpStatusCode.BadRequest);
-        (await StoredDraft(factory))!.Sites.Single().InterimSiteChanges.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task NewSiteInterimSites_UnknownItem_Returns404()
-    {
-        using var factory = Factory();
-        using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
-        await StartNewSite(client);
-
-        (await client.PostAsJsonAsync(InterimSitesPath(Guid.NewGuid().ToString()), InterimSite(), Ct))
-            .StatusCode.Should()
-            .Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

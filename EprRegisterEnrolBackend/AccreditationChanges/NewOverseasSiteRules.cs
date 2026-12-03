@@ -1,4 +1,3 @@
-using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Validators;
 using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
@@ -7,11 +6,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-659: the rules for a new ORS added to a registration: which details it needs before it can be submitted, and
-/// how a step's details are kept. The details are every one re-accreditation's add-overseas-site steps ask for (user,
-/// 2026-12-03, replacing Figma's shorter journey): Basel/OECD codes, rejected or returned loads and, for Steel and
-/// Aluminium, conditions of export included. Its interim sites are added interim site changes
-/// (<see cref="ChangeRequestSite.InterimSiteChanges"/>). It needs no BES evidence: re-accreditation asks for that only
-/// on an approved (selected) ORS.
+/// how a step's details are kept. The details are those of the ORS journey's add-overseas-site steps that Figma's
+/// new-ORS journey asks for (no Basel codes, rejected loads or conditions of export).
 /// </summary>
 public static class NewOverseasSiteRules
 {
@@ -20,9 +16,6 @@ public static class NewOverseasSiteRules
     public const string TownOrCity = "townOrCity";
     public const string ContactName = "contactName";
     public const string ContactEmail = "contactEmail";
-    public const string BaselOecdCodes = "baselOecdCodes";
-    public const string RepatriatedLoads = "repatriatedLoads";
-    public const int MaxBaselOecdCodes = 3;
 
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages = new Dictionary<string, string>
     {
@@ -31,12 +24,10 @@ public static class NewOverseasSiteRules
         [TownOrCity] = "Enter the town or city of the overseas reprocessing site.",
         [ContactName] = "Enter the name of the contact at the overseas reprocessing site.",
         [ContactEmail] = "Enter the email address of the contact at the overseas reprocessing site.",
-        [BaselOecdCodes] = "Enter at least one Basel Convention or OECD code for the overseas reprocessing site.",
-        [RepatriatedLoads] = "Enter the arrangements for rejected or returned loads at the overseas reprocessing site.",
     };
 
     /// <summary>The required details the new ORS does not have yet, in the journey's order.</summary>
-    public static List<string> MissingFields(ChangeRequestSite item, MaterialType materialType)
+    public static List<string> MissingFields(ChangeRequestSite item)
     {
         var answers = item.Answers;
         return new (string Field, bool Missing)[]
@@ -49,21 +40,11 @@ public static class NewOverseasSiteRules
             (ContactName, string.IsNullOrWhiteSpace(answers.ContactName)),
             (ContactEmail, string.IsNullOrWhiteSpace(answers.ContactEmail)),
             (ChangeRequestRules.OperationCodes, answers.OperationCodes is not { Count: > 0 }),
-            (BaselOecdCodes, answers.BaselOecdCodes is not { Count: > 0 }),
-            (RepatriatedLoads, string.IsNullOrWhiteSpace(answers.RejectedLoadsArrangements)),
-            (
-                ChangeRequestRules.ConditionsOfExport,
-                RequiresConditionsOfExport(materialType) && answers.ConditionsOfExport is null
-            ),
         }
             .Where(f => f.Missing)
             .Select(f => f.Field)
             .ToList();
     }
-
-    /// <summary>Re-accreditation asks Steel and Aluminium ORSs only whether the conditions of export are met.</summary>
-    public static bool RequiresConditionsOfExport(MaterialType materialType) =>
-        materialType is MaterialType.Steel or MaterialType.Aluminium;
 
     /// <summary>
     /// Keeps what a step sent: each value trimmed, a blank optional one cleared, and anything not sent unchanged. The
@@ -91,11 +72,6 @@ public static class NewOverseasSiteRules
         answers.ContactEmail = Required(body.ContactEmail, answers.ContactEmail);
         answers.ContactPhone = Optional(body.ContactPhone, answers.ContactPhone);
         answers.OperationCodes = body.OperationCodes is null ? answers.OperationCodes : [.. body.OperationCodes];
-        answers.BaselOecdCodes = body.BaselOecdCodes is null
-            ? answers.BaselOecdCodes
-            : [.. body.BaselOecdCodes.Select(c => c.Trim().ToUpperInvariant())];
-        answers.RejectedLoadsArrangements = Required(body.RepatriatedLoads, answers.RejectedLoadsArrangements);
-        answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
     }
 }
 
@@ -134,18 +110,5 @@ public class NewOverseasSiteRequestValidator : AbstractValidator<NewOverseasSite
                 $"OperationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
             )
             .When(r => r.OperationCodes is not null);
-        RuleFor(r => r.BaselOecdCodes)
-            .NotEmpty()
-            .WithMessage("BaselOecdCodes must not be empty.")
-            .Must(codes => codes!.Count <= NewOverseasSiteRules.MaxBaselOecdCodes)
-            .WithMessage($"BaselOecdCodes must have at most {NewOverseasSiteRules.MaxBaselOecdCodes} codes.")
-            .Must(codes => codes!.All(c => BaselOecdCodes.ApprovedCodes.Contains(c?.Trim().ToUpperInvariant() ?? "")))
-            .WithMessage("BaselOecdCodes must each be a valid Basel Convention or OECD code (e.g. A1181 or GC030).")
-            .Must(codes =>
-                codes!.Select(c => c?.Trim().ToUpperInvariant()).Distinct().Count() == codes!.Count
-            )
-            .WithMessage("BaselOecdCodes must not contain duplicate codes.")
-            .When(r => r.BaselOecdCodes is not null);
-        RuleFor(r => r.RepatriatedLoads).OverseasSiteRepatriatedLoads().When(r => r.RepatriatedLoads is not null);
     }
 }

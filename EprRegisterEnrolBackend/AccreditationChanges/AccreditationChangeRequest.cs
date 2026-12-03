@@ -406,12 +406,6 @@ public class InterimSiteChange
     /// </summary>
     public int? InterimSiteId { get; set; }
 
-    /// <summary>
-    /// RA-659: the site number a new ORS's grant gave this added interim site, so the grant run again gives it the
-    /// same one.
-    /// </summary>
-    public string? SiteNumber { get; set; }
-
     /// <summary>The interim site as it was, for a change or remove.</summary>
     public InterimSiteDetails? Previous { get; set; }
 
@@ -481,12 +475,6 @@ public class ChangeRequestSiteAnswers
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
     public string? RejectedLoadsArrangements { get; set; }
-
-    /// <summary>
-    /// RA-659: a new ORS's Basel Convention / OECD codes (one to three), as re-accreditation's add-ORS takes them. A new
-    /// ORS keeps its rejected or returned loads arrangements in <see cref="RejectedLoadsArrangements"/>.
-    /// </summary>
-    public List<string>? BaselOecdCodes { get; set; }
 
     /// <summary>RA-698: the queried ORS's interim sites the operator changed, keyed by the interim site's SiteId.</summary>
     public List<ChangeRequestInterimSiteAnswers> InterimSites { get; set; } = [];
@@ -644,11 +632,6 @@ public class NewOverseasSiteRequest
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
     public List<string>? OperationCodes { get; set; }
-
-    // RA-659 (user, 2026-12-03): the rest of re-accreditation's add-ORS details. Interim sites have their own endpoints.
-    public List<string>? BaselOecdCodes { get; set; }
-    public string? RepatriatedLoads { get; set; }
-    public bool? ConditionsOfExport { get; set; }
 }
 
 /// <summary>RA-698: Case Management's query on an item, pushed by ManagementBe.</summary>

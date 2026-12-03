@@ -201,30 +201,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                             ContactEmail = "ana@example.com",
                             ContactPhone = "+351 2",
                             OperationCodes = ["R3"],
-                            BaselOecdCodes = ["B3011", "GC030"],
-                            RejectedLoadsArrangements = "Returned to the UK by sea.",
-                            ConditionsOfExport = false,
                         },
-                        // RA-659 (user, 2026-12-03): a new ORS's interim sites.
-                        InterimSiteChanges =
-                        [
-                            new InterimSiteChange
-                            {
-                                Action = InterimSiteChangeAction.Add,
-                                Proposed = new InterimSiteDetails
-                                {
-                                    Country = "Spain",
-                                    SiteName = "Vigo Transfer",
-                                    AddressLine1 = "1 Quay",
-                                    TownOrCity = "Vigo",
-                                    StateOrRegion = "Galicia",
-                                    ContactName = "Ana Ruiz",
-                                    ContactEmail = "ana.ruiz@example.com",
-                                    ContactPhone = "+34 1",
-                                    OperationCodes = ["R13"],
-                                },
-                            },
-                        ],
                     },
                 ],
             },
@@ -291,17 +268,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal("Ana Silva", ors.Contact!.FullName);
         Assert.Equal("ana@example.com", ors.Contact.Email);
         Assert.Equal(["R3"], ors.OperationCodes);
-        Assert.Equal(["B3011", "GC030"], ors.BaselOecdCodes);
-        Assert.Equal("Returned to the UK by sea.", ors.RepatriatedLoads);
-        Assert.False(ors.ConditionsOfExport);
-        var interim = Assert.Single(ors.InterimSites);
-        Assert.Equal(InterimSiteStatus.Active, interim.Status);
-        Assert.Equal("Vigo Transfer", interim.SiteName);
-        Assert.Equal("Galicia", interim.Address!.Region);
-        Assert.Equal("Spain", interim.Address.Country);
-        Assert.Equal("ana.ruiz@example.com", interim.Contact!.Email);
-        Assert.Equal(["R13"], interim.OperationCodes);
-        Assert.Matches("^[0-9]{3}$", interim.SiteNumber);
         Assert.Equal(ValidFrom, ors.FirstApprovedAt);
         Assert.Equal(FirstApprovalSource.RegisteredByChangeRequest, ors.FirstApprovalSource);
         Assert.Equal(ChangeReason.ChangeRequestGranted, ors.LastChange.Reason);
@@ -364,13 +330,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(SiteApprovalDate.Format(ValidFrom), site.ValidFrom);
         Assert.Equal("Lisbon Plastics", site.SiteName);
         Assert.Equal("1 Rua Nova, Lisbon, Portugal", site.SiteAddress);
-        Assert.Equal(("B3011", "GC030", (string?)null), (site.Code1, site.Code2, site.Code3));
-        Assert.Equal("Returned to the UK by sea.", site.RepatriatedLoads);
-        Assert.False(site.ConditionsOfExport);
-        var legacyInterim = Assert.Single(site.InterimSites);
-        Assert.Equal("Vigo Transfer", legacyInterim.SiteName);
-        Assert.Equal(Assert.Single(ors.InterimSites).SiteNumber, legacyInterim.SiteNumber);
-        Assert.Equal(legacyInterim.SiteNumber, (await ItemAsync()).InterimSiteChanges.Single().SiteNumber);
 
         var entry = (
             await Stores.Applications.Versions.FindCurrentAsync(
@@ -474,7 +433,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
         var ors = Assert.Single(await OrssAsync(NewOrsId));
         Assert.Equal(granted.Version, ors.Version);
-        Assert.Single(ors.InterimSites);
         Assert.Single(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
         Assert.Equal(ValidFrom, (await ItemAsync()).ValidFrom);
     }

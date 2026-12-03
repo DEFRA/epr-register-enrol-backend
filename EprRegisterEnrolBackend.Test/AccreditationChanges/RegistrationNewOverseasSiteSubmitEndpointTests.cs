@@ -87,8 +87,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                 ContactName = "Ana Silva",
                 ContactEmail = "ana@example.com",
                 OperationCodes = ["R3"],
-                BaselOecdCodes = ["B3011"],
-                RejectedLoadsArrangements = "Returned to the UK.",
             },
         };
 
