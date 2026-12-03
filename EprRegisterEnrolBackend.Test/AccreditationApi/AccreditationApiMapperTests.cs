@@ -842,6 +842,29 @@ public class AccreditationApiMapperTests
         json.TryGetProperty("statusHistory", out _).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(DateTimeKind.Utc)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public void RegistrationApplication_CarriesWhenItWasCreated_InUtc(DateTimeKind kind)
+    {
+        var json = JsonSerializer
+            .SerializeToElement(
+                AccreditationApiMapper.ToRegistration(
+                    500027,
+                    "R27ER5000270036PL",
+                    [
+                        Application(configure: a =>
+                            a.CreatedAt = new DateTime(2026, 8, 14, 9, 30, 0, kind)
+                        ),
+                    ]
+                ),
+                Web
+            )
+            .GetProperty("applications")[0];
+
+        json.GetProperty("createdAt").GetString().Should().Be("2026-08-14T09:30:00Z");
+    }
+
     // ---- interim site status (RA-781) ----
 
     private static JsonElement InterimOf(InterimSiteModel interim) =>

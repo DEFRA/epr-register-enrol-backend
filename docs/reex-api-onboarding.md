@@ -166,6 +166,7 @@ and phone number. Treat them as personal data.
 | `applications[].year` | the scheme year the application is for |
 | `applications[].applicationReference` | the application's case reference, present once the application is submitted. It tells apart two applications in the same year |
 | `applications[].applicationStatus` | for example `Saved`, `Submitted`, `Approved` or `Rejected` |
+| `applications[].createdAt` | when the application was started, as a UTC time. Starting an application copies the operator's previous accreditation from ReEx, overseas sites included, so this is also when its overseas sites were copied |
 | `applications[].accreditationNumber` | present once the application holds one |
 | `applications[].overseasSites` | every overseas site on the application, selected or not, ordered by `orsId` with unnumbered sites first. Empty for a reprocessor. Not paged |
 | `applications[].overseasSites[].orsId` | always present, and `null` until one is issued |
@@ -451,6 +452,10 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 ## What's new
 
+- Each application on `GET /v1/organisations/{organisationNumber}/registrations/{registrationNumber}`
+  now has `createdAt`, the UTC time the application was started. That is when its overseas sites
+  were copied from ReEx. If your client rejects fields it does not know, allow `createdAt` on a
+  registration's applications.
 - Each item in `GET /v1/accreditations` now has the accreditation's `statusTimeline`, the same as
   getting that accreditation, so you can find its status on a date without a call per accreditation.
   Search still does not send the accreditation's `statusHistory`. If your client rejects fields it
