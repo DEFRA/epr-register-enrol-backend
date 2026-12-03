@@ -632,6 +632,14 @@ From read-only sweeps of the sibling repos. Each item affects facade fidelity or
     `*Versions` collection.
   - Any id a service stores about another service's entity (for example management-be about an
     Accreditation) is that entity's `entityId`.
+  - **One exception, for the read-only support API (RA-754).** The admin API
+    (`docs/openapi/admin-api.yaml`, reachable by the admin service client only, and read-only) shows a
+    record's version history, so it does both things this rule forbids. `GET
+    /admin/operator-journey/{type}/{entityId}/versions` returns every version of a record, each with its
+    `_id` as `id`; and `GET /admin/operator-journey/{type}/{id}` finds one document with `find({_id})`
+    in the type's `*Versions` collection (or `organisations`, which has no versions), through
+    `OperatorJourneyStore`, not the repository. Nothing else crosses a boundary with a version `_id`: no
+    other route, header, event, work-item payload or message carries one.
 
 ### 3.2 Entities
 
