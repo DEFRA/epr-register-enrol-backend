@@ -1,6 +1,18 @@
 # Register & Enrol backend: splitting the application aggregate into a domain model
 
-**Repo:** `epr-register-enrol-backend` (.NET, MongoDB) · **Baseline:** `origin/main` @ `308f73f` (includes PR #210) · **Status:** draft v6.15, with the 2026 import descoped · **Dates:** v1 2026-10-20, v2 2026-10-21, v3 2026-10-22, v4 2026-10-26, v5 2026-10-26, v6 2026-10-27, v6.1 2026-10-28, v6.2 2026-11-03, v6.3 2026-11-03, v6.4 2026-11-04, v6.5 2026-11-04, v6.6 2026-11-05, v6.7 2026-11-06, v6.8 2026-11-06, v6.9 2026-11-06, v6.10 2026-11-09, v6.12 2026-11-14, v6.13 2026-11-16, v6.14 2026-11-16, v6.15 2026-11-18
+**Repo:** `epr-register-enrol-backend` (.NET, MongoDB) · **Baseline:** `origin/main` @ `308f73f` (includes PR #210) · **Status:** draft v6.16, with the 2026 import descoped · **Dates:** v1 2026-10-20, v2 2026-10-21, v3 2026-10-22, v4 2026-10-26, v5 2026-10-26, v6 2026-10-27, v6.1 2026-10-28, v6.2 2026-11-03, v6.3 2026-11-03, v6.4 2026-11-04, v6.5 2026-11-04, v6.6 2026-11-05, v6.7 2026-11-06, v6.8 2026-11-06, v6.9 2026-11-06, v6.10 2026-11-09, v6.12 2026-11-14, v6.13 2026-11-16, v6.14 2026-11-16, v6.15 2026-11-18, v6.16 2026-12-03
+
+**Changes in v6.16 (2026-12-03): a new registered ORS granted in year (RA-659)**
+
+- **A fourth `firstApprovalSource`, `RegisteredByChangeRequest`.** A granted add-new-overseas-site change request adds
+  the site as a new Active ORS of the registration, under the ORS id the item was given at submission, with the grant
+  date as `firstApprovedAt`. Legacy writes that date as the site's `validFrom` on the registration's current-year
+  Approved accreditation application, the only legacy copy of the site, so unlike `ChangeRequest` the read model serves
+  it as `validFrom` wherever the ORS is held. That replaces v6.10's "only ReEx's date is served to every application
+  holding the site": ReEx's dates and this source's are.
+- **The site is added unselected**: no Accreditation Overseas Site entry is written, because a registered ORS is not on
+  any accreditation. A registration-only operator has no legacy document, and its manage page lists the model's
+  Active ORSs.
 
 **Changes in v6.15 (2026-11-18): the RA-794 isNewSite correction**
 
