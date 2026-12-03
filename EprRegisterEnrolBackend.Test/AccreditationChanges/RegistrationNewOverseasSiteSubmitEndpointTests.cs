@@ -151,6 +151,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                 ("Lisbon Plastics", "016", ChangeItemStatus.Submitted, "IYC-ORS-2026-00001"),
                 ("Porto Plastics", "017", ChangeItemStatus.Submitted, "IYC-ORS-2026-00002")
             );
+        var view = await response.Content.ReadFromJsonAsync<ChangeRequestView>(Ct);
+        view!.SubmissionReference.Should().Be("SUB-2026-0001");
     }
 
     // The first ORS of a registration with none is 001.

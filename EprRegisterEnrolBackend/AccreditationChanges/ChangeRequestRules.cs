@@ -333,7 +333,8 @@ public static class ChangeRequestRules
             sites,
             sites.Count > 0 && sites.All(s => s.IsComplete),
             Charge(ChargeableSites(request)),
-            request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(tonnage) : null
+            request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(tonnage) : null,
+            request.SubmissionReference
         );
     }
 }
@@ -410,7 +411,10 @@ public sealed record ChangeRequestView(
     List<ChangeRequestSiteView> Sites,
     bool IsComplete,
     ChargeView Charge,
-    TonnageBandUpgradeView? TonnageBandUpgrade
+    TonnageBandUpgradeView? TonnageBandUpgrade,
+    // RA-739/767: the one reference Case Management gives the whole submission, which the
+    // operator's submitted page shows. Null until submitted.
+    string? SubmissionReference
 );
 
 /// <summary>RA-697: the API's shape for a tonnage band upgrade item, kept apart from the stored model.</summary>
