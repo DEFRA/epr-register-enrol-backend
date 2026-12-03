@@ -797,7 +797,8 @@ public static class AccreditationChangeEndpoints
                 .OfType<string>()
                 .Distinct()
                 .ToList(),
-            // RA-698: while any item is queried the operator answers it, and adds and manages no other ORS.
+            // RA-698: informational only. The queried ORS alone is held, by the one-active-change rule (HeldElsewhere);
+            // every other ORS can still be added, changed or withdrawn while the query is open.
             HasOpenQuery = requests.Exists(r => r.Sites.Exists(s => s.Status == ChangeItemStatus.Queried)),
         };
     }
