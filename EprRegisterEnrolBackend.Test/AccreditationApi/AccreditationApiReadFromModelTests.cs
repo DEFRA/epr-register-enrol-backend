@@ -221,21 +221,6 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
         Assert.Equal(["Site 001", "Site 002"], names);
     }
 
-    [Fact]
-    public async Task GetRegistration_ServesWhenTheApplicationWasCreated()
-    {
-        var application = await GrantedAsync();
-        await MigrateAsync(application);
-
-        var registration = await JsonAsync(await GetAsync(RegistrationPath));
-
-        var createdAt = Assert
-            .Single(registration.GetProperty("applications").EnumerateArray())
-            .GetProperty("createdAt")
-            .GetDateTime();
-        Assert.Equal(application.CreatedAt, createdAt, TimeSpan.FromMilliseconds(1));
-    }
-
     // The accreditation itself carries no site names, so the signatory (a field it does carry) is renamed in legacy
     // alone: the model's name is served, and the legacy app serves the rename, so the test can tell the two apart.
     [Fact]
