@@ -91,6 +91,12 @@ public class PaymentApplication
 
     /// <summary>When Case Management was told this work item has been paid by card. Null until then.</summary>
     public DateTime? CaseManagementNotifiedAt { get; set; }
+
+    /// <summary>
+    /// When Case Management refused the card payment notice as invalid (400). It is not sent again: the work item
+    /// needs marking as paid by hand. Null unless refused.
+    /// </summary>
+    public DateTime? CaseManagementRejectedAt { get; set; }
 }
 
 public class PaymentLegacyLink

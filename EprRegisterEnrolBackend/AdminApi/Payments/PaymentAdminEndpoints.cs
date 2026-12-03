@@ -221,7 +221,8 @@ public sealed record PaymentAdminRow(
                     a.Label,
                     a.ChargePence,
                     a.WorkItemId,
-                    a.CaseManagementNotifiedAt
+                    a.CaseManagementNotifiedAt,
+                    a.CaseManagementRejectedAt
                 ))
                 .ToList()
         );
@@ -232,5 +233,6 @@ public sealed record PaymentAdminApplication(
     string? Label,
     int ChargePence,
     Guid? WorkItemId,
-    DateTime? CaseManagementNotifiedAt
+    DateTime? CaseManagementNotifiedAt,
+    DateTime? CaseManagementRejectedAt
 );

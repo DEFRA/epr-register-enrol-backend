@@ -77,7 +77,7 @@ public sealed class PaymentEndpointsTests : IDisposable
                 Arg.Any<CardPaymentNotice>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(true);
+            .Returns(CardPaymentNoticeResult.Recorded);
         _client = _factory.CreateClient();
         return _client;
     }
@@ -652,7 +652,7 @@ public sealed class PaymentEndpointsTests : IDisposable
                 Arg.Any<CardPaymentNotice>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(false, true);
+            .Returns(CardPaymentNoticeResult.Retry, CardPaymentNoticeResult.Recorded);
         var request = Seed(Charged);
         await Create(request);
         _govPay.States["govpay1"] = ("success", null, 32800);
@@ -662,6 +662,32 @@ public sealed class PaymentEndpointsTests : IDisposable
         await Return(ReturnToken());
 
         _payments.All.Single().Applications[0].CaseManagementNotifiedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Return_stops_telling_Case_Management_once_it_refuses_the_notice_as_invalid()
+    {
+        Client();
+        _factory!
+            .MockCaseWorkingAdapter.RecordCardPaymentAsync(
+                Arg.Any<Guid>(),
+                Arg.Any<CardPaymentNotice>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(CardPaymentNoticeResult.Rejected);
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 32800);
+
+        await Return(ReturnToken());
+        await Return(ReturnToken());
+
+        var application = _payments.All.Single().Applications[0];
+        application.CaseManagementNotifiedAt.Should().BeNull();
+        application.CaseManagementRejectedAt.Should().NotBeNull();
+        await _factory
+            .MockCaseWorkingAdapter.Received(1)
+            .RecordCardPaymentAsync(Arg.Any<Guid>(), Arg.Any<CardPaymentNotice>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -90,18 +90,24 @@ public sealed class PaymentLifecycle(
 
     // RA-720: once GOV.UK Pay has confirmed the payment, each work item it covers is marked as paid by card in Case
     // Management. Not cancellable (the operator may have gone) and never fails the caller: a work item not told yet
-    // keeps a null CaseManagementNotifiedAt and is tried again on the next read.
+    // keeps a null CaseManagementNotifiedAt and is tried again on the next read. One Case Management refuses as
+    // invalid (400) gets CaseManagementRejectedAt instead and is not sent again, as resending won't change the
+    // answer; it is logged once at Error, to be alerted on and the work item marked as paid by hand.
     public async Task NotifyCaseManagementAsync(PaymentRecord payment)
     {
         if (!payment.Paid || payment.Method != PaymentMethod.GovUkPay || payment.GovUkPay?.PaymentId is not { } govUkPayId)
             return;
-        var pending = payment.Applications.Where(a => a.WorkItemId is not null && a.CaseManagementNotifiedAt is null).ToList();
+        var pending = payment
+            .Applications.Where(a =>
+                a.WorkItemId is not null && a.CaseManagementNotifiedAt is null && a.CaseManagementRejectedAt is null
+            )
+            .ToList();
         if (pending.Count == 0)
             return;
         var paidAt = payment.PaidAt ?? Now;
         foreach (var application in pending)
         {
-            var told = await caseWorking.RecordCardPaymentAsync(
+            var result = await caseWorking.RecordCardPaymentAsync(
                 application.WorkItemId!.Value,
                 new CardPaymentNotice(
                     application.ChargePence,
@@ -112,14 +118,29 @@ public sealed class PaymentLifecycle(
                 ),
                 CancellationToken.None
             );
-            if (told)
-                application.CaseManagementNotifiedAt = Now;
-            else
-                logger.LogWarning(
-                    "Case Management was not told that work item {WorkItemId} was paid by payment {PaymentId}",
-                    application.WorkItemId,
-                    payment.PaymentId
-                );
+            switch (result)
+            {
+                case CardPaymentNoticeResult.Recorded:
+                    application.CaseManagementNotifiedAt = Now;
+                    break;
+                case CardPaymentNoticeResult.Rejected:
+                    application.CaseManagementRejectedAt = Now;
+                    logger.LogError(
+                        "Case Management refused to record that work item {WorkItemId} was paid by payment {PaymentId} "
+                            + "for submission {SubmissionReference}; it will not be sent again and needs marking as paid by hand",
+                        application.WorkItemId,
+                        payment.PaymentId,
+                        payment.SubmissionReference
+                    );
+                    break;
+                default:
+                    logger.LogWarning(
+                        "Case Management was not told that work item {WorkItemId} was paid by payment {PaymentId}",
+                        application.WorkItemId,
+                        payment.PaymentId
+                    );
+                    break;
+            }
         }
         if (!await store.UpdateAsync(payment, CancellationToken.None))
             logger.LogWarning("Payment {PaymentId} changed while recording Case Management notifications", payment.PaymentId);

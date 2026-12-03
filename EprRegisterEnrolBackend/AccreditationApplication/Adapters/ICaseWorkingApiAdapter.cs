@@ -55,8 +55,9 @@ public interface ICaseWorkingApiAdapter
     );
 
     // RA-720: tells ManagementBe GOV.UK Pay has confirmed a card payment covering this work item. Never throws:
-    // false when it could not be told, for the caller to log and try again later.
-    Task<bool> RecordCardPaymentAsync(
+    // Retry when it could not be told this time (unreachable, 409, 5xx), Rejected when it refused the notice as
+    // invalid (400), which sending it again won't change.
+    Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
         Guid workItemId,
         CardPaymentNotice payment,
         CancellationToken cancellationToken = default
@@ -138,6 +139,18 @@ public enum WithdrawResult
     Succeeded,
     Refused,
     Failed,
+}
+
+/// <summary>RA-720: whether ManagementBe recorded a card payment notice.</summary>
+public enum CardPaymentNoticeResult
+{
+    Recorded,
+
+    /// <summary>Not told this time (unreachable, timed out, 409 or 5xx): try again on the next read.</summary>
+    Retry,
+
+    /// <summary>Refused as invalid (400), such as an amount that doesn't match the charge: needs fixing by hand.</summary>
+    Rejected,
 }
 
 /// <summary>RA-720: a confirmed GOV.UK Pay card payment, as ManagementBe records it on one work item.</summary>
