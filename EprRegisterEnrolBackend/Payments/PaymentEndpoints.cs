@@ -129,8 +129,7 @@ public static class PaymentEndpoints
         if (!await payments.Payments.InsertAsync(payment, ct))
             return Problem(InProgress, StatusCodes.Status409Conflict);
 
-        var returnUrl =
-            $"{config.FrontendBaseUrl.TrimEnd('/')}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
+        var returnUrl = ReturnUrl(config.FrontendBaseUrl, applicationId, request.RequestId, accreditation, token);
 
         GovPayResponse response;
         try
@@ -179,6 +178,27 @@ public static class PaymentEndpoints
         }
 
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
+    }
+
+    /// <summary>
+    /// RA-659 / 95r: where GOV.UK Pay sends the operator back to: the frontend's manage path page for the change
+    /// request, keyed as the manage pages are, by the organisation number, the registration number and the material.
+    /// An accreditation without either number (legacy data) returns to the old accreditation-keyed URL, which the
+    /// frontend still serves (it redirects to the manage path).
+    /// </summary>
+    internal static string ReturnUrl(
+        string frontendBaseUrl,
+        string applicationId,
+        string requestId,
+        AccreditationApplicationModel accreditation,
+        string token
+    )
+    {
+        var baseUrl = frontendBaseUrl.TrimEnd('/');
+        return accreditation.OrgId is { } organisationNumber
+            && !string.IsNullOrWhiteSpace(accreditation.RegistrationReference)
+            ? $"{baseUrl}/manage/{organisationNumber}/{Uri.EscapeDataString(accreditation.RegistrationReference)}/{accreditation.MaterialType}/change-applications/{Uri.EscapeDataString(requestId)}/payment/return/{token}"
+            : $"{baseUrl}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
     }
 
     // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
