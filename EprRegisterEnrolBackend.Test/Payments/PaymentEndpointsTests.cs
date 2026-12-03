@@ -198,12 +198,11 @@ public sealed class PaymentEndpointsTests : IDisposable
         amount.Should().Be(65600);
         reference.Should().Be("PR/PK/EXP/50019");
         description.Should().Contain("add 2 new overseas reprocessing sites").And.Contain("£328 each");
-        // RA-659 / 95r: back to the manage path's page for the request.
-        var registrationNumber = DevExporterOrg.InYearChange.RegistrationNumberFor(Year);
+        // RA-659: the accreditation-keyed address, which every frontend version serves.
         returnUrl
             .Should()
             .StartWith(
-                $"http://frontend.test/manage/50019/{registrationNumber}/{DevExporterOrg.Material}/change-applications/{request.RequestId}/payment/return/"
+                $"http://frontend.test/accreditation/manage-overseas-sites/{request.ApplicationId}/payment/return/"
             );
 
         var payment = _payments.All.Single();
@@ -218,49 +217,14 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.Languages.Should().Equal("en");
     }
 
-    // RA-659 / 95r: legacy data without the numbers the manage path needs returns to the old accreditation-keyed URL,
-    // which the frontend still serves.
-    [Theory]
-    [InlineData(null, "R26EX0500190001PL")]
-    [InlineData(50019, null)]
-    [InlineData(50019, " ")]
-    public void Return_url_falls_back_to_the_accreditation_path_without_the_organisation_or_registration_number(
-        int? organisationNumber,
-        string? registrationNumber
-    )
-    {
-        var accreditation = new AccreditationApplicationModel
-        {
-            OrganisationId = Org,
-            Year = Year,
-            MaterialType = MaterialType.Plastic,
-            OrgId = organisationNumber,
-            RegistrationReference = registrationNumber,
-        };
-
-        PaymentEndpoints
-            .ReturnUrl("http://frontend.test/", "app-1", "req-1", accreditation, "tok")
-            .Should()
-            .Be("http://frontend.test/accreditation/manage-overseas-sites/app-1/payment/return/tok");
-    }
-
+    // RA-659: the frontend serves this address before and after its change application moved to the manage path, so
+    // the return does not depend on which service deploys first.
     [Fact]
-    public void Return_url_escapes_the_registration_number_and_request_id()
-    {
-        var accreditation = new AccreditationApplicationModel
-        {
-            OrganisationId = Org,
-            Year = Year,
-            MaterialType = MaterialType.Glass,
-            OrgId = 50019,
-            RegistrationReference = "R26/EX",
-        };
-
+    public void Return_url_is_the_accreditation_keyed_address_with_the_application_id_escaped() =>
         PaymentEndpoints
-            .ReturnUrl("http://frontend.test", "app-1", "req 1", accreditation, "tok")
+            .ReturnUrl("http://frontend.test/", "app 1", "tok")
             .Should()
-            .Be("http://frontend.test/manage/50019/R26%2FEX/Glass/change-applications/req%201/payment/return/tok");
-    }
+            .Be("http://frontend.test/accreditation/manage-overseas-sites/app%201/payment/return/tok");
 
     // GOV.UK Pay's pages follow the operator's language: Welsh when asked, English otherwise.
     [Theory]
