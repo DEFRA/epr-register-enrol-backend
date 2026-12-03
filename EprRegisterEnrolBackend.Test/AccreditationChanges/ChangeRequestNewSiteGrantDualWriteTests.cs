@@ -210,7 +210,12 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.True(inserted);
     }
 
-    private Task<HttpResponseMessage> PushAsync(string toStateId, DateTime occurredAt, bool withEffectiveDate = true) =>
+    private Task<HttpResponseMessage> PushAsync(
+        string toStateId,
+        DateTime occurredAt,
+        bool withEffectiveDate = true,
+        DateOnly? effectiveDate = null
+    ) =>
         _client.PostAsJsonAsync(
             $"/api/v1/accreditation-changes/case-management/{_workItemId}/status",
             new
@@ -220,7 +225,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                 actionId = toStateId,
                 actionDisplayName = toStateId,
                 occurredAt,
-                effectiveDate = toStateId == "approved" && withEffectiveDate ? GrantDate : (DateOnly?)null,
+                effectiveDate = toStateId == "approved" && withEffectiveDate ? effectiveDate ?? GrantDate : (DateOnly?)null,
             },
             Ct
         );
@@ -435,6 +440,28 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(granted.Version, ors.Version);
         Assert.Single(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
         Assert.Equal(ValidFrom, (await ItemAsync()).ValidFrom);
+    }
+
+    // RA-659: Case Management dates a new ORS's grant from its confirm contact, so a retry on a later day names a later
+    // date. It is accepted as the retry it is: the ORS stays registered from the first date and nothing is granted again.
+    [Fact]
+    public async Task Approved_RetriedOnALaterDayWithAnotherDate_IsIdempotentAndKeepsTheGrantDate()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", Watermark.AddMinutes(5))).StatusCode);
+        var granted = Assert.Single(await OrssAsync(NewOrsId));
+
+        var retried = await PushAsync("approved", Watermark.AddDays(1), effectiveDate: GrantDate.AddDays(1));
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        var ors = Assert.Single(await OrssAsync(NewOrsId));
+        Assert.Equal(granted.Version, ors.Version);
+        Assert.Equal(ValidFrom, ors.FirstApprovedAt);
+        Assert.Single(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
+        var item = await ItemAsync();
+        Assert.Equal(ValidFrom, item.ValidFrom);
+        Assert.Equal(Watermark.AddMinutes(5), item.CaseManagementStatusUpdatedAt);
     }
 
     // A refusal adds nothing anywhere; the item keeps its ORS id, which is used up (task 005 never gives it again).

@@ -307,10 +307,17 @@ public static class ChangeRequestStatusEndpoints
     // landed here (a lost reply, or a failed write on its side). Accepting a repeat with another date would let it
     // commit that date while the site stays accredited from this one, so it is a 409. Null when the dates agree, the
     // push is not an approval, the item holds no date to compare, or (RA-782) the item is an update, whose date is
-    // the day it was determined, which a caseworker doesn't correct.
+    // the day it was determined, which a caseworker doesn't correct. RA-659: nor a new ORS, which Case Management
+    // dates from its confirm contact, so a retry on a later day names a later date, and which no caseworker corrects.
+    // It stays registered from the first date.
     private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
     {
-        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || item.ValidFrom is not { } grantedFrom)
+        if (
+            push.MappedStatus != ChangeItemStatus.Approved
+            || item.IsUpdate
+            || item.IsNewSite
+            || item.ValidFrom is not { } grantedFrom
+        )
             return null;
 
         var grantedOn = DateOnly.FromDateTime(grantedFrom);
