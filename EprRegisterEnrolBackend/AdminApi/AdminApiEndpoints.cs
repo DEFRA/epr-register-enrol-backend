@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AdminApi.Payments;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -77,6 +78,7 @@ public static class AdminApiEndpoints
 
         // RA-753: the Operator journey search over the domain-model collections.
         group.MapOperatorJourneyEndpoints();
+        group.MapPaymentAdminEndpoints();
     }
 
     /// <summary>

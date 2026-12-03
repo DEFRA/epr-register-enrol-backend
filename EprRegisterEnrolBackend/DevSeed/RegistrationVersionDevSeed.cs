@@ -9,7 +9,7 @@ namespace EprRegisterEnrolBackend.DevSeed;
 internal static class RegistrationVersionDevSeed
 {
     /// <summary>
-    /// An Approved English registration, as imported from ReEx, for the stub ReEx registry's org
+    /// An Approved registration (English unless <paramref name="nation"/> says otherwise), as imported from ReEx, for the stub ReEx registry's org
     /// <paramref name="orgId"/>.
     /// </summary>
     internal static RegistrationEntity ApprovedRegistration(
@@ -17,7 +17,8 @@ internal static class RegistrationVersionDevSeed
         ObjectId reExRegistrationId,
         string registrationNumber,
         WasteProcessingKind wasteProcessingType,
-        MaterialType material
+        MaterialType material,
+        Nation nation = Nation.England
     ) =>
         new()
         {
@@ -30,7 +31,7 @@ internal static class RegistrationVersionDevSeed
             Status = RegistrationStatus.Approved,
             WasteProcessingType = wasteProcessingType,
             Material = material,
-            Nation = Nation.England,
+            Nation = nation,
             Source = new EntitySource { System = SourceSystem.ReEx },
         };
 
