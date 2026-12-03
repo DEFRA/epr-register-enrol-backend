@@ -385,7 +385,12 @@ public class HttpCaseWorkingApiAdapter(
             Coordinates = effective.Coordinates,
             OperationCodes = effective.OperationCodes,
             ConditionsOfExport = effective.ConditionsOfExport,
-            BesEvidence = BesEvidenceFiles(site.BesEvidence),
+            // RA-676: evidence a withdrawn ORS still holds that counts for this add is sent with the request's own.
+            BesEvidence = BesEvidenceFiles(
+                ChangeRequestRules.HeldBesEvidenceCounts(ors, effective)
+                    ? ChangeRequestRules.GrantedBesEvidence(ors, site.BesEvidence)
+                    : site.BesEvidence
+            ),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),
             ChargePence = site.ChargePence,
         };

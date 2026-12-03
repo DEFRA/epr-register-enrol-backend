@@ -1007,6 +1007,20 @@ public static class AccreditationChangeEndpoints
             return await SaveAndViewAsync(draft, accreditation!, services);
         if (holder is { IsUpdate: true } && HoldsBesEvidenceFile(accreditation!, siteId, fileId))
             return Results.UnprocessableEntity(HeldBesEvidenceMessage);
+        // RA-676: a file a withdrawn ORS holds is removed from the ORS. It was sent with the withdrawal, so it is only
+        // unlinked, never deleted from storage.
+        var heldSite = ChangeRequestRules.FindSite(accreditation!, siteId);
+        if (
+            holder is { IsUpdate: false, IsWithdrawal: false }
+            && heldSite is not null
+            && ChangeRequestRules.IsWithdrawn(heldSite)
+            && heldSite.BesEvidence?.BesEvidenceUploads.RemoveAll(f => f.FileId == fileId) > 0
+        )
+        {
+            if (await services.Applications.UpdateAsync(accreditation!, null) is null)
+                return Results.Conflict(ConcurrentEditMessage);
+            return await SaveAndViewAsync(draft, accreditation!, services);
+        }
         return Results.NotFound();
     }
 

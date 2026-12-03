@@ -65,8 +65,10 @@ internal static class ChangeRequestWithdrawGrant
             InterimSiteSync.Normalise(site);
             site.Selected = false;
             site.ValidTo = validToText;
-            // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
-            site.BesEvidence = null;
+            // Its BES evidence is kept, with the country and conditions of export it was held under: adding the ORS again
+            // counts it only while both are unchanged (ChangeRequestRules.HeldBesEvidenceCounts).
+            site.HeldBesCountry = site.Country;
+            site.HeldBesConditionsOfExport = site.ConditionsOfExport;
             var active = InterimSiteSync.Active(site).ToList();
             site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
             foreach (var interim in active)

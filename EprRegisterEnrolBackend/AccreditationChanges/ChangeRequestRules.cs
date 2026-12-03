@@ -178,6 +178,21 @@ public static class ChangeRequestRules
             : EprRegisterEnrolBackend.Utils.CountryClassifications.IsEu(effective.Country)
                 || EprRegisterEnrolBackend.Utils.CountryClassifications.IsOecd(effective.Country);
 
+    /// <summary>
+    /// RA-676: the evidence a withdrawn ORS still holds counts for adding it again while it is clean and the ORS's country
+    /// and conditions of export are what they were when it was withdrawn; otherwise a new upload is needed.
+    /// </summary>
+    public static bool HeldBesEvidenceCounts(OverseasSiteModel? site, ChangeRequestSiteAnswers effective) =>
+        site is not null
+        && IsWithdrawn(site)
+        && HasCleanBesEvidence(site.BesEvidence)
+        && string.Equals(
+            string.IsNullOrWhiteSpace(effective.Country) ? site.Country : effective.Country,
+            site.HeldBesCountry,
+            StringComparison.OrdinalIgnoreCase
+        )
+        && effective.ConditionsOfExport == site.HeldBesConditionsOfExport;
+
     public static bool HasCleanBesEvidence(BesEvidenceModel? evidence)
     {
         var uploads = evidence?.BesEvidenceUploads ?? [];
@@ -254,7 +269,11 @@ public static class ChangeRequestRules
             missing.Add(OperationCodes);
         if (effective.ConditionsOfExport is null)
             missing.Add(ConditionsOfExport);
-        if (IsBesEvidenceRequired(site, effective) && !HasCleanBesEvidence(requestSite.BesEvidence))
+        if (
+            IsBesEvidenceRequired(site, effective)
+            && !HasCleanBesEvidence(requestSite.BesEvidence)
+            && !HeldBesEvidenceCounts(site, effective)
+        )
             missing.Add(BesEvidence);
         return missing;
     }
@@ -343,7 +362,10 @@ public static class ChangeRequestRules
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
                     !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective),
-                    requestSite.BesEvidence,
+                    // RA-676: evidence a withdrawn ORS holds that counts for this add is shown with the request's own.
+                    HeldBesEvidenceCounts(site, effective)
+                        ? GrantedBesEvidence(site, requestSite.BesEvidence)
+                        : requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
                     requestSite.ItemId,
