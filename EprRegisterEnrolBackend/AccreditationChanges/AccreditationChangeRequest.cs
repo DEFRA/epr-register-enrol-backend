@@ -81,7 +81,8 @@ public class AccreditationChangeRequest
 
     /// <summary>
     /// RA-739: Case Management's <c>SUB-{yyyy}-{seq}</c> reference, shared by the work items one submission
-    /// created. Stored for support and not shown to the operator: each item holds its own application reference.
+    /// created. Shown to the operator on the change request and pay pages; each item also holds its own application
+    /// reference.
     /// </summary>
     public string? SubmissionReference { get; set; }
 
