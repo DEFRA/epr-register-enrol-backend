@@ -168,9 +168,10 @@ public static class ApplicationProjection
             IsEu = fields["isEu"].AsBoolean,
             IsOecd = fields["isOecd"].AsBoolean,
             // What legacy holds: a granted change request's date on this accreditation (3bb.43), else ReEx's string as
-            // received; never an approval here.
-            ValidFrom = SiteApprovalDate.Format(accreditedFrom) ?? ors.LegacyValidFrom(),
+            // received; never an approval here. RA-676: a withdrawn ORS's entry keeps the date it was accredited from.
+            ValidFrom = SiteApprovalDate.Format(accreditedFrom) ?? entry.ValidFrom ?? ors.LegacyValidFrom(),
             Selected = entry.Selected,
+            ValidTo = entry.ValidTo,
             BesEvidence = Convert<BesEvidenceModel>(entry.BesEvidence),
             IsNewSite = entry.IsNewSite,
             RegisteredNowAccredited = entry.RegisteredNowAccredited,

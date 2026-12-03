@@ -454,9 +454,11 @@ public static class AccreditationChangeEndpoints
         if (InvalidChangeType(changeType) is { } invalid)
             return invalid;
         var isUpdate = changeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+        var isWithdrawal = changeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
 
         var site = ChangeRequestRules.FindSite(accreditation!, body.SiteId);
-        if (SiteStateProblem(site, isUpdate) is { } stateProblem)
+        // RA-676: a withdrawal, like an update, is of an approved ORS.
+        if (SiteStateProblem(site, isUpdate, isWithdrawal) is { } stateProblem)
             return stateProblem;
 
         var requests = await services.Requests.ListAsync(
@@ -470,8 +472,13 @@ public static class AccreditationChangeEndpoints
 
         var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
         // An ORS is in the draft once, so starting its change again returns the draft as it is.
-        if (draft is not null && draft.Sites.Exists(s => s.SiteId == body.SiteId))
+        if (draft?.Sites.Find(s => s.SiteId == body.SiteId) is { } inDraft)
+        {
+            // RA-676 Q8: an ORS with a change in progress can't be withdrawn, nor changed while it is to be withdrawn.
+            if (inDraft.ChangeType != changeType)
+                return Results.Conflict("This overseas site is already in the draft change request with a different change.");
             return Results.Ok(ChangeRequestRules.ToView(draft, accreditation!));
+        }
         // RA-767: Case Management replays the request's one submission as it first received it, so nothing can join
         // a request it may already hold.
         if (draft is not null && draft.Sites.Exists(draft.IsFixed))
@@ -496,29 +503,33 @@ public static class AccreditationChangeEndpoints
         changeType
             is AccreditationChangeRequest.AddOverseasSiteChangeType
                 or AccreditationChangeRequest.UpdateOverseasSiteChangeType
+                or AccreditationChangeRequest.WithdrawOverseasSiteChangeType
             ? null
             : Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
                     [nameof(AddChangeRequestSiteRequest.ChangeType)] =
                     [
-                        $"ChangeType must be {AccreditationChangeRequest.AddOverseasSiteChangeType} or {AccreditationChangeRequest.UpdateOverseasSiteChangeType}.",
+                        $"ChangeType must be {AccreditationChangeRequest.AddOverseasSiteChangeType}, {AccreditationChangeRequest.UpdateOverseasSiteChangeType} or {AccreditationChangeRequest.WithdrawOverseasSiteChangeType}.",
                     ],
                 }
             );
 
     // 404 for a site the GET view does not list (unknown, or never registered), so a client
     // cannot tell the two apart; 409 for a listed site that cannot be added in its state.
-    private static IResult? SiteStateProblem(OverseasSiteModel? site, bool isUpdate)
+    private static IResult? SiteStateProblem(OverseasSiteModel? site, bool isUpdate, bool isWithdrawal)
     {
         var status = site is null ? null : ChangeRequestRules.AccreditationStatus(site);
         if (status is null)
             return Results.NotFound();
         var accredited = status == SiteAccreditationStatus.Accredited;
-        if (!isUpdate && accredited)
+        var needsApproved = isUpdate || isWithdrawal;
+        if (!needsApproved && accredited)
             return Results.Conflict("This overseas site is already approved.");
         if (isUpdate && !accredited)
             return Results.Conflict("Only an approved overseas site's details can be changed.");
+        if (isWithdrawal && !accredited)
+            return Results.Conflict("Only an approved overseas site can be withdrawn.");
         return null;
     }
 
@@ -617,6 +628,9 @@ public static class AccreditationChangeEndpoints
 
         if (draft.IsFixed(requestSite))
             return Results.Conflict(ItemFixedMessage);
+        // RA-676: a withdrawal holds no answers or details; the only thing to do with it is remove it from the request.
+        if (requestSite.IsWithdrawal)
+            return Results.Conflict("A withdrawal has nothing to change. Remove it from the request instead.");
         if (requestSite.IsUpdate)
             return await PatchUpdateAsync(body, requestSite, draft, accreditation!, services);
         if (body.HasDetails)
@@ -914,6 +928,9 @@ public static class AccreditationChangeEndpoints
         // Case Management may hold this site with the files it was sent, and would replay them.
         if (draft.IsFixed(requestSite))
             return Results.Conflict(ItemFixedMessage);
+        // RA-676: a withdrawal takes no evidence.
+        if (requestSite.IsWithdrawal)
+            return Results.UnprocessableEntity("A withdrawal does not take evidence of broadly equivalent standards.");
 
         // 422, as the other request rules here: a site inside the EU or OECD, or whose conditions
         // of export are met, takes no BES evidence.

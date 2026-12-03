@@ -27,6 +27,9 @@ public class SubmittedOverseasSite
     public bool IsEu { get; set; }
     public bool IsOecd { get; set; }
     public string? ValidFrom { get; set; }
+
+    /// <summary>RA-676: when the site was withdrawn from the accreditation; null if it never was.</summary>
+    public string? ValidTo { get; set; }
     public bool Selected { get; set; } = true;
     public BesEvidence? BesEvidence { get; set; }
     public bool IsNewSite { get; set; }

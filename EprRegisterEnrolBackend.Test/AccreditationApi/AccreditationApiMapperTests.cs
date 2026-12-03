@@ -213,6 +213,21 @@ public class AccreditationApiMapperTests
                 }
         );
 
+    // RA-676: a withdrawn ORS is no longer selected, so the /v1 overseas sites stop serving it.
+    [Fact]
+    public void AccreditedSites_LeavesOutAnOrsWithdrawnFromTheAccreditation()
+    {
+        var application = ExporterWithSites();
+        application.OverseasSites!.Sites[0].ValidTo = "2027-02-01";
+        application.OverseasSites.Sites[0].Selected = false;
+
+        AccreditationApiMapper
+            .AccreditedSites(application)
+            .Select(s => s.OrsId)
+            .Should()
+            .Equal("001");
+    }
+
     [Fact]
     public void SearchItem_ForAnExporter_HasTheSameOverseasSitesAsTheSingleAccreditation()
     {

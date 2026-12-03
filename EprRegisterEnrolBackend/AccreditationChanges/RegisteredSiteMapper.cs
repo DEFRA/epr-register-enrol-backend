@@ -55,7 +55,7 @@ public static class RegisteredSiteMapper
             Selected = false,
             IsNewSite = false,
             InterimSites = ors
-                .InterimSites.Where(i => i.Status == InterimSiteStatus.Active)
+                .InterimSites.Where(i => i.Status is InterimSiteStatus.Active or InterimSiteStatus.Withdrawn)
                 .Select(ToInterimSite)
                 .ToList(),
         };
@@ -63,7 +63,8 @@ public static class RegisteredSiteMapper
         return site;
     }
 
-    // Active ones only: a proposed, withdrawn or discarded interim site is not part of the registration.
+    // Active and withdrawn ones (RA-676: a withdrawn ORS stays registered and still lists the interim sites it lost, with
+    // their removal date); a proposed or discarded interim site is not part of the registration.
     private static InterimSiteModel ToInterimSite(InterimSiteEntry interim) =>
         new()
         {
@@ -81,5 +82,6 @@ public static class RegisteredSiteMapper
             ContactPhone = interim.Contact?.Phone ?? string.Empty,
             OperationCodes = [.. interim.OperationCodes],
             CreatedAt = interim.CreatedAt,
+            RemovedAt = interim.Status == InterimSiteStatus.Withdrawn ? interim.RemovedAt : null,
         };
 }
