@@ -191,12 +191,16 @@ public static class AdminApiEndpoints
             );
         }
 
-        return Results.Text(
+        return RelaxedJson(stored);
+    }
+
+    /// <summary>A stored document as the admin reads return it: the raw document in relaxed extended JSON.</summary>
+    internal static IResult RelaxedJson(BsonDocument stored) =>
+        Results.Text(
             stored.ToJson(new JsonWriterSettings { OutputMode = JsonOutputMode.RelaxedExtendedJson }),
             "application/json",
             System.Text.Encoding.UTF8
         );
-    }
 
     private static async Task<IResult> SearchLegacyAccreditationApplications(
         HttpContext http,
