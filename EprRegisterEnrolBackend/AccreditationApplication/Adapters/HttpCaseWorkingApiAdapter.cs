@@ -378,7 +378,8 @@ public class HttpCaseWorkingApiAdapter(
     }
 
     // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
-    // registered (not selected) and free. It has no BES evidence or interim sites.
+    // registered (not selected) and free. It has no BES evidence. RA-659 (user, 2026-12-03): with every detail
+    // re-accreditation's add-ORS takes, and its interim sites, which have no number until the grant.
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;
@@ -401,11 +402,40 @@ public class HttpCaseWorkingApiAdapter(
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = answers.OperationCodes,
-            InterimSites = [],
+            Code1 = answers.BaselOecdCodes?.ElementAtOrDefault(0),
+            Code2 = answers.BaselOecdCodes?.ElementAtOrDefault(1),
+            Code3 = answers.BaselOecdCodes?.ElementAtOrDefault(2),
+            RepatriatedLoads = answers.RejectedLoadsArrangements,
+            ConditionsOfExport = answers.ConditionsOfExport,
+            InterimSites =
+            [
+                .. site
+                    .InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Add && c.Proposed is not null)
+                    .Select(c => NewInterimSiteForCaseManagement(c.Proposed!)),
+            ],
             BesEvidence = BesEvidenceFiles(null),
             ChargePence = site.ChargePence ?? 0,
         };
     }
+
+    // RA-659: a new ORS's interim site, in the shape BuildInterimSite sends an interim site in, without the ids and
+    // dates it gets at the grant.
+    private static object NewInterimSiteForCaseManagement(InterimSiteDetails details) =>
+        new
+        {
+            isNewSite = true,
+            country = details.Country,
+            siteName = details.SiteName,
+            addressLine1 = details.AddressLine1,
+            addressLine2 = details.AddressLine2,
+            townOrCity = details.TownOrCity,
+            stateOrRegion = details.StateOrRegion,
+            postcode = details.Postcode,
+            contactName = details.ContactName,
+            contactEmail = details.ContactEmail,
+            contactPhone = details.ContactPhone,
+            operationCodes = details.OperationCodes,
+        };
 
     private async Task<CaseWorkingSubmissionResult> CreateWorkItemAsync(
         string endpoint,

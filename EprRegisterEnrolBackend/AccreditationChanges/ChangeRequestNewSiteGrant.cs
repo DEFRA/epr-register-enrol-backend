@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.Config;
@@ -20,6 +21,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// page lists the registration's ORSs from), as an unselected site on it, which the unit of work's sync then links to
 /// that ORS. A registration-only operator has no legacy document; its manage page lists the model's Active ORSs.</item>
 /// </list>
+/// RA-659 (user, 2026-12-03): with every detail re-accreditation's add-ORS takes, its Basel/OECD codes, rejected or
+/// returned loads, conditions of export and interim sites included. Each interim site is Active from the grant date
+/// under a new number from the registration's interim site series (both stores' numbers), recorded on its change.
 /// It runs in the dual-write unit of work with the item's own write, so they commit or roll back together.
 /// </summary>
 /// <remarks>
@@ -122,6 +126,12 @@ internal static class ChangeRequestNewSiteGrant
                 $"The accreditation already has an ORS {item.OrsId}, so the new ORS cannot be granted."
             );
 
+        if (
+            await NumberInterimSitesAsync(item, reExRegistrationId, model?.Registration, applications, services, session)
+            is { } full
+        )
+            return full;
+
         if (model is { Ors: null })
         {
             var ors = NewOrs(model.Registration, item, validFrom);
@@ -140,10 +150,68 @@ internal static class ChangeRequestNewSiteGrant
             accreditation.OverseasSites ??= new AccreditationApplicationOverseasSites();
             site.SiteId = SiteIdAllocation.NextSiteId(accreditation.OverseasSites);
             accreditation.OverseasSites.Sites.Add(site);
+            foreach (var details in AddedInterimSites(item))
+                site.InterimSites.Add(
+                    SiteIdAllocation.BuildInterimSite(
+                        SiteIdAllocation.NextSiteId(accreditation.OverseasSites),
+                        details.SiteNumber,
+                        details.Proposed,
+                        validFrom
+                    )
+                );
+            InterimSiteSync.SyncMirror(site);
             if (await applications.UpdateAsync(accreditation, session) is null)
                 throw new ChangeRequestWriteConflictException();
         }
 
+        return null;
+    }
+
+    private const string InterimSitesNoun = "interim sites";
+
+    private sealed record AddedInterimSite(string SiteNumber, InterimSiteDetails Proposed);
+
+    // The new ORS's interim sites, each with the number NumberInterimSitesAsync gave it.
+    private static IEnumerable<AddedInterimSite> AddedInterimSites(ChangeRequestSite item) =>
+        item.InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Add && c.Proposed is not null)
+            .Select(c => new AddedInterimSite(c.SiteNumber!, c.Proposed!));
+
+    // Gives each interim site the new ORS adds that has no number yet the registration's next interim site number:
+    // the series every interim site of the registration's accreditation applications and domain-model ORSs is
+    // numbered from. A 422 before any write when too few are left. A number once given stays the change's, so a
+    // grant run again after a rollback gives the same ones.
+    private static async Task<IResult?> NumberInterimSitesAsync(
+        ChangeRequestSite item,
+        string reExRegistrationId,
+        RegistrationEntity? registration,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session
+    )
+    {
+        var unnumbered = item
+            .InterimSiteChanges.Where(c =>
+                c.Action == InterimSiteChangeAction.Add && c.Proposed is not null && string.IsNullOrWhiteSpace(c.SiteNumber)
+            )
+            .ToList();
+        if (unnumbered.Count == 0)
+            return null;
+
+        var used = (await applications.GetInterimSiteNumbersByRegistrationAsync(reExRegistrationId, session))
+            .Concat(item.InterimSiteChanges.Select(c => c.SiteNumber).OfType<string>())
+            .Select(n => (string?)n)
+            .ToList();
+        if (registration is not null)
+            used.AddRange(
+                await services.GetRequiredService<IModelInterimSiteNumbers>().GetAsync(registration.EntityId, session)
+            );
+        if (!OrsIdGenerator.HasRoomFor(used, unnumbered.Count))
+            return SiteIdAllocation.CapacityReached(InterimSitesNoun);
+        foreach (var change in unnumbered)
+        {
+            change.SiteNumber = OrsIdGenerator.GenerateNext(used).OrsId;
+            used.Add(change.SiteNumber);
+        }
         return null;
     }
 
@@ -213,11 +281,44 @@ internal static class ChangeRequestNewSiteGrant
                 Phone = answers.ContactPhone,
             },
             OperationCodes = [.. answers.OperationCodes ?? []],
+            BaselOecdCodes = [.. answers.BaselOecdCodes ?? []],
+            RepatriatedLoads = answers.RejectedLoadsArrangements,
+            ConditionsOfExport = answers.ConditionsOfExport,
+            InterimSites = [.. AddedInterimSites(item).Select(i => NewInterimSite(i, validFrom))],
             Status = OverseasSiteStatus.Active,
             Origin = SiteOrigin.Operator,
         };
         ors.RecordFirstApproval(validFrom, FirstApprovalSource.RegisteredByChangeRequest);
         return ors;
+    }
+
+    // An interim site of the new ORS, Active from the grant date.
+    private static InterimSiteEntry NewInterimSite(AddedInterimSite added, DateTime validFrom)
+    {
+        var details = added.Proposed;
+        return new InterimSiteEntry
+        {
+            SiteNumber = added.SiteNumber,
+            SiteName = details.SiteName,
+            Address = new PostalAddress
+            {
+                Line1 = details.AddressLine1,
+                Line2 = details.AddressLine2,
+                TownOrCity = details.TownOrCity,
+                Region = details.StateOrRegion,
+                Postcode = details.Postcode,
+                Country = details.Country,
+            },
+            Contact = new ContactPerson
+            {
+                FullName = details.ContactName,
+                Email = details.ContactEmail,
+                Phone = details.ContactPhone,
+            },
+            OperationCodes = [.. details.OperationCodes],
+            Status = InterimSiteStatus.Active,
+            CreatedAt = validFrom,
+        };
     }
 
     // The site as a legacy accreditation application holds a registered ORS: not selected, valid from the grant date,
@@ -242,6 +343,11 @@ internal static class ChangeRequestNewSiteGrant
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = [.. answers.OperationCodes ?? []],
+            Code1 = answers.BaselOecdCodes?.ElementAtOrDefault(0),
+            Code2 = answers.BaselOecdCodes?.ElementAtOrDefault(1),
+            Code3 = answers.BaselOecdCodes?.ElementAtOrDefault(2),
+            RepatriatedLoads = answers.RejectedLoadsArrangements,
+            ConditionsOfExport = answers.ConditionsOfExport,
             ValidFrom = SiteApprovalDate.Format(validFrom),
             Selected = false,
             IsNewSite = false,

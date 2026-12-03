@@ -379,6 +379,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
                         ContactName = "Rui Costa",
                         ContactEmail = "rui@example.com",
                         OperationCodes = ["R3"],
+                        BaselOecdCodes = ["B3011"],
+                        RejectedLoadsArrangements = "Returned to the UK.",
                     },
                 },
             ],

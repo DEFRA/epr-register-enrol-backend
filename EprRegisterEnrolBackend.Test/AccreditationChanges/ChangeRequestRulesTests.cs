@@ -154,9 +154,9 @@ public class ChangeRequestRulesTests
             },
         };
 
-        ChangeRequestRules.MissingFields(site, requestSite).Should().Equal("besEvidence");
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Plastic).Should().Equal("besEvidence");
         requestSite.BesEvidence.BesEvidenceUploads.RemoveAt(1);
-        ChangeRequestRules.MissingFields(site, requestSite).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Plastic).Should().BeEmpty();
     }
 
     // RA-697: granted, refused and withdrawn are final; every other item status is still in flight.

@@ -2610,7 +2610,29 @@ public class HttpCaseWorkingApiAdapterTests
                 ContactEmail = "ana@example.com",
                 ContactPhone = "+351 21 000 0000",
                 OperationCodes = ["R3", "R13"],
+                BaselOecdCodes = ["B3011", "GC030"],
+                RejectedLoadsArrangements = "Returned to the UK by sea.",
+                ConditionsOfExport = true,
             },
+            InterimSiteChanges =
+            [
+                new InterimSiteChange
+                {
+                    Action = InterimSiteChangeAction.Add,
+                    Proposed = new InterimSiteDetails
+                    {
+                        Country = "Spain",
+                        SiteName = "Vigo Transfer",
+                        AddressLine1 = "1 Quay",
+                        TownOrCity = "Vigo",
+                        Postcode = "36201",
+                        ContactName = "Ana Ruiz",
+                        ContactEmail = "ana.ruiz@example.com",
+                        ContactPhone = "+34 1",
+                        OperationCodes = ["R13"],
+                    },
+                },
+            ],
         };
 
     // RA-659 task 005: a request of new ORSs only is a new-registered-ORS submission. Each new ORS is sent with the
@@ -2659,6 +2681,19 @@ public class HttpCaseWorkingApiAdapterTests
         site["contactEmail"]!.GetValue<string>().Should().Be("ana@example.com");
         site["contactPhone"]!.GetValue<string>().Should().Be("+351 21 000 0000");
         site["operationCodes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("R3", "R13");
+        // RA-659 (user, 2026-12-03): every detail re-accreditation's add-ORS takes, and its interim sites.
+        site["code1"]!.GetValue<string>().Should().Be("B3011");
+        site["code2"]!.GetValue<string>().Should().Be("GC030");
+        site["code3"].Should().BeNull();
+        site["repatriatedLoads"]!.GetValue<string>().Should().Be("Returned to the UK by sea.");
+        site["conditionsOfExport"]!.GetValue<bool>().Should().BeTrue();
+        var interim = site["interimSites"]!.AsArray().Single()!.AsObject();
+        interim["siteName"]!.GetValue<string>().Should().Be("Vigo Transfer");
+        interim["country"]!.GetValue<string>().Should().Be("Spain");
+        interim["postcode"]!.GetValue<string>().Should().Be("36201");
+        interim["contactEmail"]!.GetValue<string>().Should().Be("ana.ruiz@example.com");
+        interim["operationCodes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("R13");
+        interim["isNewSite"]!.GetValue<bool>().Should().BeTrue();
     }
 
     // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and

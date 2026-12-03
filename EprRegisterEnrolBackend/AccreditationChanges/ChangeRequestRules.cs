@@ -189,12 +189,16 @@ public static class ChangeRequestRules
             : request.ChangeType;
     }
 
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    public static List<string> MissingFields(
+        OverseasSiteModel? site,
+        ChangeRequestSite requestSite,
+        MaterialType materialType
+    )
     {
         if (requestSite.IsUpdate)
             return UpdateOverseasSiteRules.MissingFields(site, requestSite);
         if (requestSite.IsNewSite)
-            return NewOverseasSiteRules.MissingFields(requestSite);
+            return NewOverseasSiteRules.MissingFields(requestSite, materialType);
 
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -293,7 +297,7 @@ public static class ChangeRequestRules
             {
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
                 var effective = Effective(site, requestSite.Answers);
-                var missing = MissingFields(site, requestSite);
+                var missing = MissingFields(site, requestSite, request.MaterialType);
                 return new ChangeRequestSiteView(
                     requestSite.SiteId,
                     requestSite.OrsId,
