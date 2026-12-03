@@ -23,6 +23,9 @@ info:
       `/admin/accreditation-application-statuses` read the Legacy
       `accreditationApplications` collection, which stays the source of truth until RA-677 moves
       it to the new domain model. It is then retired or repointed.
+    * **Payments (RA-600).** `/admin/payments` searches the `payments` collection: GOV.UK Pay
+      attempts and offline payments recorded at duly making. `/admin/payments/{paymentId}`
+      returns one stored record.
     * **Operator journey data (RA-753).** `/admin/operator-journey/*` searches the domain-model
       collections (`accreditationVersions`, `applicationVersions`, `registrationVersions`,
       `organisations`, `overseasSiteVersions`), current versions only, beside the Legacy search.
@@ -39,6 +42,7 @@ tags:
   - name: Legacy accreditation applications
   - name: Case management
   - name: Operator journey
+  - name: Payments
 
 paths:
   /admin/accreditation-applications:
@@ -532,6 +536,147 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /admin/payments:
+    get:
+      tags: [Payments]
+      operationId: searchAdminPayments
+      summary: Search payments
+      description: |
+        Searches the `payments` collection: one record per GOV.UK Pay attempt (covering every
+        application in a submission) and one per offline payment recorded when an application is
+        duly made. Each row is a summary with no card or personal data; `/admin/payments/{paymentId}`
+        returns the stored record.
+
+        Newest first (`createdAt` descending). The values of a repeated filter combine with OR; different filters and `q`
+        combine with AND. A parameter the endpoint does not take is refused (`unknown_parameter`),
+        so a filter is never silently dropped.
+      parameters:
+        - name: q
+          in: query
+          description: |
+            Matched against the fields in `searchFields` (all of them by default): `id` and
+            `organisation` (the organisation id) and `govUkPayPaymentId` exactly; `paymentReference`,
+            `applicationReference` and `submissionReference` when they contain it, ignoring case.
+            Leading and trailing spaces are trimmed, and `q` is matched as text, never as a
+            pattern. An empty `q` is the same as none. Invalid (`invalid_q`) when longer than 100
+            characters or when it holds a control character.
+          schema: { type: string, maxLength: 100 }
+          example: PR/PK/EXP/50019
+        - name: searchFields
+          in: query
+          description: |
+            Which fields `q` searches. Repeat the parameter for more than one. Leave it out to
+            search them all. Has no effect without `q`. Invalid (`invalid_search_fields`) for a
+            value not in the list.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [id, paymentReference, applicationReference, submissionReference, organisation, govUkPayPaymentId]
+        - name: method
+          in: query
+          description: Only payments made this way. Repeatable; the values combine with OR. Invalid (`invalid_method`) for a value not in the list.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/PaymentMethod' }
+        - name: status
+          in: query
+          description: Only payments with one of these statuses. Repeatable; the values combine with OR. Invalid (`invalid_status`) for a value not in the list.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/PaymentStatus' }
+        - name: regulator
+          in: query
+          description: Only payments to one of these regulators. Repeatable; the values combine with OR. Invalid (`invalid_regulator`) for a value not in the list.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [EA, NRW, Other] }
+        - name: paid
+          in: query
+          description: |
+            Whether the payment counts as paid (`Succeeded` or `Received`, and applied to its
+            applications). Both values together are the same as neither. Invalid (`invalid_paid`)
+            for a value not in the list.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [true, false] }
+        - $ref: '#/components/parameters/PageNumber'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of rows. A search that matches nothing is an empty page, not a 404.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/PaymentAdminRow' }
+        '400': { $ref: '#/components/responses/OperatorJourneyBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/payments/{paymentId}:
+    get:
+      tags: [Payments]
+      operationId: getAdminPayment
+      summary: Read one payment, as stored
+      description: |
+        One record from the `payments` collection, found by its `paymentId`, as the raw Mongo
+        document in relaxed extended JSON (element names as stored, camelCase; `_id` is
+        `{ "$oid": "…" }`, dates are `{ "$date": "…" }`, GUIDs are `$binary` subtype 04; enums are
+        stored as names). It holds GOV.UK Pay's last answer, redacted of card and email details,
+        and the payment's history. An offline payment can hold the name of the regulator user who
+        recorded it and their comments, which are personal data the caller must not log.
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          description: The payment's `paymentId`. Leading and trailing spaces are trimmed.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: The raw Mongo document in relaxed extended JSON (`PaymentRecord`, as stored).
+                additionalProperties: true
+                x-personal-data: true
+        '400':
+          description: The id is empty, longer than 100 characters, or holds a control character (`code` `invalid_payment_id`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No payment has that id (`code` `payment_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
   parameters:
     Search:
@@ -977,6 +1122,58 @@ components:
         registrationNumber: { type: string, nullable: true }
         organisation: { $ref: '#/components/schemas/OperatorJourneyOrganisation' }
         updatedAt: { type: string, format: date-time, description: When the current version was written (`validFrom`). }
+
+    # ---- Payments (RA-600) -------------------------------------------------------------------
+    PaymentMethod:
+      type: string
+      enum: [GovUkPay, Offline]
+    PaymentStatus:
+      type: string
+      description: Mirrors the `PaymentStatus` enum. `Received` is an offline payment; the rest are GOV.UK Pay states.
+      enum: [Created, InProgress, Succeeded, Declined, Expired, CancelledByUser, CancelledByService, Error, Unknown, Received]
+    PaymentAdminRow:
+      type: object
+      required: [paymentId, organisationId, method, status, canonicalStatus, finished, paid, amountPence, paidAmountPence, paymentReference, submissionReference, regulatorCode, attempt, govUkPayPaymentId, govUkPayCode, offlineChannel, paidAt, createdAt, updatedAt, applications]
+      properties:
+        paymentId: { type: string }
+        organisationId: { type: string }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        canonicalStatus:
+          type: string
+          description: The coarser code shared across Defra's GOV.UK Pay services.
+          enum: [payment_succeeded, payment_failed, payment_cancelled, payment_in_progress]
+        finished: { type: boolean }
+        paid: { type: boolean, description: Counted as paid and applied to its applications. }
+        amountPence: { type: integer }
+        paidAmountPence: { type: integer, nullable: true }
+        paymentReference: { type: string, nullable: true }
+        submissionReference: { type: string, nullable: true, description: 'Case Management''s submission reference (`SUB-{yyyy}-{seq}`).' }
+        regulatorCode: { type: string, enum: [EA, NRW, Other] }
+        attempt: { type: integer, minimum: 1 }
+        govUkPayPaymentId: { type: string, nullable: true }
+        govUkPayCode: { type: string, nullable: true, description: 'GOV.UK Pay''s error code, such as `P0010`.' }
+        offlineChannel: { type: string, nullable: true, description: For an offline payment, such as `BankTransfer`. }
+        paidAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        applications:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentAdminApplication' }
+    PaymentAdminApplication:
+      type: object
+      required: [applicationReference, label, chargePence, workItemId, caseManagementNotifiedAt, caseManagementRejectedAt]
+      properties:
+        applicationReference: { type: string, nullable: true }
+        label: { type: string, nullable: true }
+        chargePence: { type: integer }
+        workItemId: { type: string, format: uuid, nullable: true }
+        caseManagementNotifiedAt: { type: string, format: date-time, nullable: true, description: When Case Management was told this work item was paid by card. }
+        caseManagementRejectedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When Case Management refused the card payment notice as invalid (400). It is not sent again; the work item needs marking as paid by hand.
 
     # ---- Legacy accreditation application ---------------------------------------------------
     ApplicationStatus:
