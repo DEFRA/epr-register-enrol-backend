@@ -6,9 +6,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-659: a new ORS gets its ORS id when it is submitted, from the registration-wide series the operator's own add
-/// uses (<see cref="OrsIdGenerator"/>: 3 digits, max + 1, the 999 cap). The scope is every ORS id the registration has
-/// ever had: its domain-model ORSs whatever their status, its accreditation applications' sites, and the ids its
-/// change requests have already given out (a refused new ORS is never added anywhere else, and its id stays used up).
+/// uses (<see cref="OrsIdGenerator"/>: 3 digits, max + 1, the 999 cap), over the same scope
+/// (<see cref="RegistrationOrsIds"/>): every ORS id the registration has ever had, a refused new ORS's included (it is
+/// never added anywhere else, and its id stays used up).
 /// An id once given to an item stays the item's, so a resubmit after Case Management failed sends the same one.
 /// </summary>
 internal static class NewOverseasSiteOrsIds
@@ -61,24 +61,14 @@ internal static class NewOverseasSiteOrsIds
         if (scope.RegistrationId is not { } registrationId)
             return used;
 
-        var requests = await scope.Requests.ListForRegistrationAsync(
-            scope.OrganisationId,
-            registrationId,
-            draft.MaterialType,
-            cancellationToken
+        var taken = new RegistrationOrsIds(
+            scope.Applications,
+            scope.Requests,
+            scope.Registrations,
+            scope.OverseasSites
         );
-        used = used
-            .Concat(requests.SelectMany(r => r.Sites).Select(s => s.OrsId))
-            .Concat(await scope.Applications.GetOrsIdsByRegistrationAsync(registrationId));
-
-        var registration = await scope.Registrations.FindCurrentByReExRegistrationIdAsync(
-            registrationId,
-            cancellationToken
+        return used.Concat(
+            await taken.TakenAsync(scope.OrganisationId, registrationId, draft.MaterialType, null, cancellationToken)
         );
-        if (registration is not null)
-            used = used.Concat(
-                await scope.OverseasSites.FindOrsIdsByRegistrationAsync(registration.EntityId, cancellationToken)
-            );
-        return used;
     }
 }

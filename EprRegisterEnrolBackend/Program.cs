@@ -184,6 +184,14 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     builder.Services.AddRegistrationVersionStore();
     // RA-697: and their ORS versions, for the registration-only change requests view and the dev seed.
     builder.Services.AddOverseasSiteVersionStore();
+    // RA-659: the ORS ids a registration has given out, read by both ORS id allocators. The change-request store
+    // exists only with in-year changes on.
+    builder.Services.AddSingleton(sp => new RegistrationOrsIds(
+        sp.GetRequiredService<IAccreditationApplicationPersistence>(),
+        sp.GetService<IChangeRequestPersistence>(),
+        sp.GetRequiredService<RegistrationVersionStore>(),
+        sp.GetRequiredService<OverseasSiteVersionStore>()
+    ));
 
     // RA-448: registration/accreditation number generation
     builder.Services.AddSingleton<
