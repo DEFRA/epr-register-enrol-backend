@@ -62,16 +62,7 @@ internal static class ChangeRequestWithdrawGrant
 
         if (site.Selected)
         {
-            InterimSiteSync.Normalise(site);
-            site.Selected = false;
-            site.ValidTo = validToText;
-            // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
-            site.BesEvidence = null;
-            var active = InterimSiteSync.Active(site).ToList();
-            site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
-            foreach (var interim in active)
-                InterimSiteStatusHistory.Withdraw(interim, validTo);
-            InterimSiteSync.SyncMirror(site);
+            WithdrawSite(site, validTo);
             if (await applications.UpdateAsync(application, session) is null)
                 throw new ChangeRequestWriteConflictException();
         }
@@ -94,6 +85,25 @@ internal static class ChangeRequestWithdrawGrant
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// What the grant does to the ORS in the legacy document: it is no longer selected, it is valid to the date, and
+    /// its active interim sites are withdrawn with it and recorded. RA-812: the dev seed uses it too, so the seeded
+    /// withdrawal cannot drift from a real one.
+    /// </summary>
+    internal static void WithdrawSite(OverseasSiteModel site, DateTime validTo)
+    {
+        InterimSiteSync.Normalise(site);
+        site.Selected = false;
+        site.ValidTo = SiteApprovalDate.Format(validTo);
+        // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
+        site.BesEvidence = null;
+        var active = InterimSiteSync.Active(site).ToList();
+        site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
+        foreach (var interim in active)
+            InterimSiteStatusHistory.Withdraw(interim, validTo);
+        InterimSiteSync.SyncMirror(site);
     }
 
     private static DateTime ToMilliseconds(DateTime instant)

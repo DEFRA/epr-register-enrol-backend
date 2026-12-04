@@ -19,8 +19,7 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // fe-tests stack, whose other specs must not see the Delta Green data).
 //
 // Org 50018's data matches the frontend stub's exporter (stub-manage-accreditations.js): three
-// ORSs accredited, of which ORS 002 has since been withdrawn (RA-812), and one
-// registered only. ORS 001 has a withdrawn interim site, and ORSs 001 and 002 both use
+// accredited ORSs and one registered only. ORS 001 has a withdrawn interim site, and ORSs 001 and 002 both use
 // the same physical site, so the overseas-sites page's per-ORS filtering shows locally. The
 // registered-only ORS 004 has an interim site too, which the page must not show. Each copy
 // has its own id and number: interim site ids key the edit routes and test ids application-wide,
@@ -34,6 +33,10 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // (DevExporterOrg.RegistrationOnly) gets only its Approved registration and four Active domain-model ORS records
 // (RegisteredOverseasSites), for the registration-only manage pages; the frontend stub mirrors them. Org 50022
 // (DevExporterOrg.NoOverseasSites) gets only its Approved registration, with no ORS records, for the empty tabs.
+//
+// RA-812: org 50050 (DevExporterOrg.WithdrawnOrs) has two accredited ORSs, each with a decided withdrawal in
+// DevChangeRequestSeedService: ORS 001's was granted, so it is seeded as that grant leaves it, and ORS 002's was
+// refused, so it stays accredited.
 //
 // RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
@@ -70,6 +73,7 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.Manage] = OverseasSites,
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
+            [DevExporterOrg.WithdrawnOrs] = WithdrawnOrsOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
@@ -452,24 +456,33 @@ public class DevExporterAccreditationSeedService(
                 [InterimSite(901809, "005", "Saigon Port Storage", "Vietnam")]
             ),
         ];
-        // RA-812: ORS 002 was withdrawn by DevChangeRequestSeedService's approved withdrawal, so it is seeded as that
-        // grant leaves it (ChangeRequestWithdrawGrant): not selected, valid to the withdrawal's date, its interim
-        // sites withdrawn with it.
-        Withdrawn(sites[1], AccreditationChanges.DevChangeRequestSeedService.WithdrawnOrsValidToDate(year));
         sites.ForEach(InterimSiteSync.SyncMirror);
         return sites;
     }
 
-    private static void Withdrawn(OverseasSiteModel site, DateTime validTo)
+    // RA-812 (org 50050): ORS 001 is seeded as its granted withdrawal left it (ChangeRequestWithdrawGrant): not
+    // selected, valid to the withdrawal's date, its interim site withdrawn with it. ORS 002's withdrawal was refused.
+    private static List<OverseasSiteModel> WithdrawnOrsOverseasSites(int year)
     {
-        InterimSiteSync.Normalise(site);
-        site.Selected = false;
-        site.ValidTo = SiteApprovalDate.Format(validTo);
-        site.BesEvidence = null;
-        var active = InterimSiteSync.Active(site).ToList();
-        site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
-        foreach (var interim in active)
-            InterimSiteStatusHistory.Withdraw(interim, validTo);
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        var withdrawn = Ors(
+            905001,
+            "001",
+            "Cork Recycling Ltd",
+            "Quay Road 3",
+            "Ireland",
+            accreditedFrom,
+            [InterimSite(905003, "001", "Dublin Port Storage", "Ireland", ["R13"])]
+        );
+        AccreditationChanges.ChangeRequestWithdrawGrant.WithdrawSite(
+            withdrawn,
+            AccreditationChanges.DevChangeRequestSeedService.WithdrawnOrsValidToDate(year)
+        );
+        return
+        [
+            withdrawn,
+            Ors(905002, "002", "Bilbao Reciclaje SL", "Muelle 8", "Spain", accreditedFrom, []),
+        ];
     }
 
     // RA-697 (org 50020): one accredited ORS and one registered only, for the change request pages' empty states.

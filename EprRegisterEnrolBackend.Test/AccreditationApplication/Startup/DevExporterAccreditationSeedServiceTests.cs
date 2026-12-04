@@ -121,17 +121,13 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SeedAsync_SeedsThreeAccreditedSitesOneSinceWithdrawnAndOneRegisteredOnly()
+    public async Task SeedAsync_SeedsThreeAccreditedSitesAndOneRegisteredOnly()
     {
         var seeded = await SeedOnce();
 
         var sites = seeded.OverseasSites!.Sites;
-        sites.Where(s => s.Selected).Select(s => s.OrsId).Should().Equal("001", "003");
-        // RA-812: ORS 002 was accredited, then withdrawn on 30 September.
-        var withdrawn = sites.Single(s => s.OrsId == "002");
-        withdrawn.ValidFrom.Should().NotBeNull();
-        withdrawn.ValidTo.Should().Be(SiteApprovalDate.Format(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc)));
-        sites.Where(s => !s.Selected).Select(s => s.OrsId).Should().Equal("002", "004");
+        sites.Where(s => s.Selected).Select(s => s.OrsId).Should().Equal("001", "002", "003");
+        sites.Where(s => !s.Selected).Select(s => s.OrsId).Should().Equal("004");
         sites.Should().OnlyContain(s => !s.IsNewSite);
         sites.Should().OnlyContain(s => s.Country != null && s.AddressLine1 != null);
     }
@@ -200,6 +196,29 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
             Ct
         );
         registration!.Status.Should().Be(RegistrationStatus.Approved);
+    }
+
+    // RA-812: org 50050, whose ORS 001 is seeded as its granted withdrawal left it and whose ORS 002's withdrawal
+    // was refused.
+    [Fact]
+    public async Task SeedAsync_SeedsTheWithdrawnOrsExporterWithOneOrsWithdrawnAndOneAccredited()
+    {
+        var seeded = await SeedOnce(organisationId: "50050");
+
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.RegistrationId.Should().Be("aaa000000000000000050050");
+        seeded.OrganisationName.Should().Be("Withdrawn Sites Exports Ltd");
+        var withdrawn = Ors(seeded, "001");
+        withdrawn.Selected.Should().BeFalse();
+        withdrawn.ValidFrom.Should().NotBeNull();
+        withdrawn.ValidTo.Should().Be(SiteApprovalDate.Format(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc)));
+        withdrawn.BesEvidence.Should().BeNull();
+        var interim = withdrawn.InterimSites.Should().ContainSingle().Subject;
+        interim.RemovedAt.Should().Be(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        withdrawn.WithdrawnInterimSiteIds.Should().Equal(interim.SiteId);
+        var accredited = Ors(seeded, "002");
+        accredited.Selected.Should().BeTrue();
+        accredited.ValidTo.Should().BeNull();
     }
 
     // RA-495: the registered ORS already holds Clean BES evidence, which the add-ORS journey lists read-only.
@@ -410,8 +429,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         var antwerp = ors001.Single(i => i.SiteName == "Antwerp Transfer Hub");
         var ors002 = Ors(seeded, "002").InterimSites.Should().ContainSingle().Subject;
         ors002.SiteName.Should().Be(antwerp.SiteName);
-        // RA-812: ORS 002 is withdrawn, and its interim site with it.
-        ors002.RemovedAt.Should().Be(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        ors002.RemovedAt.Should().BeNull();
 
         Ors(seeded, "003").InterimSites.Should().BeEmpty();
     }

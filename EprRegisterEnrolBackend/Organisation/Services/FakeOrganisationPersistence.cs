@@ -720,6 +720,8 @@ public class FakeOrganisationPersistence
             _store.Add(DevExporterOrganisation(DevExporterOrg.NoChangeRequests, ["902001", "902002"]));
             _store.Add(DevExporterOrganisation(DevExporterOrg.RegistrationOnly, []));
             _store.Add(DevExporterOrganisation(DevExporterOrg.NoOverseasSites, []));
+            // RA-812: decided ORS withdrawals, one granted and one refused.
+            _store.Add(DevExporterOrganisation(DevExporterOrg.WithdrawnOrs, ["905001", "905002"]));
             // The in-year ORS update journey's org.
             _store.Add(
                 DevExporterOrganisation(
@@ -814,7 +816,8 @@ public class FakeOrganisationPersistence
     // RA-425 orgs: a dedicated exporter, 50018 for the material dashboard pages (/manage) and
     // their ra-425 e2e journey (also a glass reprocessor for RA-697), 50019 for RA-492's in-year
     // add-ORS journey, 50020 for RA-697's empty change-request pages, 50021 for RA-697's registration-only
-    // manage pages (registered, never accredited), 50022 for their empty overseas-sites tabs (no ORSs either).
+    // manage pages (registered, never accredited), 50022 for their empty overseas-sites tabs (no ORSs either),
+    // 50050 for RA-812's decided ORS withdrawals.
     // DevExporterAccreditationSeedService gives each registration an Approved current-year
     // accreditation with ORSs. Each is its own org because many specs change the shared exporter
     // orgs, and an Approved current-year application on one of them would change its 2027
