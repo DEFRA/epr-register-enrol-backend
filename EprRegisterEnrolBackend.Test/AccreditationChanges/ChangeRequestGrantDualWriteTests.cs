@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
@@ -1094,6 +1095,38 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var item = await ItemAsync();
         Assert.Equal(AccreditedFrom, item.ValidTo);
         Assert.Null(item.ValidFrom);
+        Assert.Equal(legacy!.Version, (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version);
+    }
+
+    // RA-812: a withdrawal granted before ValidTo existed holds its date in ValidFrom, which the repeat is compared
+    // with: another date is refused, the same date writes nothing.
+    [Theory]
+    [InlineData("2026-06-01", HttpStatusCode.Conflict)]
+    [InlineData("2026-05-20", HttpStatusCode.OK)]
+    public async Task ApprovedWithdrawalAgain_GrantedBeforeValidTo_IsComparedWithValidFrom(
+        string effectiveDate,
+        HttpStatusCode expected
+    )
+    {
+        var application = await SubmittedWithdrawalAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+        var changeRequest = (await Requests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct))!;
+        var granted = changeRequest.Sites.Single();
+        granted.ValidFrom = granted.ValidTo;
+        granted.ValidTo = null;
+        Assert.True(await Requests.UpdateAsync(changeRequest, Ct));
+        var legacy = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+
+        var response = await PushAsync(
+            "approved",
+            DecidedAt.AddMinutes(5),
+            effectiveDate: DateOnly.Parse(effectiveDate, CultureInfo.InvariantCulture)
+        );
+
+        Assert.Equal(expected, response.StatusCode);
+        var item = await ItemAsync();
+        Assert.Equal(AccreditedFrom, item.ValidFrom);
+        Assert.Null(item.ValidTo);
         Assert.Equal(legacy!.Version, (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version);
     }
 

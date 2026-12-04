@@ -283,15 +283,18 @@ public static class ChangeRequestStatusEndpoints
     private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
     {
         var granted = item.IsWithdrawal ? item.ValidTo ?? item.ValidFrom : item.ValidFrom;
-        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || granted is not { } grantedFrom)
+        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || granted is not { } grantedDate)
             return null;
 
-        var grantedOn = DateOnly.FromDateTime(grantedFrom);
+        var grantedOn = DateOnly.FromDateTime(grantedDate);
         if (push.Request.EffectiveDate == grantedOn)
             return null;
 
+        // A withdrawal's date is the one it is valid to; anything else's, the one it is valid from.
+        var dateKind = item.IsWithdrawal ? "valid to" : "valid from";
         logger.LogWarning(
-            "Change request status push: item already Approved from {GrantedFrom} and cannot take effectiveDate={EffectiveDate} for workItemId={WorkItemId} correlationId={CorrelationId}",
+            "Change request status push: item already Approved, {DateKind} {GrantedOn}, and cannot take effectiveDate={EffectiveDate} for workItemId={WorkItemId} correlationId={CorrelationId}",
+            dateKind,
             grantedOn,
             push.Request.EffectiveDate,
             push.WorkItemId,
@@ -299,7 +302,7 @@ public static class ChangeRequestStatusEndpoints
         );
         return Results.Conflict(
             FormattableString.Invariant(
-                $"The change request item is already Approved from {grantedOn:yyyy-MM-dd} and cannot take a different effectiveDate."
+                $"The change request item is already Approved, {dateKind} {grantedOn:yyyy-MM-dd}, and cannot take a different effectiveDate."
             )
         );
     }
