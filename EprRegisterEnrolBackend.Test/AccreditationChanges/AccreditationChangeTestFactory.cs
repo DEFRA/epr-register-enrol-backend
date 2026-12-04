@@ -61,7 +61,7 @@ public class AccreditationChangeTestFactory : AccreditationApplicationTestFactor
         adapter
             .SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(call =>

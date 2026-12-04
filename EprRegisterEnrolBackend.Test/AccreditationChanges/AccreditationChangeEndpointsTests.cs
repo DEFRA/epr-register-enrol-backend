@@ -186,9 +186,9 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             {
                 OrganisationId = Org,
                 ApplicationId = reprocessor.Split('/')[^1],
+                RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
                 MaterialType = MaterialType.Plastic,
                 Year = Year,
-                ChangeType = AccreditationChangeRequest.UpgradeTonnageBandChangeType,
                 Status = ChangeRequestStatus.Submitted,
                 TonnageBandUpgrade = new TonnageBandUpgradeItem
                 {
@@ -234,9 +234,9 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var request = await ReadJson(response);
         request.GetProperty("status").GetString().Should().Be("InProgress");
-        request.GetProperty("changeType").GetString().Should().Be("add-overseas-site");
         var site = SiteIn(request, 901911);
         site.GetProperty("orsId").GetString().Should().Be("006");
+        site.GetProperty("changeType").GetString().Should().Be("add-overseas-site");
         site.GetProperty("siteName").GetString().Should().Be("Delhi Polymers Pvt");
 
         var stored = await _factory.FakePersistence.GetByIdAsync(Org, AppId);
@@ -716,6 +716,36 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await _client.DeleteAsync($"{Sites}/901912", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-659: a draft holding a retired ORS id is kept when its last item goes, but reads as no draft, and the next
+    // item added takes it up again, so the retired id stays reserved.
+    [Fact]
+    public async Task RemoveSite_LastOneFromADraftWithARetiredOrsId_KeepsItHiddenUntilTheNextItem()
+    {
+        await AddSite(901911);
+        var draft = _factory.FakeChangeRequests.All.Single();
+        draft.RetiredOrsIds.Add("099");
+        (await _factory.FakeChangeRequests.UpdateAsync(draft, Ct)).Should().BeTrue();
+
+        (await _client.DeleteAsync($"{Sites}/901911", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var kept = _factory.FakeChangeRequests.All.Should().ContainSingle().Subject;
+        kept.Sites.Should().BeEmpty();
+        kept.Status.Should().Be(ChangeRequestStatus.InProgress);
+        var view = await Get();
+        view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
+        view.GetProperty("requests").GetArrayLength().Should().Be(0);
+        (await _client.PostAsJsonAsync(SubmitUrl, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.DeleteAsync($"{Sites}/901911", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var added = await AddSite(901912);
+
+        added.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await ReadJson(added)).GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+        var reused = _factory.FakeChangeRequests.All.Should().ContainSingle().Subject;
+        reused.RetiredOrsIds.Should().Equal("099");
+        (await Get()).GetProperty("activeRequest").GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+    }
+
     // ---------------------------------------------------------------- AC05 / AC07 / AC08 / AC09 submit
 
     [Fact]
@@ -979,11 +1009,9 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         {
             OrganisationId = Org,
             ApplicationId = AppId,
+            RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
             MaterialType = MaterialType.Plastic,
             Year = Year,
-            ChangeType = tonnage is null
-                ? AccreditationChangeRequest.AddOverseasSiteChangeType
-                : AccreditationChangeRequest.UpgradeTonnageBandChangeType,
             Status = ChangeRequestStatus.Submitted,
             Sites = sites,
             TonnageBandUpgrade = tonnage,
@@ -1045,7 +1073,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         withdrawnView.GetProperty("caseManagementReference").GetString().Should().Be("IYC-ORS-2026-00002");
 
         var tonnageRequest = RequestIn(view, tonnage.RequestId);
-        tonnageRequest.GetProperty("changeType").GetString().Should().Be("upgrade-tonnage-band");
         tonnageRequest.GetProperty("sites").GetArrayLength().Should().Be(0);
         var item = tonnageRequest.GetProperty("tonnageBandUpgrade");
         item.GetProperty("itemId").GetGuid().Should().Be(tonnage.TonnageBandUpgrade!.ItemId);
@@ -1114,7 +1141,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             RegistrationId = registrationId ?? RegistrationId,
             MaterialType = material,
             Year = year,
-            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
             Status = status,
             Sites = sites,
             CreatedAt = createdAt,
@@ -1130,23 +1156,29 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     private static List<string> RequestIds(JsonElement view) =>
         view.GetProperty("requests").EnumerateArray().Select(r => r.GetProperty("requestId").GetString()!).ToList();
 
+    // RA-659: a registration has no year, so neither have its registration-only requests' scope.
     [Fact]
-    public async Task Get_MergesThisRegistrationsCurrentYearRegistrationOnlyRequests_NewestFirst()
+    public async Task Get_MergesThisRegistrationsRegistrationOnlyRequestsWhateverTheirYear_NewestFirst()
     {
         var oldest = SeedSubmitted(GrantedOn, [Item(901912, "007", ChangeItemStatus.Approved)]);
+        var lastYears = SeedRegistrationOnly(GrantedOn.AddDays(5), [SubmittedIndiaItem()], year: Year - 1);
         var registrationOnly = SeedRegistrationOnly(GrantedOn.AddDays(10), [SubmittedIndiaItem()]);
         var newest = SeedSubmitted(WithdrawnOn, [Item(901912, "007", ChangeItemStatus.Rejected)]);
-        // Not this accreditation's registration, material, year or organisation.
+        // Not this accreditation's registration, material or organisation, or another accreditation's.
         SeedRegistrationOnly(GrantedOn, [SubmittedIndiaItem()], registrationId: "aaa000000000000000099999");
         SeedRegistrationOnly(GrantedOn, [SubmittedIndiaItem()], material: MaterialType.Glass);
-        SeedRegistrationOnly(GrantedOn, [SubmittedIndiaItem()], year: Year - 1);
         SeedRegistrationOnly(GrantedOn, [SubmittedIndiaItem()], organisationId: "99999");
+        var anotherAccreditations = SeedRegistrationOnly(GrantedOn.AddDays(1), [SubmittedIndiaItem()]);
+        _factory.FakeChangeRequests.Seed(Reassigned(anotherAccreditations, "a20250000000000000050019"));
 
         var view = await Get();
 
-        RequestIds(view).Should().Equal(newest.RequestId, registrationOnly.RequestId, oldest.RequestId);
+        RequestIds(view)
+            .Should()
+            .NotContain(anotherAccreditations.RequestId)
+            .And.StartWith([newest.RequestId, registrationOnly.RequestId])
+            .And.EndWith([lastYears.RequestId, oldest.RequestId]);
         var merged = RequestIn(view, registrationOnly.RequestId);
-        merged.GetProperty("changeType").GetString().Should().Be("update-overseas-site");
         SiteIn(merged, 901911).GetProperty("status").GetString().Should().Be("Submitted");
     }
 
@@ -1201,16 +1233,21 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await AddSite(901911)).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
+    // RA-659: the registration's draft is the accreditation's draft too, so an ORS already in it is not added again.
     [Fact]
-    public async Task AddSite_RegistrationOnlyDraftHoldsTheOrs_Conflicts()
+    public async Task AddSite_OrsAlreadyInTheRegistrationsDraft_ReturnsThatDraftUnchanged()
     {
-        SeedRegistrationOnly(
+        var registrationDraft = SeedRegistrationOnly(
             GrantedOn,
             [RegistrationKeyedIndiaItem(ChangeItemStatus.InProgress)],
             ChangeRequestStatus.InProgress
         );
 
-        (await AddSite(901911)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var response = await AddSite(901911);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ReadJson(response)).GetProperty("requestId").GetString().Should().Be(registrationDraft.RequestId);
+        _factory.FakeChangeRequests.All.Single().Sites.Should().ContainSingle();
     }
 
     [Fact]
@@ -1221,26 +1258,83 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await AddSite(901911)).StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
-    // RA-492's journey and payment page act only on the accreditation's own draft.
+    // RA-659: the registration has one draft, which the accreditation's journey works on too. An accreditation item
+    // joins it, makes it the accreditation's and carries the accreditation's id.
     [Fact]
-    public async Task Get_RegistrationOnlyDraft_NeverBecomesTheActiveRequest()
+    public async Task Get_TheRegistrationsDraftIsTheActiveRequest_AndAnAccreditationItemJoinsIt()
     {
         var registrationDraft = SeedRegistrationOnly(
             WithdrawnOn,
-            [Item(901911, "006", ChangeItemStatus.InProgress)],
+            [Item(6, "006", ChangeItemStatus.InProgress)],
             ChangeRequestStatus.InProgress
         );
 
         var before = await Get();
-        before.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
-        RequestIds(before).Should().Contain(registrationDraft.RequestId);
+        before.GetProperty("activeRequest").GetProperty("requestId").GetString().Should().Be(registrationDraft.RequestId);
 
         var added = await AddSite(901910);
+
         added.StatusCode.Should().Be(HttpStatusCode.Created);
-        var draftId = (await ReadJson(added)).GetProperty("requestId").GetString();
-        draftId.Should().NotBe(registrationDraft.RequestId);
+        (await ReadJson(added)).GetProperty("requestId").GetString().Should().Be(registrationDraft.RequestId);
+        var stored = _factory.FakeChangeRequests.All.Single();
+        (stored.ApplicationId, stored.AccreditationReference).Should().Be((AppId, AccreditationReference));
+        stored.Sites.Single(s => s.SiteId == 901910).AccreditationApplicationId.Should().Be(AppId);
         var after = await Get();
-        after.GetProperty("activeRequest").GetProperty("requestId").GetString().Should().Be(draftId);
+        var active = after.GetProperty("activeRequest");
+        active.GetProperty("requestId").GetString().Should().Be(registrationDraft.RequestId);
+        SiteIn(active, 901910).GetProperty("accreditationApplicationId").GetString().Should().Be(AppId);
+    }
+
+    // RA-659: a request holds at most one accreditation, and the registration has one draft, so a draft holding
+    // another accreditation's items (last year's, say) is neither this accreditation's active request nor joined.
+    [Fact]
+    public async Task AnotherAccreditationsDraft_IsNotTheActiveRequest_AndAddSiteConflicts()
+    {
+        var otherAccreditations = Reassigned(
+            SeedRegistrationOnly(WithdrawnOn, [Item(901912, "007", ChangeItemStatus.InProgress)], ChangeRequestStatus.InProgress),
+            "a20250000000000000050019"
+        );
+        _factory.FakeChangeRequests.Seed(otherAccreditations);
+
+        var view = await Get();
+
+        view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
+        RequestIds(view).Should().NotContain(otherAccreditations.RequestId);
+        (await AddSite(901910)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Patch(901912, new { country = "France" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.PostAsJsonAsync(SubmitUrl, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // RA-659: removing the draft's last accreditation item lets go of the accreditation, keeping its other items.
+    [Fact]
+    public async Task RemoveSite_LastAccreditationItem_LeavesTheRegistrationsDraftWithoutAnAccreditation()
+    {
+        SeedRegistrationOnly(
+            WithdrawnOn,
+            [new ChangeRequestSite { ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType, SiteId = 50, OrsId = "050", SiteName = "New" }],
+            ChangeRequestStatus.InProgress
+        );
+        (await AddSite(901910)).StatusCode.Should().Be(HttpStatusCode.Created);
+        _factory.FakeChangeRequests.All.Single().ApplicationId.Should().Be(AppId);
+
+        (await _client.DeleteAsync($"{Sites}/901910", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var stored = _factory.FakeChangeRequests.All.Single();
+        (stored.ApplicationId, stored.AccreditationReference).Should().Be((null, null));
+        stored.Sites.Should().ContainSingle().Which.SiteId.Should().Be(50);
+    }
+
+    // The request moved to another accreditation, as a request of last year's accreditation would hold it.
+    private AccreditationChangeRequest Reassigned(AccreditationChangeRequest request, string applicationId)
+    {
+        var all = _factory.FakeChangeRequests.All.Where(r => r.RequestId != request.RequestId).ToList();
+        _factory.FakeChangeRequests.Clear();
+        foreach (var other in all)
+            _factory.FakeChangeRequests.Seed(other);
+        request.ApplicationId = applicationId;
+        foreach (var site in request.Sites)
+            site.AccreditationApplicationId = applicationId;
+        return request;
     }
 }
 
@@ -1293,7 +1387,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(Sent(("IYC-ORS-2026-00001", workItemId)));
@@ -1310,7 +1404,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
             Arg.Is<AccreditationChangeRequest>(r =>
                 r.Sites.Single().OrsId == "005" && r.ChargePence == 32800 && r.SubmittedBy!.FullName == "Jane Smith"
             ),
-            Arg.Is<AccreditationApplicationModel>(a => a.AccreditationReference == AccreditationReference),
+            Arg.Is<ChangeRequestApplicant>(a => a.Accreditation!.AccreditationReference == AccreditationReference),
             Arg.Any<CancellationToken>()
         );
     }
@@ -1319,7 +1413,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(result);
@@ -1328,7 +1422,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .ThrowsAsync(exception);
@@ -1342,7 +1436,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(_ =>
@@ -1414,7 +1508,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns<ChangeRequestSubmissionResult>(_ =>
@@ -1424,6 +1518,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
                     {
                         OrganisationId = Org,
                         ApplicationId = AppId,
+                        RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
                         MaterialType = MaterialType.Plastic,
                         Year = Year,
                         Sites = [new ChangeRequestSite { SiteId = 901912, OrsId = "007", SiteName = "Other" }],
@@ -1558,7 +1653,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
         _factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(call =>
@@ -1685,6 +1780,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             .Select(s => s.GetProperty("caseManagementReference").GetString())
             .Should().Equal("IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003");
         view.GetProperty("submissionReference").GetString().Should().Be("SUB-2026-0001");
+        view.GetProperty("sites").GetRawText().Should().NotContain("SUB-2026-0001");
     }
 
     private static JsonNode SentSite(JsonNode request, int siteId) =>
@@ -1766,6 +1862,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             """
             {
               "typeId": "add-overseas-site",
+              "accreditationApplicationId": "a20260000000000000050019",
               "siteId": 901910,
               "selected": false,
               "orsId": "005",
@@ -1828,6 +1925,27 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             .Should()
             .BeTrue($"expected {expected.ToJsonString()} but was {lyonSent.ToJsonString()}");
         SentSite(sent, 901912)["chargePence"]!.GetValue<int>().Should().Be(32800);
+    }
+
+    // RA-659: a request may mix accreditation and registration-only items, so the accreditation application id is
+    // each site's own, stored on the item and sent with it. The request's identity, operatorRequestId, is unchanged, and
+    // its accreditation application is still sent at the top for a Case Management that reads only that.
+    [Fact]
+    public async Task Submit_SendsEachSitesOwnAccreditationApplicationId_AndTheRequestIdAsOperatorRequestId()
+    {
+        _managementBe.Respond = request => Created(request);
+
+        (await SubmitThreeSites()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var stored = _factory.FakeChangeRequests.All.Single();
+        stored.Sites.Should().OnlyContain(s => s.AccreditationApplicationId == AppId);
+        var payload = _managementBe.Requests.Single()["payload"]!.AsObject();
+        payload["operatorRequestId"]!.GetValue<string>().Should().Be(stored.RequestId);
+        payload["accreditationApplicationId"]!.GetValue<string>().Should().Be(AppId);
+        payload["sites"]!.AsArray()
+            .Select(s => s!["accreditationApplicationId"]!.GetValue<string>())
+            .Should()
+            .Equal(AppId, AppId, AppId);
     }
 
     // The operator's answer stands in for each value the ORS lacks, and the BES evidence is the request's own.

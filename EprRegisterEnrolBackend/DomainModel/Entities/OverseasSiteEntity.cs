@@ -103,10 +103,14 @@ public class OverseasSiteEntity : VersionedEntityBase
     /// date from this service: legacy never writes an application's approval, and writes a granted change request's
     /// only onto the granted accreditation's site, which serves its entry's date (3bb.43, 3bb.44).
     /// </summary>
+    /// <remarks>RA-659: a new ORS registered in year serves its grant date, which legacy writes on its site.</remarks>
     public string? LegacyValidFrom() =>
-        FirstApprovalSource == Entities.FirstApprovalSource.ReEx
-            ? ReExValidFrom ?? SiteApprovalDate.Format(FirstApprovedAt)
-            : null;
+        FirstApprovalSource switch
+        {
+            Entities.FirstApprovalSource.ReEx => ReExValidFrom ?? SiteApprovalDate.Format(FirstApprovedAt),
+            Entities.FirstApprovalSource.RegisteredByChangeRequest => SiteApprovalDate.Format(FirstApprovedAt),
+            _ => null,
+        };
 
     private static string? ReExStringFor(FirstApprovalSource source, string? reExValidFrom) =>
         source == Entities.FirstApprovalSource.ReEx ? reExValidFrom : null;

@@ -1690,6 +1690,7 @@ public static class AccreditationApplicationEndpoints
         IValidator<AddOverseasSiteRequest> Validator,
         ICaseWorkingApiAdapter CaseWorkingAdapter,
         IDualWriteUnitOfWork UnitOfWork,
+        RegistrationOrsIds OrsIds,
         ILoggerFactory LoggerFactory,
         CancellationToken CancellationToken
     );
@@ -1701,7 +1702,7 @@ public static class AccreditationApplicationEndpoints
         [AsParameters] AddOverseasSiteServices services
     )
     {
-        var (persistence, validator, _, unitOfWork, loggerFactory, cancellationToken) = services;
+        var (persistence, validator, _, unitOfWork, orsIds, loggerFactory, cancellationToken) = services;
         var validation = await validator.ValidateAsync(request, cancellationToken);
         if (!validation.IsValid)
         {
@@ -1742,7 +1743,7 @@ public static class AccreditationApplicationEndpoints
                     organisationId,
                     applicationId,
                     application,
-                    OrsIdAllocation(persistence, request, session),
+                    OrsIdAllocation(persistence, request, orsIds, session),
                     RejectIfOverseasSitesNotEditable,
                     session
                 );
@@ -1828,16 +1829,17 @@ public static class AccreditationApplicationEndpoints
         result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 };
 
     // RA-482: OrsId is server-generated (max existing numeric id + 1, zero-padded) across every
-    // application under the registration, never taken from the client.
+    // ORS id the registration has given out (RA-659: its change requests' too), never taken from the client.
     private static GeneratedIdAllocation<OverseasSiteModel> OrsIdAllocation(
         IAccreditationApplicationPersistence persistence,
         AddOverseasSiteRequest request,
+        RegistrationOrsIds orsIds,
         IClientSessionHandle? session
     ) =>
         new(
             CapacityNoun: "overseas sites",
             IdName: "ORS id",
-            Scope: application => SiteIdAllocation.OrsIdScopeAsync(persistence, application, session),
+            Scope: application => SiteIdAllocation.OrsIdScopeAsync(orsIds, application, session),
             Attach: (application, orsId) =>
             {
                 application.OverseasSites ??= new AccreditationApplicationOverseasSites();

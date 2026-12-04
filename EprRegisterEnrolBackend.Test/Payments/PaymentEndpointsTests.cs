@@ -198,7 +198,12 @@ public sealed class PaymentEndpointsTests : IDisposable
         amount.Should().Be(65600);
         reference.Should().Be("PR/PK/EXP/50019");
         description.Should().Contain("add 2 new overseas reprocessing sites").And.Contain("£328 each");
-        returnUrl.Should().StartWith($"http://frontend.test/accreditation/manage-overseas-sites/{AppId}/payment/return/");
+        // RA-659: the accreditation-keyed address, which every frontend version serves.
+        returnUrl
+            .Should()
+            .StartWith(
+                $"http://frontend.test/accreditation/manage-overseas-sites/{request.ApplicationId}/payment/return/"
+            );
 
         var payment = _payments.All.Single();
         payment.Status.Should().Be(PaymentStatus.Created);
@@ -211,6 +216,15 @@ public sealed class PaymentEndpointsTests : IDisposable
         payment.Attempt.Should().Be(1);
         _govPay.Languages.Should().Equal("en");
     }
+
+    // RA-659: the frontend serves this address before and after its change application moved to the manage path, so
+    // the return does not depend on which service deploys first.
+    [Fact]
+    public void Return_url_is_the_accreditation_keyed_address_with_the_application_id_escaped() =>
+        PaymentEndpoints
+            .ReturnUrl("http://frontend.test/", "app 1", "tok")
+            .Should()
+            .Be("http://frontend.test/accreditation/manage-overseas-sites/app%201/payment/return/tok");
 
     // GOV.UK Pay's pages follow the operator's language: Welsh when asked, English otherwise.
     [Theory]

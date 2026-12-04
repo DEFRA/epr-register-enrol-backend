@@ -78,7 +78,6 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
         site.GetProperty("isComplete").GetBoolean().Should().BeTrue();
         site.GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
         site.GetProperty("besEvidenceUploadAllowed").GetBoolean().Should().BeFalse();
-        view.GetProperty("changeType").GetString().Should().Be(WithdrawType);
         view.GetProperty("charge").GetProperty("chargeableSites").GetInt32().Should().Be(0);
         view.GetProperty("charge").GetProperty("totalPence").GetInt32().Should().Be(0);
     }
@@ -142,7 +141,7 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var stored = _factory.FakeChangeRequests.All.Single();
         stored.Status.Should().Be(ChangeRequestStatus.Submitted);
-        stored.ChangeType.Should().Be(WithdrawType);
+        stored.Sites.Should().OnlyContain(s => s.ChangeType == WithdrawType);
         stored.ChargePence.Should().Be(0);
         stored.PaymentReference.Should().BeNull();
         stored.Sites.Should().OnlyContain(s => s.ChargePence == 0 && s.Status == ChangeItemStatus.Submitted);
@@ -151,21 +150,20 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task A_withdrawal_with_an_update_is_an_update_request_and_with_an_add_is_charged_for_the_add_only()
+    public async Task A_withdrawal_with_an_update_is_submitted_free_with_each_item_keeping_its_type()
     {
         await Withdraw(902501);
         await StartUpdate(902502);
         await _client.PatchAsJsonAsync($"{Sites}/902502", new { townOrCity = "Porto" }, Ct);
         (await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        _factory.FakeChangeRequests.All.Single().ChangeType.Should().Be(UpdateType);
+        _factory.FakeChangeRequests.All.Single().Sites.Select(s => s.ChangeType).Should().Equal(WithdrawType, UpdateType);
     }
 
     [Fact]
-    public async Task A_withdrawal_with_an_add_is_an_add_request_charged_for_the_add_only()
+    public async Task A_withdrawal_with_an_add_is_charged_for_the_add_only()
     {
         await Withdraw(902501);
         var view = await Json(await Add(902504));
-        view.GetProperty("changeType").GetString().Should().Be("add-overseas-site");
         view.GetProperty("charge").GetProperty("chargeableSites").GetInt32().Should().Be(1);
 
         (await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -173,7 +171,6 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
 
         submitted.StatusCode.Should().Be(HttpStatusCode.OK);
         var stored = _factory.FakeChangeRequests.All.Single();
-        stored.ChangeType.Should().Be("add-overseas-site");
         stored.Sites.Single(s => s.IsWithdrawal).ChargePence.Should().Be(0);
         stored.Sites.Single(s => !s.IsWithdrawal).ChargePence.Should().BeGreaterThan(0);
     }
