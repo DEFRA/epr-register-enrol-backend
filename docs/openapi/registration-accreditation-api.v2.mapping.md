@@ -267,6 +267,7 @@ One `RegistrationApplication` per App.
 | `year` | `Year` | `year` | |
 | `applicationReference` | `ApplicationReference` | `applicationReference` | the case reference, set on submission. Omitted until then |
 | `applicationStatus` | `ApplicationStatus` | `applicationStatus` | **exception**: served as the enum member name, such as `Submitted`, as it is stored, not as int32 |
+| `createdAt` | `CreatedAt` | `createdAt` | set when Seed creates the application, which is when its overseas sites are copied from ReEx. Nothing changes it afterwards. Served in UTC |
 | `accreditationNumber` | `AccreditationReference` | `accreditationReference` | omitted until the application holds one |
 | `overseasSites[]` | `OverseasSites.Sites` | `overseasSites.sites` | **exception**: every site, not only `selected == true`. Ordered by `orsId`, sites without one first. Empty for a reprocessor |
 

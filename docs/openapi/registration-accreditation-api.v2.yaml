@@ -665,13 +665,21 @@ components:
     RegistrationApplication:
       type: object
       description: One application for a registration, with every overseas site on it.
-      required: [year, applicationStatus, overseasSites]
+      required: [year, applicationStatus, createdAt, overseasSites]
       properties:
         year: { type: integer, format: int32 }
         applicationReference:
           type: string
           description: The application's case reference, present once the application is submitted.
         applicationStatus: { $ref: '#/components/schemas/ApplicationStatus' }
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-08-14T09:30:00Z'
+          description: >-
+            When the application was started, in UTC. Starting an application copies the operator's
+            previous accreditation from ReEx, overseas sites included, so this is also when its
+            overseas sites were copied.
         accreditationNumber:
           type: string
           description: Present once the application holds an accreditation number.
