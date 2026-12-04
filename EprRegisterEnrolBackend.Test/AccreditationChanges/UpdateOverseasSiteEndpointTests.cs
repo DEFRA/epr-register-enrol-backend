@@ -93,6 +93,18 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         site.GetProperty("proposed").GetProperty("contactName").GetString().Should().Be("Site Manager");
         // Nothing has changed yet, so it can't be submitted.
         site.GetProperty("missingFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("changes");
+        // RA-659: the ORS is approved, so the item reads "Update approved ORS".
+        site.GetProperty("selected").GetBoolean().Should().BeTrue();
+    }
+
+    // RA-659: adding a registered ORS to the accreditation is never "approved" until granted.
+    [Fact]
+    public async Task An_add_item_is_not_selected()
+    {
+        var response = await Add(902504);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        SiteIn(await Json(response), 902504).GetProperty("selected").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
@@ -303,7 +315,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(
@@ -328,7 +340,9 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         stored.Sites.Single(s => s.SiteId == 902504).CaseManagementReference.Should().Be("IYC-ORS-2026-00001");
         stored.SubmissionReference.Should().Be("SUB-2026-0001");
         stored.SubmissionReferences.Should().Equal("SUB-2026-0001");
-        stored.ChangeType.Should().Be(AccreditationChangeRequest.AddOverseasSiteChangeType);
+        // The submitted page shows the one reference the submission's applications share.
+        var submitted = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        submitted.GetProperty("submissionReference").GetString().Should().Be("SUB-2026-0001");
 
         // RA-600: the operator is shown the reference the batch shares.
         var view = await Json(await client.GetAsync(Base, Ct));
@@ -404,7 +418,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .ThrowsAsync(new CaseWorkingApiTimeoutException("timed out", new TimeoutException()));
@@ -491,14 +505,14 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task An_update_only_request_is_stored_as_an_update()
+    public async Task An_update_only_request_is_submitted_with_its_item_an_update()
     {
         await StartUpdate(902501);
         await Patch(902501, new { siteName = "Gdansk Recycling" });
 
         await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct);
 
-        _factory.FakeChangeRequests.All.Single().ChangeType.Should().Be(UpdateType);
+        _factory.FakeChangeRequests.All.Single().Sites.Single().ChangeType.Should().Be(UpdateType);
     }
 
     // AC02: an update can upload new BES evidence but not amend what the ORS holds.
@@ -658,7 +672,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns<Task<ChangeRequestSubmissionResult>>(_ => throw queue.Dequeue());
@@ -742,7 +756,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         factory
             .MockCaseWorkingAdapter.SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
-                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<ChangeRequestApplicant>(),
                 Arg.Any<CancellationToken>()
             )
             .Returns(

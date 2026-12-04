@@ -1,5 +1,7 @@
+using System.Globalization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
@@ -15,9 +17,10 @@ public interface ICaseWorkingApiAdapter
     // own work item id and in-year change reference (format: see "Application reference" in
     // ManagementBe's docs/work-items.md). Throws HttpRequestException unless every submitted site
     // came back with a reference; the caller reopens the request on any failure.
+    // RA-659: the applicant is the request's accreditation, or for a request holding none its registration.
     Task<ChangeRequestSubmissionResult> SubmitChangeRequestAsync(
         AccreditationChangeRequest changeRequest,
-        AccreditationApplicationModel accreditation,
+        ChangeRequestApplicant applicant,
         CancellationToken cancellationToken = default
     );
 
@@ -104,6 +107,53 @@ public sealed record ChangeRequestSubmissionResult(
 )
 {
     public string? SubmissionReference => SubmissionReferences.Count > 0 ? SubmissionReferences[0] : null;
+}
+
+/// <summary>
+/// RA-659: who a change request is made by, as Case Management's payload names them. From the request's accreditation
+/// when it holds one, whose ORSs its accreditation items are sent against; otherwise from its registration, with the
+/// organisation name ReEx holds and the organisation id (the operator's org number) as the request is keyed.
+/// </summary>
+public sealed record ChangeRequestApplicant(
+    AccreditationApplicationModel? Accreditation,
+    string? OrganisationName,
+    string? RegistrationReference,
+    Nation? Nation,
+    string? WasteProcessingType,
+    int? OrgNumber
+)
+{
+    public static ChangeRequestApplicant From(AccreditationApplicationModel accreditation) =>
+        new(
+            accreditation,
+            accreditation.OrganisationName,
+            accreditation.RegistrationReference,
+            accreditation.Nation,
+            accreditation.WasteProcessingType,
+            accreditation.OrgId
+        );
+
+    public static ChangeRequestApplicant FromRegistration(
+        RegistrationEntity registration,
+        string? organisationName,
+        string organisationId
+    ) =>
+        new(
+            null,
+            organisationName,
+            registration.RegistrationNumber,
+            registration.Nation,
+            // As an accreditation application holds it: "exporter" or "reprocessor".
+            registration.WasteProcessingType.ToString().ToLowerInvariant(),
+            int.TryParse(
+                organisationId,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var orgNumber
+            )
+                ? orgNumber
+                : null
+        );
 }
 
 // WorkItemId is null when ManagementBe's entry carried no usable id; the reference is what counts.

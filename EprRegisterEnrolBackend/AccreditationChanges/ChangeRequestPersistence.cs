@@ -7,7 +7,10 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 public interface IChangeRequestPersistence
 {
-    /// <summary>The single InProgress request for the accreditation, if any.</summary>
+    /// <summary>
+    /// The InProgress request for the accreditation, if any. RA-659: only for an accreditation with no registration id
+    /// (legacy data); every other draft is the registration's (<see cref="GetDraftForRegistrationAsync"/>).
+    /// </summary>
     Task<AccreditationChangeRequest?> GetDraftAsync(
         string organisationId,
         string applicationId,
@@ -22,14 +25,21 @@ public interface IChangeRequestPersistence
     );
 
     /// <summary>
-    /// RA-697: the registration-only requests (no accreditation) for the organisation, registration, material and
-    /// year, newest first.
+    /// RA-659: every request for the organisation, registration and material, whatever accreditation (if any) it
+    /// holds and whatever year, newest first. A registration has no year, so neither has its requests' scope.
     /// </summary>
     Task<List<AccreditationChangeRequest>> ListForRegistrationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year,
+        CancellationToken ct = default
+    );
+
+    /// <summary>RA-659: the registration's single InProgress request, if any, whatever items it holds.</summary>
+    Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
         CancellationToken ct = default
     );
 
@@ -43,7 +53,7 @@ public interface IChangeRequestPersistence
         IClientSessionHandle? session = null
     );
 
-    /// <summary>False when another InProgress request already exists for the accreditation.</summary>
+    /// <summary>False when another InProgress request already exists for the registration.</summary>
     Task<bool> InsertAsync(AccreditationChangeRequest request, CancellationToken ct = default);
 
     /// <summary>
@@ -66,13 +76,42 @@ public class ChangeRequestPersistence
         IChangeRequestPersistence
 {
     internal const string CollectionName = "accreditationChangeRequests";
-    internal const string OneDraftIndexName = "one_in_progress_request_per_accreditation";
+    internal const string OneDraftIndexName = "one_in_progress_request_per_registration";
+
+    /// <summary>RA-659: the one-draft index before it moved from the accreditation to the registration.</summary>
+    internal const string ObsoleteOneDraftIndexName = "one_in_progress_request_per_accreditation";
 
     public ChangeRequestPersistence(
         IMongoDbClientFactory connectionFactory,
         ILoggerFactory loggerFactory
     )
-        : base(connectionFactory, CollectionName, loggerFactory) { }
+        : base(connectionFactory, CollectionName, loggerFactory)
+    {
+        DropObsoleteOneDraftIndex();
+    }
+
+    // RA-659: the old index would go on refusing a second draft per accreditation, which the registration's one draft
+    // already prevents, so it is dropped rather than left to drift. Absent on a new database. A failure is logged, not
+    // thrown, as the index reconcile does, so startup never fails on it.
+    private void DropObsoleteOneDraftIndex()
+    {
+        try
+        {
+            var names = Collection.Indexes.List().ToList().Select(index => index["name"].AsString);
+            if (!names.Contains(ObsoleteOneDraftIndexName))
+                return;
+            Collection.Indexes.DropOne(ObsoleteOneDraftIndexName);
+            Logger.LogInformation(
+                "Dropped the obsolete {IndexName} index on {Collection}",
+                ObsoleteOneDraftIndexName,
+                CollectionName
+            );
+        }
+        catch (MongoException ex)
+        {
+            Logger.LogWarning(ex, "Could not drop the obsolete {IndexName} index", ObsoleteOneDraftIndexName);
+        }
+    }
 
     private static FilterDefinitionBuilder<AccreditationChangeRequest> Filter =>
         Builders<AccreditationChangeRequest>.Filter;
@@ -106,23 +145,38 @@ public class ChangeRequestPersistence
             .SortByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
 
+    private static FilterDefinition<AccreditationChangeRequest> ForRegistration(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType
+    ) =>
+        Filter.Eq(r => r.OrganisationId, organisationId)
+        & Filter.Eq(r => r.RegistrationId, registrationId)
+        & Filter.Eq(r => r.MaterialType, materialType);
+
     public Task<List<AccreditationChangeRequest>> ListForRegistrationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year,
         CancellationToken ct = default
     ) =>
         Collection
-            .Find(
-                Filter.Eq(r => r.OrganisationId, organisationId)
-                    & Filter.Eq(r => r.RegistrationId, registrationId)
-                    & Filter.Eq(r => r.MaterialType, materialType)
-                    & Filter.Eq(r => r.Year, year)
-                    & Filter.Eq(r => r.ApplicationId, null)
-            )
+            .Find(ForRegistration(organisationId, registrationId, materialType))
             .SortByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
+
+    public async Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        CancellationToken ct = default
+    ) =>
+        await Collection
+            .Find(
+                ForRegistration(organisationId, registrationId, materialType)
+                    & Filter.Eq(r => r.Status, ChangeRequestStatus.InProgress)
+            )
+            .FirstOrDefaultAsync(ct);
 
     public async Task<AccreditationChangeRequest?> GetByCaseManagementWorkItemIdAsync(
         Guid workItemId,
@@ -205,19 +259,24 @@ public class ChangeRequestPersistence
         IndexKeysDefinitionBuilder<AccreditationChangeRequest> builder
     ) =>
         [
-            // At most one draft per accreditation: "Add another request" (AC10) adds a site to
-            // the same draft rather than opening a second one, so one declaration and one charge
-            // cover every site the operator is adding. RA-697: only where there is an accreditation, so
-            // registration-only drafts (ApplicationId null) never collide; their own rule is their journey's.
+            // At most one draft per registration and material: "Add another request" (AC10) adds a change to the
+            // same draft rather than opening a second one, so one declaration and one charge cover every change the
+            // operator is making. RA-659: the draft is the registration's, whatever accreditation (if any) its items
+            // belong to, so registration-only and accreditation items share it. Every draft has stored its
+            // registration id since RA-492, so moving the index needs no data migration. A legacy draft without one
+            // is outside the index: a partial index can only select a present value.
             new(
-                builder.Ascending(r => r.OrganisationId).Ascending(r => r.ApplicationId),
+                builder
+                    .Ascending(r => r.OrganisationId)
+                    .Ascending(r => r.RegistrationId)
+                    .Ascending(r => r.MaterialType),
                 new CreateIndexOptions<AccreditationChangeRequest>
                 {
                     Name = OneDraftIndexName,
                     Unique = true,
                     PartialFilterExpression =
                         Filter.Eq(r => r.Status, ChangeRequestStatus.InProgress)
-                        & VersionedIndexes.StringPresent<AccreditationChangeRequest>(r => r.ApplicationId),
+                        & VersionedIndexes.StringPresent<AccreditationChangeRequest>(r => r.RegistrationId),
                 }
             ),
             new(

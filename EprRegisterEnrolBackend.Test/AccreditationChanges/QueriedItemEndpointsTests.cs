@@ -72,6 +72,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         {
             OrganisationId = Org,
             ApplicationId = AppId,
+            RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
             MaterialType = MaterialType.Plastic,
             Year = Year,
             Status = ChangeRequestStatus.Submitted,
