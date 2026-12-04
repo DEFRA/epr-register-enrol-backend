@@ -39,6 +39,13 @@ public class OverseasSitePersistence(
                 VersionedIndexes.StringPresent<OverseasSiteEntity>(x => x.OrsId)
             )
         );
+        // RA-755: the sites an application proposed, for the Admin API's proposedByApplicationId filter.
+        indexes.Add(
+            VersionedIndexes.Current(
+                "proposedByApplicationId_current",
+                builder.Ascending(x => x.ProposedByApplicationId)
+            )
+        );
         // Keeps siteNumber unique across all of a registration's current ORSs. A multikey unique index does not
         // stop the same value twice inside one document, so the write path also checks the ORS's own array.
         indexes.Add(
