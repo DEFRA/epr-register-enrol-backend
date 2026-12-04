@@ -44,7 +44,7 @@ internal static class ChangeRequestUpdateGrant
         CancellationToken cancellationToken
     )
     {
-        if (changeRequest.ApplicationId is null)
+        if (changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no accreditation to grant it on.");
 
         // Mongo keeps dates to the millisecond: an interim site added at a finer time would never match it again once
@@ -53,7 +53,7 @@ internal static class ChangeRequestUpdateGrant
 
         var application = await applications.GetByIdAsync(
             changeRequest.OrganisationId,
-            changeRequest.ApplicationId,
+            applicationId,
             session
         );
         if (application is null)
@@ -214,7 +214,7 @@ internal static class ChangeRequestUpdateGrant
                 var (error, created, persisted) = await SiteIdAllocation.AllocateGeneratedIdAsync(
                     target.Applications,
                     target.ChangeRequest.OrganisationId,
-                    target.ChangeRequest.ApplicationId!,
+                    target.ChangeRequest.AccreditationApplicationIdOf(item)!,
                     application,
                     InterimSiteNumberAllocation(target, item, change.Proposed!, validFrom),
                     reread => RefuseGrant(reread, item),

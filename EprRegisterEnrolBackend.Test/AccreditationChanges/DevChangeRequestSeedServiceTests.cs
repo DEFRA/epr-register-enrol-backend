@@ -129,7 +129,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         var requests = await SeedAndList(ExporterApp);
 
         var addOrs = requests
-            .Where(r => r.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType)
+            .Where(r => r.Sites.Any(s => s.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType))
             .ToList();
         var submitted = addOrs.Where(r => r.Status == ChangeRequestStatus.Submitted).ToList();
         submitted.Should().NotBeEmpty();
@@ -147,13 +147,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
     {
         var requests = await SeedAndList(ExporterApp);
         // Only one change per ORS can be active, whichever kind of request holds it.
-        var registrationOnly = await _requests.ListForRegistrationAsync(
-            Org,
-            DevExporterOrg.Manage.RegistrationId.ToString(),
-            MaterialType.Plastic,
-            Year,
-            Ct
-        );
+        var registrationOnly = await RegistrationOnlyRequestsOf(DevExporterOrg.Manage);
 
         var activeSites = requests
             .Concat(registrationOnly)
@@ -203,8 +197,8 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         requests.Should()
             .OnlyContain(r =>
                 r.Sites.Count == 0
-                    ? r.TonnageBandUpgrade != null && r.ChangeType == AccreditationChangeRequest.UpgradeTonnageBandChangeType
-                    : r.TonnageBandUpgrade == null && r.Sites.All(s => s.ChangeType == r.ChangeType)
+                    ? r.TonnageBandUpgrade != null
+                    : r.TonnageBandUpgrade == null && r.Sites.Select(s => s.ChangeType).Distinct().Count() == 1
             );
     }
 
@@ -247,7 +241,6 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
 
         requests.Should().NotBeEmpty();
         requests.Should().OnlyContain(r => r.Sites.Count == 0 && r.TonnageBandUpgrade != null);
-        requests.Should().OnlyContain(r => r.ChangeType == AccreditationChangeRequest.UpgradeTonnageBandChangeType);
         requests.Should().OnlyContain(r => r.Status == ChangeRequestStatus.Submitted && r.SubmissionReference != null);
         requests.Should().OnlyContain(r => r.TonnageBandUpgrade!.CaseManagementReference == r.SubmissionReference + "-1");
         requests.Should().OnlyContain(r => r.MaterialType == MaterialType.Glass && r.RegistrationId == "bbb000000000000000050018");
@@ -274,13 +267,20 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
     }
 
     private Task<List<AccreditationChangeRequest>> RegistrationOnlyRequests(int year = Year) =>
-        _requests.ListForRegistrationAsync(
-            DevExporterOrg.RegistrationOnly.OrganisationId,
-            DevExporterOrg.RegistrationOnly.RegistrationId.ToString(),
-            MaterialType.Plastic,
-            year,
-            Ct
-        );
+        RegistrationOnlyRequestsOf(DevExporterOrg.RegistrationOnly, year);
+
+    // RA-659: the registration's requests have no year scope, so the seeded year's registration-only ones are picked.
+    private async Task<List<AccreditationChangeRequest>> RegistrationOnlyRequestsOf(DevExporterOrg org, int year = Year) =>
+        (
+            await _requests.ListForRegistrationAsync(
+                org.OrganisationId,
+                org.RegistrationId.ToString(),
+                MaterialType.Plastic,
+                Ct
+            )
+        )
+            .Where(r => r.ApplicationId is null && r.Year == year)
+            .ToList();
 
     // RA-697 task 011: org 50021's registration-only ORS updates, one item each, across the statuses the list and
     // its filters show, and none In progress, so RA-492's draft links never appear for it.
@@ -293,7 +293,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
 
         requests.Should().HaveCount(5);
         requests.Should().OnlyContain(r => r.ApplicationId == null && r.AccreditationReference == null);
-        requests.Should().OnlyContain(r => r.ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType);
+        requests.SelectMany(r => r.Sites).Should().OnlyContain(s => s.ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType);
         requests.Should().OnlyContain(r => r.Sites.Count == 1 && r.TonnageBandUpgrade == null);
         requests.Should().OnlyContain(r => r.Status == ChangeRequestStatus.Submitted && r.SubmittedBy != null);
         requests.Select(r => r.SubmissionReference).Should().OnlyHaveUniqueItems().And.NotContainNulls();
@@ -344,18 +344,12 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
     {
         await CreateSut().SeedAsync(Ct);
 
-        var requests = await _requests.ListForRegistrationAsync(
-            Org,
-            DevExporterOrg.Manage.RegistrationId.ToString(),
-            MaterialType.Plastic,
-            Year,
-            Ct
-        );
+        var requests = await RegistrationOnlyRequestsOf(DevExporterOrg.Manage);
 
         var request = requests.Should().ContainSingle().Subject;
         request.RequestId.Should().Be("00002026-0000-0000-a000-050018000012");
         (request.ApplicationId, request.AccreditationReference).Should().Be((null, null));
-        request.ChangeType.Should().Be(AccreditationChangeRequest.UpdateOverseasSiteChangeType);
+        request.Sites.Should().OnlyContain(s => s.ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType);
         request.Status.Should().Be(ChangeRequestStatus.Submitted);
         request.SubmissionReference.Should().Be("CR26050018A012");
         var item = request.Sites.Should().ContainSingle().Subject;
@@ -382,7 +376,10 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             DevExporterAccreditationSeedService.ApplicationIdFor(DevExporterOrg.Manage, 2027).ToString(),
             Ct
         );
-        nextYears.Should().HaveCount(lastYears.Count);
+        // RA-659: the registration has one draft, and last year's is still open, so next year's is not seeded.
+        nextYears.Should().HaveCount(lastYears.Count - 1);
+        nextYears.Should().OnlyContain(r => r.Status == ChangeRequestStatus.Submitted);
+        lastYears.Should().ContainSingle(r => r.Status == ChangeRequestStatus.InProgress);
         nextYears.Should().OnlyContain(r => r.Year == 2027 && r.AccreditationReference == "A27EX0500180001PL");
         nextYears.Select(r => r.RequestId).Should().NotIntersectWith(lastYears.Select(r => r.RequestId));
         ItemsOf(nextYears).Should().OnlyContain(i => i.ValidFrom == null || i.ValidFrom.Value.Year == 2027);
@@ -415,6 +412,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         {
             OrganisationId = Org,
             ApplicationId = ExporterApp,
+            RegistrationId = DevExporterOrg.Manage.RegistrationId.ToString(),
             MaterialType = MaterialType.Plastic,
             Year = Year,
         };

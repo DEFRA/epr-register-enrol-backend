@@ -226,6 +226,7 @@ public class DevChangeRequestSeedService(
                 RequestedBand = band,
                 Status = item.Status,
                 ValidFrom = validFrom,
+                AccreditationApplicationId = target.ApplicationId,
             };
         var site = target.Sites.Single(s => s.OrsId == item.OrsId);
         return new ChangeRequestSite
@@ -239,6 +240,8 @@ public class DevChangeRequestSeedService(
                 : site.SiteId,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
+            // RA-659: each item names its own accreditation; a registration-only one has none.
+            AccreditationApplicationId = target.ApplicationId,
             Status = item.Status,
             ValidFrom = validFrom,
             WithdrawnAt = item.WithdrawnAt is { } at ? SeedDate(target.Year, at) : null,
@@ -279,7 +282,6 @@ public class DevChangeRequestSeedService(
         var request = new AccreditationChangeRequest
         {
             RequestId = FixedId(year, orgId, side, number, 0),
-            ChangeType = seed.ChangeType,
             OrganisationId = orgId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ApplicationId = target.ApplicationId,
             RegistrationId = target.RegistrationId,
@@ -295,8 +297,8 @@ public class DevChangeRequestSeedService(
             SubmittedBy = draft ? null : Submitter,
             SubmissionReference = reference,
         };
-        // RA-739: a submitted add-ORS request holds what Submit stores: each site's own charge and the total.
-        if (!draft && seed.ChangeType == Add)
+        // RA-739: a submitted request with a chargeable item holds what Submit stores: each site's own charge and the total.
+        if (!draft && ChangeRequestRules.ChargeableSites(request) > 0)
             request.SetCharge(ChangeRequestRules.Charge(ChangeRequestRules.ChargeableSites(request)));
         return request;
     }

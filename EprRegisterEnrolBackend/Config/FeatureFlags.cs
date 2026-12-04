@@ -13,6 +13,14 @@ public static class FeatureFlags
     /// </summary>
     public const string InYearChangesEnabledKey = "FeatureFlags:InYearChangesEnabled";
 
+    /// <summary>
+    /// TEMPORARY (RA-858), for testing in-year changes: never turn on in prod; delete in January 2027, when it stops
+    /// doing anything. The backend half of the frontend's inYearChanges2027FallbackEnabled, and on wherever that is:
+    /// test environments have no 2026 accreditations, so during 2026 the /manage pages show the Approved 2027 one, and
+    /// a granted new registered ORS is added to that one in legacy too (RA-659).
+    /// </summary>
+    public const string InYearChanges2027FallbackEnabledKey = "FeatureFlags:InYearChanges2027FallbackEnabled";
+
     private const string DualWriteKey = $"{DomainModelConfig.SectionName}:{nameof(DomainModelConfig.DualWrite)}";
 
     /// <summary>

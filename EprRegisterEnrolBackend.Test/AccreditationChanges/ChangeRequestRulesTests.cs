@@ -224,6 +224,7 @@ public class ChangeRequestRulesTests
     private const string Add = AccreditationChangeRequest.AddOverseasSiteChangeType;
     private const string Update = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     private const string Withdraw = AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+    private const string NewSite = AccreditationChangeRequest.AddNewOverseasSiteChangeType;
 
     [Theory]
     [InlineData(Withdraw, Withdraw)]
@@ -231,18 +232,14 @@ public class ChangeRequestRulesTests
     [InlineData(Update, Update, Update)]
     [InlineData(Add, Add, Withdraw, Update)]
     [InlineData(Add, Add, Withdraw)]
-    public void RequestChangeType_FollowsTheItems(string expected, params string[] items)
+    // RA-659: a new ORS is free, so a request mixing it with updates or withdrawals is an update, whatever it started as.
+    [InlineData(Update, Update, NewSite)]
+    [InlineData(Update, Withdraw, NewSite)]
+    [InlineData(Add, Add, NewSite)]
+    [InlineData(NewSite, NewSite)]
+    public void SitesChangeType_FollowsTheItems(string expected, params string[] items)
     {
-        ChangeRequestRules.RequestChangeType(RequestOf(items)).Should().Be(expected);
-    }
-
-    [Fact]
-    public void RequestChangeType_ReopenedWithdrawalRequestThatGainedAnAddIsAnAdd()
-    {
-        var request = RequestOf(Withdraw, Add);
-        request.ChangeType = Withdraw;
-
-        ChangeRequestRules.RequestChangeType(request).Should().Be(Add);
+        ChangeRequestRules.SitesChangeType(RequestOf(items).Sites).Should().Be(expected);
     }
 
     [Fact]
