@@ -340,7 +340,6 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         stored.Sites.Single(s => s.SiteId == 902504).CaseManagementReference.Should().Be("IYC-ORS-2026-00001");
         stored.SubmissionReference.Should().Be("SUB-2026-0001");
         stored.SubmissionReferences.Should().Equal("SUB-2026-0001");
-        stored.ChangeType.Should().Be(AccreditationChangeRequest.AddOverseasSiteChangeType);
         // The submitted page shows the one reference the submission's applications share.
         var submitted = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         submitted.GetProperty("submissionReference").GetString().Should().Be("SUB-2026-0001");
@@ -506,14 +505,14 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task An_update_only_request_is_stored_as_an_update()
+    public async Task An_update_only_request_is_submitted_with_its_item_an_update()
     {
         await StartUpdate(902501);
         await Patch(902501, new { siteName = "Gdansk Recycling" });
 
         await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct);
 
-        _factory.FakeChangeRequests.All.Single().ChangeType.Should().Be(UpdateType);
+        _factory.FakeChangeRequests.All.Single().Sites.Single().ChangeType.Should().Be(UpdateType);
     }
 
     // AC02: an update can upload new BES evidence but not amend what the ORS holds.

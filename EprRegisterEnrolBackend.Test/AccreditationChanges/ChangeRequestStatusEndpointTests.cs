@@ -870,7 +870,6 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         _factory.FakeChangeRequests.Seed(
             new AccreditationChangeRequest
             {
-                ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
                 OrganisationId = UpdateOrg,
                 ApplicationId = UpdateAppId,
                 RegistrationId = DevExporterOrg.InYearUpdate.RegistrationId.ToString(),

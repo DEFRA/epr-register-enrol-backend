@@ -214,37 +214,33 @@ public static class ChangeRequestRules
     public static int ChargeableSites(AccreditationChangeRequest request) => request.Sites.Count(IsChargeable);
 
     /// <summary>
-    /// RA-682: the request's own type, from its items: add-ORS when it adds any ORS (so it is charged), an update when
-    /// it only changes ORS details.
+    /// RA-767: the type of a submission holding these sites. Any add to the accreditation makes it an add-ORS
+    /// submission, the only charged one. Otherwise, RA-659: only new ORSs is a new-ORS submission; RA-676: only
+    /// withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is an update. None of those is
+    /// charged.
     /// </summary>
-    public static string RequestChangeType(AccreditationChangeRequest request)
+    public static string SitesChangeType(IReadOnlyCollection<ChangeRequestSite> sites)
     {
-        // A registration-only request (RA-697) keeps its stored type, and so does a tonnage band upgrade, which has
-        // no sites.
-        if (request.ApplicationId is null || request.Sites.Count == 0)
-            return request.ChangeType;
-        // RA-676: a request holding only withdrawals is a withdrawal; one holding only withdrawals and updates is an
-        // update. Neither is charged.
-        if (request.Sites.All(s => s.IsWithdrawal))
-            return AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
-        if (request.Sites.All(s => s.IsUpdate || s.IsWithdrawal))
-            return AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-        // An update-only or new-ORS request that then had an ORS added to the accreditation is an add-ORS request now.
-        // RA-659: one mixing updates and new ORSs keeps the type it started with.
-        return request.Sites.Exists(IsChargeable)
-            ? AccreditationChangeRequest.AddOverseasSiteChangeType
-            : request.ChangeType;
+        if (sites.Any(IsChargeable))
+            return AccreditationChangeRequest.AddOverseasSiteChangeType;
+        if (sites.Count > 0 && sites.All(s => s.IsNewSite))
+            return AccreditationChangeRequest.AddNewOverseasSiteChangeType;
+        return sites.All(s => s.IsWithdrawal)
+            ? AccreditationChangeRequest.WithdrawOverseasSiteChangeType
+            : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
-    {
-        if (requestSite.IsUpdate)
-            return UpdateOverseasSiteRules.MissingFields(site, requestSite);
-        if (requestSite.IsNewSite)
-            return NewOverseasSiteRules.MissingFields(requestSite);
-        if (requestSite.IsWithdrawal)
-            return WithdrawOverseasSiteRules.MissingFields(site);
+    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite) =>
+        requestSite.Kind switch
+        {
+            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
+            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite),
+            SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
+            _ => AddToAccreditationMissingFields(site, requestSite),
+        };
 
+    private static List<string> AddToAccreditationMissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    {
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
         if (string.IsNullOrWhiteSpace(effective.Country))
@@ -389,7 +385,6 @@ public static class ChangeRequestRules
 
         return new ChangeRequestView(
             request.RequestId,
-            RequestChangeType(request),
             request.Status,
             request.CreatedAt,
             request.UpdatedAt,
@@ -470,7 +465,6 @@ public sealed record InterimSiteEditView(
 /// </summary>
 public sealed record ChangeRequestView(
     string RequestId,
-    string ChangeType,
     ChangeRequestStatus Status,
     DateTime CreatedAt,
     DateTime UpdatedAt,

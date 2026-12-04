@@ -189,7 +189,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
                 RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
                 MaterialType = MaterialType.Plastic,
                 Year = Year,
-                ChangeType = AccreditationChangeRequest.UpgradeTonnageBandChangeType,
                 Status = ChangeRequestStatus.Submitted,
                 TonnageBandUpgrade = new TonnageBandUpgradeItem
                 {
@@ -235,9 +234,9 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var request = await ReadJson(response);
         request.GetProperty("status").GetString().Should().Be("InProgress");
-        request.GetProperty("changeType").GetString().Should().Be("add-overseas-site");
         var site = SiteIn(request, 901911);
         site.GetProperty("orsId").GetString().Should().Be("006");
+        site.GetProperty("changeType").GetString().Should().Be("add-overseas-site");
         site.GetProperty("siteName").GetString().Should().Be("Delhi Polymers Pvt");
 
         var stored = await _factory.FakePersistence.GetByIdAsync(Org, AppId);
@@ -717,6 +716,36 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await _client.DeleteAsync($"{Sites}/901912", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-659: a draft holding a retired ORS id is kept when its last item goes, but reads as no draft, and the next
+    // item added takes it up again, so the retired id stays reserved.
+    [Fact]
+    public async Task RemoveSite_LastOneFromADraftWithARetiredOrsId_KeepsItHiddenUntilTheNextItem()
+    {
+        await AddSite(901911);
+        var draft = _factory.FakeChangeRequests.All.Single();
+        draft.RetiredOrsIds.Add("099");
+        (await _factory.FakeChangeRequests.UpdateAsync(draft, Ct)).Should().BeTrue();
+
+        (await _client.DeleteAsync($"{Sites}/901911", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var kept = _factory.FakeChangeRequests.All.Should().ContainSingle().Subject;
+        kept.Sites.Should().BeEmpty();
+        kept.Status.Should().Be(ChangeRequestStatus.InProgress);
+        var view = await Get();
+        view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
+        view.GetProperty("requests").GetArrayLength().Should().Be(0);
+        (await _client.PostAsJsonAsync(SubmitUrl, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.DeleteAsync($"{Sites}/901911", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var added = await AddSite(901912);
+
+        added.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await ReadJson(added)).GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+        var reused = _factory.FakeChangeRequests.All.Should().ContainSingle().Subject;
+        reused.RetiredOrsIds.Should().Equal("099");
+        (await Get()).GetProperty("activeRequest").GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+    }
+
     // ---------------------------------------------------------------- AC05 / AC07 / AC08 / AC09 submit
 
     [Fact]
@@ -983,9 +1012,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
             MaterialType = MaterialType.Plastic,
             Year = Year,
-            ChangeType = tonnage is null
-                ? AccreditationChangeRequest.AddOverseasSiteChangeType
-                : AccreditationChangeRequest.UpgradeTonnageBandChangeType,
             Status = ChangeRequestStatus.Submitted,
             Sites = sites,
             TonnageBandUpgrade = tonnage,
@@ -1047,7 +1073,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         withdrawnView.GetProperty("caseManagementReference").GetString().Should().Be("IYC-ORS-2026-00002");
 
         var tonnageRequest = RequestIn(view, tonnage.RequestId);
-        tonnageRequest.GetProperty("changeType").GetString().Should().Be("upgrade-tonnage-band");
         tonnageRequest.GetProperty("sites").GetArrayLength().Should().Be(0);
         var item = tonnageRequest.GetProperty("tonnageBandUpgrade");
         item.GetProperty("itemId").GetGuid().Should().Be(tonnage.TonnageBandUpgrade!.ItemId);
@@ -1116,7 +1141,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             RegistrationId = registrationId ?? RegistrationId,
             MaterialType = material,
             Year = year,
-            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
             Status = status,
             Sites = sites,
             CreatedAt = createdAt,
@@ -1155,7 +1179,6 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             .And.StartWith([newest.RequestId, registrationOnly.RequestId])
             .And.EndWith([lastYears.RequestId, oldest.RequestId]);
         var merged = RequestIn(view, registrationOnly.RequestId);
-        merged.GetProperty("changeType").GetString().Should().Be("update-overseas-site");
         SiteIn(merged, 901911).GetProperty("status").GetString().Should().Be("Submitted");
     }
 

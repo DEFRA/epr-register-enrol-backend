@@ -9,7 +9,8 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Services;
 /// RA-659: every ORS id a registration has given out, the one scope both ORS id allocators read: the operator's own
 /// add on an accreditation application (<see cref="SiteIdAllocation.OrsIdScopeAsync"/>) and a new registered ORS's
 /// submission (<c>NewOverseasSiteOrsIds</c>). That is its accreditation applications' sites, every year's, and, with
-/// in-year changes on, the ids its change requests have given out and its domain-model ORSs whatever their status.
+/// in-year changes on, the ids its change requests have given out (those of new ORSs since removed from a draft
+/// included) and its domain-model ORSs whatever their status.
 /// A new ORS's id sits only on its change request until the grant, and only in the model after it, so an allocator
 /// reading the applications alone would hand it out again.
 /// </summary>
@@ -43,6 +44,7 @@ public sealed class RegistrationOrsIds(
             cancellationToken
         );
         taken.AddRange(changeRequests.SelectMany(r => r.Sites).Select(s => s.OrsId));
+        taken.AddRange(changeRequests.SelectMany(r => r.RetiredOrsIds));
 
         var registration = await registrations.FindCurrentByReExRegistrationIdAsync(
             registrationId,

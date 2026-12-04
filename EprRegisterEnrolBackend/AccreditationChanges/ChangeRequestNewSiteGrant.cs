@@ -29,7 +29,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </remarks>
 internal static class ChangeRequestNewSiteGrant
 {
-    // TEMPORARY, with FeatureFlags.InYearChanges2027FallbackEnabledKey: delete with the flag in January 2027.
+    // TEMPORARY (RA-858), with FeatureFlags.InYearChanges2027FallbackEnabledKey: delete with the flag in January 2027.
     private const int FallbackFromYear = 2026;
     private const int FallbackToYear = 2027;
 

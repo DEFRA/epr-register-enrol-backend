@@ -82,7 +82,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         stored.RegistrationId.Should().Be(RegistrationId);
         // Case Management's references need a year, which a registration-only draft takes from the backend clock.
         stored.Year.Should().Be(Year);
-        stored.ChangeType.Should().Be(AccreditationChangeRequest.AddNewOverseasSiteChangeType);
+        stored.Sites.Single().ChangeType.Should().Be(AccreditationChangeRequest.AddNewOverseasSiteChangeType);
         var site = stored.Sites.Single();
         site.ItemId.ToString().Should().Be(itemId);
         site.OrsId.Should().BeNull();

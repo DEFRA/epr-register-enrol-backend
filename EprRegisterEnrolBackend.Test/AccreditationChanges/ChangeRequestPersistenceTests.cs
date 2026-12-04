@@ -297,7 +297,6 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
         sites.Sites[0].Status = ChangeItemStatus.Approved;
         sites.Sites[0].ValidFrom = validFrom;
         var tonnage = NewRequest("app-2", registrationId: "reg-2");
-        tonnage.ChangeType = AccreditationChangeRequest.UpgradeTonnageBandChangeType;
         tonnage.Sites = [];
         tonnage.TonnageBandUpgrade = new TonnageBandUpgradeItem
         {

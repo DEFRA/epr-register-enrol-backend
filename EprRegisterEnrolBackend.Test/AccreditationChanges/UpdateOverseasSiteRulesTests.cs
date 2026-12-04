@@ -36,7 +36,7 @@ public sealed class UpdateOverseasSiteRulesTests
     private static ChangeRequestSite Add(int siteId) =>
         new() { SiteId = siteId, OrsId = Ors(siteId).OrsId!, SiteName = Ors(siteId).SiteName ?? "" };
 
-    private static AccreditationChangeRequest Request(string changeType, string? applicationId, params ChangeRequestSite[] sites) =>
+    private static AccreditationChangeRequest Request(string? applicationId, params ChangeRequestSite[] sites) =>
         new()
         {
             OrganisationId = Accreditation.OrganisationId,
@@ -44,31 +44,8 @@ public sealed class UpdateOverseasSiteRulesTests
             RegistrationId = Accreditation.RegistrationId,
             MaterialType = Accreditation.MaterialType,
             Year = 2026,
-            ChangeType = changeType,
             Sites = [.. sites],
         };
-
-    private const string AddType = AccreditationChangeRequest.AddOverseasSiteChangeType;
-    private const string UpdateType = AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-
-    [Fact]
-    public void RequestChangeType_follows_the_items_of_an_accreditation_request()
-    {
-        var app = Accreditation.ApplicationId;
-        ChangeRequestRules.RequestChangeType(Request(AddType, app, Update(902501))).Should().Be(UpdateType);
-        ChangeRequestRules.RequestChangeType(Request(UpdateType, app, Update(902501), Add(902504))).Should().Be(AddType);
-        ChangeRequestRules.RequestChangeType(Request(AddType, app, Add(902504))).Should().Be(AddType);
-    }
-
-    [Fact]
-    public void RequestChangeType_keeps_a_registration_only_or_siteless_requests_own_type()
-    {
-        ChangeRequestRules.RequestChangeType(Request(UpdateType, null, Add(902504))).Should().Be(UpdateType);
-        ChangeRequestRules
-            .RequestChangeType(Request(AccreditationChangeRequest.UpgradeTonnageBandChangeType, Accreditation.ApplicationId))
-            .Should()
-            .Be(AccreditationChangeRequest.UpgradeTonnageBandChangeType);
-    }
 
     [Fact]
     public void Rebasing_keeps_the_operators_value_and_takes_the_ORSs_for_the_rest()
@@ -214,7 +191,7 @@ public sealed class UpdateOverseasSiteRulesTests
     [Fact]
     public void Submission_references_are_set_together()
     {
-        var request = Request(AddType, Accreditation.ApplicationId, Add(902504));
+        var request = Request(Accreditation.ApplicationId, Add(902504));
 
         request.SetSubmissionReferences(["SUB-2026-0001", "SUB-2026-0002"]);
         request.SubmissionReference.Should().Be("SUB-2026-0001");
@@ -232,7 +209,7 @@ public sealed class UpdateOverseasSiteRulesTests
     public void View_shows_the_submission_reference_of_a_request_stored_before_the_list_was_added()
     {
         // RA-682: a request submitted before then has only the single reference and an empty list.
-        var request = Request(AddType, Accreditation.ApplicationId, Add(902504));
+        var request = Request(Accreditation.ApplicationId, Add(902504));
         request.SubmissionReference = "SUB-2026-0001";
 
         ChangeRequestRules.ToView(request, Accreditation).SubmissionReference.Should().Be("SUB-2026-0001");

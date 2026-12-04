@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
@@ -99,7 +100,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
             RegistrationId = RegistrationId,
             MaterialType = MaterialType.Plastic,
             Year = Year,
-            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
             Sites = [.. items],
         };
 
@@ -306,5 +306,96 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var stored = await StoredRequest(factory, draft.RequestId);
         stored.PaymentReference.Should().Be("PAY-1");
         stored.Sites.Select(s => s.ChargePence > 0).Should().Equal(true, false);
+    }
+
+    // AC03: an incomplete new ORS blocks submit. Each missing detail is reported under the item's own (negative) site
+    // id, the key the operator's page maps back to the ORS, and nothing is numbered or sent.
+    [Fact]
+    public async Task Submit_IncompleteNewOrs_Returns422WithItsMissingDetailsAndSendsNothing()
+    {
+        using var baseFactory = Factory();
+        var (factory, sent) = SubmittingFactory(baseFactory);
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var nameOnly = NewSiteItem(-1, "Lisbon Plastics");
+        nameOnly.Answers = new ChangeRequestSiteAnswers { SiteName = "Lisbon Plastics" };
+        var draft = NewSitesDraft(nameOnly);
+        await SeedRequests(factory, draft);
+
+        var response = await client.PostAsJsonAsync(SubmitPath, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await Json(response))
+            .GetProperty("errors")
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .Should()
+            .BeEquivalentTo(
+                "sites[-1].addressLine1",
+                "sites[-1].townOrCity",
+                "sites[-1].country",
+                "sites[-1].coordinates",
+                "sites[-1].contactName",
+                "sites[-1].contactEmail",
+                "sites[-1].operationCodes"
+            );
+        sent.Calls.Should().BeEmpty();
+        var stored = await StoredRequest(factory, draft.RequestId);
+        stored.Status.Should().Be(ChangeRequestStatus.InProgress);
+        stored.Sites.Single().OrsId.Should().BeNull();
+    }
+
+    // ORS ids are never reused: a new ORS given an id by a submit Case Management refused, then removed from the
+    // draft, keeps that id used up, so the next new ORS gets the one after it. The emptied draft is kept to hold it,
+    // but reads as no draft until the next new ORS takes it up again.
+    [Fact]
+    public async Task RemovedNewOrs_AfterARefusedSubmit_KeepsItsOrsIdUsedUp()
+    {
+        using var baseFactory = Factory();
+        var (refusing, _) = SubmittingFactory(
+            baseFactory,
+            new HttpRequestException("refused", null, HttpStatusCode.BadRequest)
+        );
+        using var refusingClient = FrontendClient(refusing);
+        var registration = await SeedRegistration(refusing);
+        await SeedOrs(refusing, Ors(registration.EntityId, "004", "Active"));
+        var draft = NewSitesDraft(NewSiteItem(-1, "Lisbon Plastics"));
+        await SeedRequests(refusing, draft);
+        (await refusingClient.PostAsJsonAsync(SubmitPath, Declaration, Ct))
+            .StatusCode.Should()
+            .NotBe(HttpStatusCode.OK);
+        var removed = (await StoredRequest(refusing, draft.RequestId)).Sites.Single();
+        removed.OrsId.Should().Be("005");
+
+        (await refusingClient.DeleteAsync(NewSitePath(removed.ItemId.ToString()), Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent);
+        var kept = await StoredRequest(refusing, draft.RequestId);
+        kept.Sites.Should().BeEmpty();
+        kept.Status.Should().Be(ChangeRequestStatus.InProgress);
+        kept.RetiredOrsIds.Should().Equal("005");
+        (await refusingClient.GetAsync(DraftPath, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await refusingClient.PostAsJsonAsync(SubmitPath, Declaration, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+        var view = await GetView(refusingClient);
+        view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
+        view.GetProperty("requests").GetArrayLength().Should().Be(0);
+
+        var (accepting, sent) = SubmittingFactory(baseFactory);
+        using var acceptingClient = FrontendClient(accepting);
+        var itemId = await StartNewSite(acceptingClient, "Porto Plastics");
+        var reused = await StoredRequest(accepting, draft.RequestId);
+        reused.Sites.Should().ContainSingle().Which.ItemId.ToString().Should().Be(itemId);
+        reused.RetiredOrsIds.Should().Equal("005");
+        (await GetView(acceptingClient, DraftPath)).GetProperty("requestId").GetString().Should().Be(draft.RequestId);
+        (await acceptingClient.PatchAsJsonAsync(NewSitePath(itemId), CompleteDetails, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+        (await acceptingClient.PostAsJsonAsync(SubmitPath, Declaration, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+
+        sent.Calls.Single().Single().OrsId.Should().Be("006");
     }
 }

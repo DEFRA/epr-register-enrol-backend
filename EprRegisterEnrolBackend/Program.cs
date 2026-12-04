@@ -565,6 +565,8 @@ static WebApplication SetupApplication(WebApplication app)
     {
         app.UseRegistrationStatusEndpoints();
         app.UseAccreditationChangeEndpoints();
+        // RA-659: the registration-keyed change requests: the registration's draft, its new ORSs and its submission.
+        app.UseRegistrationChangeEndpoints();
         // RA-495: Case Management's status pushes for the work items change requests raise.
         app.UseChangeRequestStatusEndpoints();
         // RA-600: pay a submitted change request through GOV.UK Pay.

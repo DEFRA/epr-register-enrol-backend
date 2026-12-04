@@ -38,14 +38,6 @@ public class AccreditationChangeRequest
     [BsonId]
     public string RequestId { get; set; } = Guid.NewGuid().ToString();
 
-    /// <summary>
-    /// RA-682: what the request changes as a whole: an add-ORS request when it adds any ORS (it is charged), an update
-    /// when it only changes ORS details. Set from the items at submit; until then the view derives it
-    /// (<see cref="ChangeRequestRules.RequestChangeType"/>), so a draft's stored value may be the default. Each item
-    /// carries its own type, which is what Case Management is sent.
-    /// </summary>
-    public string ChangeType { get; set; } = AddOverseasSiteChangeType;
-
     public required string OrganisationId { get; set; }
 
     /// <summary>
@@ -77,6 +69,33 @@ public class AccreditationChangeRequest
     public ChangeRequestStatus Status { get; set; } = ChangeRequestStatus.InProgress;
 
     public List<ChangeRequestSite> Sites { get; set; } = [];
+
+    /// <summary>
+    /// RA-659: the ORS ids of new ORSs removed from the draft after submit gave them one. ORS ids are never reused, so
+    /// they stay used up (<see cref="AccreditationApplication.Services.RegistrationOrsIds"/>), and a draft holding any
+    /// is kept when its last item is removed.
+    /// </summary>
+    public List<string> RetiredOrsIds { get; set; } = [];
+
+    /// <summary>
+    /// RA-659: removes a site item from the draft, retiring the ORS id a new ORS was given at submit. Returns whether
+    /// the draft can now be deleted: it holds no item and no retired ORS id.
+    /// </summary>
+    public bool RemoveSite(ChangeRequestSite item)
+    {
+        Sites.Remove(item);
+        if (item.IsNewSite && !string.IsNullOrWhiteSpace(item.OrsId))
+            RetiredOrsIds.Add(item.OrsId);
+        return IsEmpty && RetiredOrsIds.Count == 0;
+    }
+
+    /// <summary>
+    /// RA-659: a request holding no item. A draft kept only for its <see cref="RetiredOrsIds"/> is one: outside
+    /// storage it reads as no draft, and the next item added takes it up again.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsEmpty => !Items.Any();
 
     /// <summary>A tonnage band upgrade request's single item; such a request has no sites.</summary>
     public TonnageBandUpgradeItem? TonnageBandUpgrade { get; set; }
@@ -296,20 +315,36 @@ public class ChangeRequestSite : ChangeRequestItem
     /// </summary>
     public int? ChargePence { get; set; }
 
+    /// <summary>
+    /// RA-659: what the item does, from its <see cref="ChangeRequestItem.ChangeType"/>: the one place a site's change
+    /// type maps to a kind, which the rules, the grant and the Case Management payload switch on.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public SiteChangeKind Kind =>
+        ChangeType switch
+        {
+            AccreditationChangeRequest.AddOverseasSiteChangeType => SiteChangeKind.AddToAccreditation,
+            AccreditationChangeRequest.UpdateOverseasSiteChangeType => SiteChangeKind.Update,
+            AccreditationChangeRequest.WithdrawOverseasSiteChangeType => SiteChangeKind.Withdrawal,
+            AccreditationChangeRequest.AddNewOverseasSiteChangeType => SiteChangeKind.NewSite,
+            _ => SiteChangeKind.Unknown,
+        };
+
     /// <summary>RA-682: an update-overseas-site item changes an accredited ORS's details rather than adding it.</summary>
     [BsonIgnore]
     [JsonIgnore]
-    public bool IsUpdate => ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+    public bool IsUpdate => Kind == SiteChangeKind.Update;
 
     /// <summary>RA-659: an add-new-overseas-site item adds a brand-new ORS, whose details are all in <see cref="Answers"/>.</summary>
     [BsonIgnore]
     [JsonIgnore]
-    public bool IsNewSite => ChangeType == AccreditationChangeRequest.AddNewOverseasSiteChangeType;
+    public bool IsNewSite => Kind == SiteChangeKind.NewSite;
 
     /// <summary>RA-676: a withdraw-overseas-site item withdraws an approved ORS. It has no answers, evidence or charge.</summary>
     [BsonIgnore]
     [JsonIgnore]
-    public bool IsWithdrawal => ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+    public bool IsWithdrawal => Kind == SiteChangeKind.Withdrawal;
 
     /// <summary>
     /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
@@ -393,6 +428,28 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
         /// <summary>A sent value as it is kept: trimmed, and a blank optional one cleared.</summary>
         public string? Clean(string value) => Optional && string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
+}
+
+/// <summary>
+/// RA-659: what a site item does, read from its stored change type (<see cref="ChangeRequestSite.Kind"/>). Never
+/// stored or sent: the change type is.
+/// </summary>
+public enum SiteChangeKind
+{
+    /// <summary>A change type this service doesn't know, which has no rules or grant.</summary>
+    Unknown,
+
+    /// <summary>RA-492: adds a registered ORS to the accreditation. The only charged kind.</summary>
+    AddToAccreditation,
+
+    /// <summary>RA-682: changes an accredited ORS's details.</summary>
+    Update,
+
+    /// <summary>RA-676: withdraws an approved ORS from the accreditation.</summary>
+    Withdrawal,
+
+    /// <summary>RA-659: adds a brand-new ORS to the registration.</summary>
+    NewSite,
 }
 
 /// <summary>

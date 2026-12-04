@@ -260,21 +260,11 @@ public class HttpCaseWorkingApiAdapter(
         [.. changeRequest.Sites.OrderBy(site => ChangeRequestRules.IsChargeable(site) ? 0 : 1)];
 
     /// <summary>
-    /// RA-767: the submission's work item type. A request holding any add is an add-ORS submission; one holding only
-    /// updates (or withdrawals with updates) is an update-ORS submission. RA-676: one holding only withdrawals is a
-    /// withdraw-ORS submission. RA-659: one holding only new ORSs is a new-registered-ORS submission. Each site names
-    /// its own type in the payload.
+    /// RA-767: the submission's work item type, from its sites as <see cref="ChangeRequestRules.SitesChangeType"/>
+    /// works it out. Each site names its own type in the payload.
     /// </summary>
-    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest)
-    {
-        if (changeRequest.Sites.Exists(ChangeRequestRules.IsChargeable))
-            return AccreditationChangeRequest.AddOverseasSiteChangeType;
-        if (changeRequest.Sites.Count > 0 && changeRequest.Sites.TrueForAll(site => site.IsNewSite))
-            return AccreditationChangeRequest.AddNewOverseasSiteChangeType;
-        return changeRequest.Sites.TrueForAll(site => site.IsWithdrawal)
-            ? AccreditationChangeRequest.WithdrawOverseasSiteChangeType
-            : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-    }
+    internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
+        ChangeRequestRules.SitesChangeType(changeRequest.Sites);
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
@@ -326,54 +316,64 @@ public class HttpCaseWorkingApiAdapter(
     )
     {
         var ors = accreditation is null ? null : ChangeRequestRules.FindSite(accreditation, site.SiteId);
-        // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
-        // evidence or charge (ChargePence is 0, as for every item that isn't an add). RA-681: it sends the ORS's
-        // selected flag, as adds and updates do; only an approved ORS can be withdrawn, so it is true.
-        if (site.IsWithdrawal)
+        return site.Kind switch
         {
-            var withdrawn =
-                ors
+            SiteChangeKind.Withdrawal => WithdrawalForCaseManagement(ors, site),
+            SiteChangeKind.Update => UpdateForCaseManagement(ors, site),
+            SiteChangeKind.NewSite => NewOrsForCaseManagement(site),
+            _ => AddForCaseManagement(ors, site),
+        };
+    }
+
+    // RA-676: a withdrawal is sent as the ORS stands, with its interim sites, and nothing else: it has no answers,
+    // evidence or charge (ChargePence is 0, as for every item that isn't an add). RA-681: it sends the ORS's
+    // selected flag, as adds and updates do; only an approved ORS can be withdrawn, so it is true.
+    private static CaseManagementSite WithdrawalForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
+    {
+        var withdrawn =
+            ors
+            ?? throw new InvalidOperationException(
+                $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
+            );
+        return CaseManagementSiteFrom(withdrawn) with
+        {
+            TypeId = site.ChangeType,
+            SiteId = site.SiteId,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            ChargePence = site.ChargePence ?? 0,
+            Selected = withdrawn.Selected,
+        };
+    }
+
+    // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its interim site
+    // changes and any BES evidence the operator added. Its locked values and BES evidence are the ORS's own. Submit
+    // refuses an update whose ORS isn't accredited, so a missing one here is a defect, not something to send.
+    private static CaseManagementSite UpdateForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site) =>
+        CaseManagementSiteFrom(
+            ors
                 ?? throw new InvalidOperationException(
-                    $"Withdrawal item for site {site.SiteId} has no ORS on the accreditation."
-                );
-            return CaseManagementSiteFrom(withdrawn) with
-            {
-                TypeId = site.ChangeType,
-                SiteId = site.SiteId,
-                OrsId = site.OrsId,
-                SiteName = site.SiteName,
-                ChargePence = site.ChargePence ?? 0,
-                Selected = withdrawn.Selected,
-            };
-        }
-        // RA-682: an update is sent as the ORS stands, with its details as they were and as proposed, its
-        // interim site changes and any BES evidence the operator added. Its locked values and BES evidence are
-        // the ORS's own. Submit refuses an update whose ORS isn't accredited, so a missing one here is a
-        // defect, not something to send.
-        if (site.IsUpdate)
-            return CaseManagementSiteFrom(
-                ors
-                    ?? throw new InvalidOperationException(
-                        $"Update item for site {site.SiteId} has no ORS on the accreditation."
-                    )
-            ) with
-            {
-                TypeId = site.ChangeType,
-                SiteId = site.SiteId,
-                // RA-681: Case Management names the ORS "approved" or "registered" from this.
-                Selected = ors.Selected,
-                OrsId = site.OrsId,
-                SiteName = site.SiteName,
-                Previous = site.Previous,
-                Proposed = site.Proposed,
-                InterimSiteChanges = site.InterimSiteChanges,
-                AddedBesEvidence = site.BesEvidence is { BesEvidenceUploads.Count: > 0 }
-                    ? BesEvidenceFiles(site.BesEvidence)
-                    : null,
-                ChargePence = site.ChargePence,
-            };
-        if (site.IsNewSite)
-            return NewOrsForCaseManagement(site);
+                    $"Update item for site {site.SiteId} has no ORS on the accreditation."
+                )
+        ) with
+        {
+            TypeId = site.ChangeType,
+            SiteId = site.SiteId,
+            // RA-681: Case Management names the ORS "approved" or "registered" from this.
+            Selected = ors.Selected,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            Previous = site.Previous,
+            Proposed = site.Proposed,
+            InterimSiteChanges = site.InterimSiteChanges,
+            AddedBesEvidence = site.BesEvidence is { BesEvidenceUploads.Count: > 0 }
+                ? BesEvidenceFiles(site.BesEvidence)
+                : null,
+            ChargePence = site.ChargePence,
+        };
+
+    private static CaseManagementSite AddForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
+    {
         var effective = ChangeRequestRules.Effective(ors, site.Answers);
         // A request site is one of the accreditation's ORS; should it not be found, only the request's
         // own values are sent.

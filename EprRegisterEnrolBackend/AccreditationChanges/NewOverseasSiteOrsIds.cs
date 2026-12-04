@@ -1,6 +1,5 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
-using EprRegisterEnrolBackend.Registrations;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
@@ -13,24 +12,17 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </summary>
 internal static class NewOverseasSiteOrsIds
 {
-    /// <summary>Where a registration's ORS ids are read from.</summary>
-    internal sealed record Scope(
-        string OrganisationId,
-        string? RegistrationId,
-        AccreditationApplicationModel? Accreditation,
-        IAccreditationApplicationPersistence Applications,
-        IChangeRequestPersistence Requests,
-        RegistrationVersionStore Registrations,
-        OverseasSiteVersionStore OverseasSites
-    );
-
     /// <summary>
     /// Numbers each of the draft's new ORSs that has no ORS id yet, in the draft's order. A 422 when the registration
     /// has too few ids left for them all, with nothing numbered. Reads nothing when there is nothing to number.
+    /// The registration's ids are read when it has one (<paramref name="registrationId"/>); the accreditation the
+    /// draft holds items for, if any, adds its own sites' ids.
     /// </summary>
     public static async Task<IResult?> AllocateAsync(
         AccreditationChangeRequest draft,
-        Scope scope,
+        string? registrationId,
+        AccreditationApplicationModel? accreditation,
+        RegistrationOrsIds registrationOrsIds,
         CancellationToken cancellationToken
     )
     {
@@ -38,7 +30,9 @@ internal static class NewOverseasSiteOrsIds
         if (unnumbered.Count == 0)
             return null;
 
-        var used = (await UsedAsync(draft, scope, cancellationToken)).ToList();
+        var used = (
+            await UsedAsync(draft, registrationId, accreditation, registrationOrsIds, cancellationToken)
+        ).ToList();
         if (!OrsIdGenerator.HasRoomFor(used, unnumbered.Count))
             return SiteIdAllocation.CapacityReached("overseas sites");
         foreach (var item in unnumbered)
@@ -51,24 +45,27 @@ internal static class NewOverseasSiteOrsIds
 
     private static async Task<IEnumerable<string?>> UsedAsync(
         AccreditationChangeRequest draft,
-        Scope scope,
+        string? registrationId,
+        AccreditationApplicationModel? accreditation,
+        RegistrationOrsIds registrationOrsIds,
         CancellationToken cancellationToken
     )
     {
-        IEnumerable<string?> used = draft.Sites.Select(s => s.OrsId);
-        if (scope.Accreditation is { } accreditation)
+        IEnumerable<string?> used = draft.Sites.Select(s => s.OrsId).Concat(draft.RetiredOrsIds);
+        if (accreditation is not null)
             used = used.Concat((accreditation.OverseasSites?.Sites ?? []).Select(s => s.OrsId));
-        if (scope.RegistrationId is not { } registrationId)
+        if (registrationId is null)
             return used;
 
-        var taken = new RegistrationOrsIds(
-            scope.Applications,
-            scope.Requests,
-            scope.Registrations,
-            scope.OverseasSites
-        );
+        // The draft is read by its organisation, so its organisation is the one the caller asked for.
         return used.Concat(
-            await taken.TakenAsync(scope.OrganisationId, registrationId, draft.MaterialType, null, cancellationToken)
+            await registrationOrsIds.TakenAsync(
+                draft.OrganisationId,
+                registrationId,
+                draft.MaterialType,
+                null,
+                cancellationToken
+            )
         );
     }
 }

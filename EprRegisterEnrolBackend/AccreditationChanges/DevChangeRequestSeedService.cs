@@ -282,7 +282,6 @@ public class DevChangeRequestSeedService(
         var request = new AccreditationChangeRequest
         {
             RequestId = FixedId(year, orgId, side, number, 0),
-            ChangeType = seed.ChangeType,
             OrganisationId = orgId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ApplicationId = target.ApplicationId,
             RegistrationId = target.RegistrationId,
@@ -298,8 +297,8 @@ public class DevChangeRequestSeedService(
             SubmittedBy = draft ? null : Submitter,
             SubmissionReference = reference,
         };
-        // RA-739: a submitted add-ORS request holds what Submit stores: each site's own charge and the total.
-        if (!draft && seed.ChangeType == Add)
+        // RA-739: a submitted request with a chargeable item holds what Submit stores: each site's own charge and the total.
+        if (!draft && ChangeRequestRules.ChargeableSites(request) > 0)
             request.SetCharge(ChangeRequestRules.Charge(ChangeRequestRules.ChargeableSites(request)));
         return request;
     }

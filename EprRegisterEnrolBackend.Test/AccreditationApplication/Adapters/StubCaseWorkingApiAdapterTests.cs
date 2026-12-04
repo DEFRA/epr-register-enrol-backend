@@ -308,7 +308,6 @@ public class StubCaseWorkingApiAdapterTests
         );
         return new AccreditationChangeRequest
         {
-            ChangeType = changeType,
             OrganisationId = accreditation.OrganisationId,
             ApplicationId = accreditation.ApplicationId!,
             MaterialType = accreditation.MaterialType,

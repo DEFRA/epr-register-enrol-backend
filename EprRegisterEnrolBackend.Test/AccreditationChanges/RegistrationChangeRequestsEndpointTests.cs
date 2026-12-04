@@ -160,7 +160,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             RegistrationId = RegistrationId,
             MaterialType = MaterialType.Plastic,
             Year = Year,
-            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
             Status = items.Any(i => i.Status == ChangeItemStatus.InProgress)
                 ? ChangeRequestStatus.InProgress
                 : ChangeRequestStatus.Submitted,

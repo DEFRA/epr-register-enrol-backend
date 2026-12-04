@@ -1,5 +1,7 @@
+using System.Globalization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
@@ -132,7 +134,7 @@ public sealed record ChangeRequestApplicant(
         );
 
     public static ChangeRequestApplicant FromRegistration(
-        DomainModel.Entities.RegistrationEntity registration,
+        RegistrationEntity registration,
         string? organisationName,
         string organisationId
     ) =>
@@ -145,17 +147,13 @@ public sealed record ChangeRequestApplicant(
             registration.WasteProcessingType.ToString().ToLowerInvariant(),
             int.TryParse(
                 organisationId,
-                System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
                 out var orgNumber
             )
                 ? orgNumber
                 : null
         );
-
-    /// <summary>An accreditation is its own applicant, as every change request had one before RA-659.</summary>
-    public static implicit operator ChangeRequestApplicant(AccreditationApplicationModel accreditation) =>
-        From(accreditation);
 }
 
 // WorkItemId is null when ManagementBe's entry carried no usable id; the reference is what counts.

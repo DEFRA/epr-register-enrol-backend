@@ -172,7 +172,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                 RegistrationId = ReExRegistrationId,
                 MaterialType = MaterialType.Plastic,
                 Year = 2026,
-                ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
                 Status = ChangeRequestStatus.Submitted,
                 SubmittedAt = SubmittedAt,
                 ChargePence = 0,
@@ -348,7 +347,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
-    // TEMPORARY, with the 2027 fallback (delete in January 2027): test environments have no 2026 accreditations, so
+    // TEMPORARY (RA-858), with the 2027 fallback (delete in January 2027): test environments have no 2026 accreditations, so
     // the /manage pages show the Approved 2027 one, and a 2026 grant adds the site to that one.
     [Fact]
     public async Task Approved_In2026_With2027FallbackAndNo2026Accreditation_AddsTheSiteToThe2027One()
@@ -394,7 +393,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
             RegistrationId = ReExRegistrationId,
             MaterialType = MaterialType.Plastic,
             Year = 2026,
-            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
         };
 
         var found = await ChangeRequestNewSiteGrant.AccreditationAsync(
