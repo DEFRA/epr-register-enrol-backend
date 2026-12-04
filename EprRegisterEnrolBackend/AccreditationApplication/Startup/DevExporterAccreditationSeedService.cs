@@ -19,7 +19,8 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // fe-tests stack, whose other specs must not see the Delta Green data).
 //
 // Org 50018's data matches the frontend stub's exporter (stub-manage-accreditations.js): three
-// accredited ORSs and one registered only. ORS 001 has a withdrawn interim site, and ORSs 001 and 002 both use
+// ORSs accredited, of which ORS 002 has since been withdrawn (RA-812), and one
+// registered only. ORS 001 has a withdrawn interim site, and ORSs 001 and 002 both use
 // the same physical site, so the overseas-sites page's per-ORS filtering shows locally. The
 // registered-only ORS 004 has an interim site too, which the page must not show. Each copy
 // has its own id and number: interim site ids key the edit routes and test ids application-wide,
@@ -451,8 +452,24 @@ public class DevExporterAccreditationSeedService(
                 [InterimSite(901809, "005", "Saigon Port Storage", "Vietnam")]
             ),
         ];
+        // RA-812: ORS 002 was withdrawn by DevChangeRequestSeedService's approved withdrawal, so it is seeded as that
+        // grant leaves it (ChangeRequestWithdrawGrant): not selected, valid to the withdrawal's date, its interim
+        // sites withdrawn with it.
+        Withdrawn(sites[1], AccreditationChanges.DevChangeRequestSeedService.WithdrawnOrsValidToDate(year));
         sites.ForEach(InterimSiteSync.SyncMirror);
         return sites;
+    }
+
+    private static void Withdrawn(OverseasSiteModel site, DateTime validTo)
+    {
+        InterimSiteSync.Normalise(site);
+        site.Selected = false;
+        site.ValidTo = SiteApprovalDate.Format(validTo);
+        site.BesEvidence = null;
+        var active = InterimSiteSync.Active(site).ToList();
+        site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
+        foreach (var interim in active)
+            InterimSiteStatusHistory.Withdraw(interim, validTo);
     }
 
     // RA-697 (org 50020): one accredited ORS and one registered only, for the change request pages' empty states.

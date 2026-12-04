@@ -170,6 +170,9 @@ public abstract class ChangeRequestItem
     /// <summary>When a granted change took effect.</summary>
     public DateTime? ValidFrom { get; set; }
 
+    /// <summary>RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to.</summary>
+    public DateTime? ValidTo { get; set; }
+
     public DateTime? WithdrawnAt { get; set; }
 
     /// <summary>

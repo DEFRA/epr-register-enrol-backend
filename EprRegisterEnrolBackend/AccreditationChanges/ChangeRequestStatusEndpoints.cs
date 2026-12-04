@@ -257,7 +257,11 @@ public static class ChangeRequestStatusEndpoints
                 );
                 return refused;
             }
-            item.ValidFrom = decision.ValidFrom;
+            // RA-812: a withdrawn ORS is valid to the date the caseworker entered; anything else is valid from it.
+            if (item.IsWithdrawal)
+                item.ValidTo = decision.EffectiveDate;
+            else
+                item.ValidFrom = decision.EffectiveDate;
         }
 
         if (push.MappedStatus is { } status)
@@ -275,10 +279,11 @@ public static class ChangeRequestStatusEndpoints
     // landed here (a lost reply, or a failed write on its side). Accepting a repeat with another date would let it
     // commit that date while the site stays accredited from this one, so it is a 409. Null when the dates agree, the
     // push is not an approval, the item holds no date to compare, or (RA-782) the item is an update, whose date is
-    // the day it was determined, which a caseworker doesn't correct.
+    // the day it was determined, which a caseworker doesn't correct. RA-812: a withdrawal's date is its ValidTo.
     private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
     {
-        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || item.ValidFrom is not { } grantedFrom)
+        var granted = item.IsWithdrawal ? item.ValidTo : item.ValidFrom;
+        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || granted is not { } grantedFrom)
             return null;
 
         var grantedOn = DateOnly.FromDateTime(grantedFrom);

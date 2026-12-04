@@ -986,7 +986,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var item = await ItemAsync();
         Assert.Equal(ChangeItemStatus.Approved, item.Status);
-        Assert.Equal(AccreditedFrom, item.ValidFrom);
+        // RA-812: a withdrawal is valid to the date the caseworker entered, not from it.
+        Assert.Equal(AccreditedFrom, item.ValidTo);
+        Assert.Null(item.ValidFrom);
         // The item records the interim sites it took, which the detail page lists.
         Assert.Equal([11, 12], item.WithdrawnInterimSiteIds);
 
@@ -1074,6 +1076,24 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(ors.Version, (await OrsAsync(UpdatedOrsId)).Version);
         Assert.Equal(accreditation.Version, (await AccreditationEntityAsync(application)).Version);
+        Assert.Equal(legacy!.Version, (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version);
+    }
+
+    // RA-812: a repeated approval naming another valid-to date is refused, as an add's is (RA-800), because the ORS
+    // stays withdrawn from the date first granted.
+    [Fact]
+    public async Task ApprovedWithdrawalAgain_WithAnotherDate_IsAConflictAndWritesNothing()
+    {
+        var application = await SubmittedWithdrawalAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+        var legacy = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+
+        var response = await PushAsync("approved", DecidedAt.AddMinutes(5), effectiveDate: new DateOnly(2026, 6, 1));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var item = await ItemAsync();
+        Assert.Equal(AccreditedFrom, item.ValidTo);
+        Assert.Null(item.ValidFrom);
         Assert.Equal(legacy!.Version, (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version);
     }
 

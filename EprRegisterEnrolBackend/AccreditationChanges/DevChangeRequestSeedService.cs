@@ -15,7 +15,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 // would make; the accredited ORSs 001-003 have one ORS update each, Queried, Submitted and Updated, and the tonnage
 // band upgrade is Duly made. Granted, refused and withdrawn items make up the history. The exporter registration
 // also has one registration-only ORS update (Refused, on Dragon), which its accreditation view merges in: 14
-// items, and the exporter accreditation has one more, a refused ORS withdrawal on ORS 003. Reprocessor: tonnage band upgrades only.
+// items, and the exporter accreditation has two more: a refused ORS withdrawal on ORS 003 and (RA-812) an approved one
+// on ORS 002, valid to 30 September. Reprocessor: tonnage band upgrades only.
 // Orgs 50019 (RA-492's) and 50020 (the empty states') get none. Org 50021 (registration only) gets five
 // registration-only ORS updates (no accreditation), one item each across its seeded ORS records, none In
 // progress. Only change requests are written: the accreditations' site data is not changed to match the items'
@@ -42,7 +43,8 @@ public class DevChangeRequestSeedService(
         PlannedTonnageBand? TonnageBand,
         ChangeItemStatus Status,
         (int Month, int Day)? ValidFrom,
-        (int Month, int Day)? WithdrawnAt
+        (int Month, int Day)? WithdrawnAt,
+        (int Month, int Day)? ValidTo = null
     );
 
     private sealed record RequestSeed(string ChangeType, int Month, int Day, ItemSeed[] Items);
@@ -51,8 +53,9 @@ public class DevChangeRequestSeedService(
         string orsId,
         ChangeItemStatus status,
         (int, int)? validFrom = null,
-        (int, int)? withdrawnAt = null
-    ) => new(orsId, null, status, validFrom, withdrawnAt);
+        (int, int)? withdrawnAt = null,
+        (int, int)? validTo = null
+    ) => new(orsId, null, status, validFrom, withdrawnAt, validTo);
 
     private static ItemSeed Band(
         PlannedTonnageBand band,
@@ -98,7 +101,25 @@ public class DevChangeRequestSeedService(
     private static readonly RequestSeed[] ExporterWithdrawalRequests =
     [
         new(Withdraw, 4, 20, [Ors("003", ChangeItemStatus.Rejected)]),
+        new(
+            Withdraw,
+            WithdrawnOrsRequestedOn.Month,
+            WithdrawnOrsRequestedOn.Day,
+            [Ors("002", ChangeItemStatus.Approved, validTo: WithdrawnOrsValidTo)]
+        ),
     ];
+
+    // RA-812: and an approved ORS withdrawal, on ORS 002 (Bharat Recycling), valid to 30 September. Its grant took
+    // the ORS off the accreditation, which DevExporterAccreditationSeedService seeds as withdrawn on that date.
+    private static (int Month, int Day) WithdrawnOrsRequestedOn => (9, 1);
+    private static (int Month, int Day) WithdrawnOrsValidTo => (9, 30);
+
+    /// <summary>RA-812: the date ORS 002's seeded withdrawal took effect, as Case Management's grant writes it.</summary>
+    internal static DateTime WithdrawnOrsValidToDate(int year) => WithdrawalDate(year, WithdrawnOrsValidTo);
+
+    // A granted withdrawal's date is the UK date the caseworker entered, at midnight UTC.
+    private static DateTime WithdrawalDate(int year, (int Month, int Day) date) =>
+        new(year, date.Month, date.Day, 0, 0, 0, DateTimeKind.Utc);
 
     // RA-697: org 50021's, on DevExporterAccreditationSeedService's registered ORS records.
     private static readonly RequestSeed[] RegistrationOnlyRequests =
@@ -242,6 +263,7 @@ public class DevChangeRequestSeedService(
             Status = item.Status,
             ValidFrom = validFrom,
             WithdrawnAt = item.WithdrawnAt is { } at ? SeedDate(target.Year, at) : null,
+            ValidTo = item.ValidTo is { } to ? WithdrawalDate(target.Year, to) : null,
             // RA-698: a Queried item carries the regulator's note, as Case Management's query leaves it.
             Query = item.Status == ChangeItemStatus.Queried
                 ? new ItemQuery
@@ -273,7 +295,7 @@ public class DevChangeRequestSeedService(
         }
         var submittedAt = draft ? (DateTime?)null : createdAt.AddHours(2);
         var updatedAt = items
-            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt })
+            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt, i.ValidTo })
             .Append(submittedAt)
             .Max() ?? createdAt;
         var request = new AccreditationChangeRequest

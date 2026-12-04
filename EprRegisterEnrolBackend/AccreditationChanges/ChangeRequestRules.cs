@@ -372,7 +372,8 @@ public static class ChangeRequestRules
                     requestSite.InterimSiteChanges,
                     !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
-                    requestSite.WithdrawnInterimSiteIds
+                    requestSite.WithdrawnInterimSiteIds,
+                    requestSite.ValidTo
                 );
             })
             .ToList();
@@ -421,7 +422,9 @@ public sealed record ChangeRequestSiteView(
     bool BesEvidenceUploadAllowed = false,
     QueryDetailsView? Query = null,
     // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
-    List<int>? WithdrawnInterimSiteIds = null
+    List<int>? WithdrawnInterimSiteIds = null,
+    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    DateTime? ValidTo = null
 );
 
 /// <summary>
@@ -477,7 +480,9 @@ public sealed record TonnageBandUpgradeView(
     DateTime? ValidFrom,
     DateTime? WithdrawnAt,
     PlannedTonnageBand RequestedBand,
-    string? CaseManagementReference
+    string? CaseManagementReference,
+    // RA-812: every item carries ValidTo; only a withdrawal sets it, so it is null here.
+    DateTime? ValidTo = null
 )
 {
     public static TonnageBandUpgradeView From(TonnageBandUpgradeItem item) =>
@@ -488,7 +493,8 @@ public sealed record TonnageBandUpgradeView(
             item.ValidFrom,
             item.WithdrawnAt,
             item.RequestedBand,
-            item.CaseManagementReference
+            item.CaseManagementReference,
+            item.ValidTo
         );
 }
 

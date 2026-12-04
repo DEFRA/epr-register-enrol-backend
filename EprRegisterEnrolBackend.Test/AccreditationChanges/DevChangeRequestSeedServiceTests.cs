@@ -65,6 +65,10 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
     private static List<ChangeRequestItem> ItemsOf(IEnumerable<AccreditationChangeRequest> requests) =>
         requests.SelectMany(r => r.Items).ToList();
 
+    // RA-812: a granted withdrawal is valid to its date; any other granted item valid from it.
+    private static DateTime? ValidityDate(ChangeRequestItem item) =>
+        item is ChangeRequestSite { IsWithdrawal: true } ? item.ValidTo : item.ValidFrom;
+
     private static List<OverseasSiteModel> ExporterSites =>
         DevExporterAccreditationSeedService
             .ExporterAccreditation(DevExporterOrg.Manage, Year)
@@ -195,7 +199,8 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
                 AccreditationChangeRequest.UpdateOverseasSiteChangeType,
                 AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
             };
-            if (site.Selected)
+            // RA-812: ORS 002 was accredited until its withdrawal was granted.
+            if (site.Selected || site.ValidTo != null)
                 item.ChangeType.Should().BeOneOf(accreditedTypes);
             else
                 item.ChangeType.Should().Be(AccreditationChangeRequest.AddOverseasSiteChangeType);
@@ -215,7 +220,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
 
         items.Where(i => i.Status == ChangeItemStatus.Approved)
             .Should()
-            .OnlyContain(i => i.ValidFrom != null && i.ValidFrom.Value.Year == Year);
+            .OnlyContain(i => ValidityDate(i) != null && ValidityDate(i)!.Value.Year == Year);
         items.Where(i => i.Status == ChangeItemStatus.Withdrawn)
             .Should()
             .OnlyContain(i => i.WithdrawnAt != null && i.WithdrawnAt.Value.Year == Year)
@@ -224,6 +229,39 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         items.Where(i => i.Status is not (ChangeItemStatus.Approved or ChangeItemStatus.Withdrawn))
             .Should()
             .OnlyContain(i => i.ValidFrom == null);
+    }
+
+    // RA-812: ORS 002's approved withdrawal is valid to 30 September and holds no valid-from date.
+    [Fact]
+    public async Task SeedAsync_ApprovedWithdrawalOfOrs002IsValidTo30September()
+    {
+        var items = ItemsOf(await SeedAndList(ExporterApp));
+
+        var withdrawal = items.OfType<ChangeRequestSite>()
+            .Should()
+            .ContainSingle(i => i.IsWithdrawal && i.Status == ChangeItemStatus.Approved)
+            .Subject;
+        withdrawal.OrsId.Should().Be("002");
+        withdrawal.ValidTo.Should().Be(new DateTime(Year, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        withdrawal.ValidFrom.Should().BeNull();
+        items.Where(i => i != withdrawal).Should().OnlyContain(i => i.ValidTo == null);
+    }
+
+    // RA-812: the API view carries the valid-to date, which the operator's change request page shows.
+    [Fact]
+    public async Task SeedAsync_ApprovedWithdrawalsViewCarriesItsValidToDate()
+    {
+        var request = (await SeedAndList(ExporterApp))
+            .Single(r => r.Sites.Exists(s => s.IsWithdrawal && s.Status == ChangeItemStatus.Approved));
+
+        var view = ChangeRequestRules.ToView(
+            request,
+            DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.Manage, Year)
+        );
+
+        var site = view.Sites.Should().ContainSingle().Subject;
+        site.ValidTo.Should().Be(new DateTime(Year, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        site.ValidFrom.Should().BeNull();
     }
 
     // RA-697: Dragon's site is registered only, so its withdrawn New ORS accreditation was never granted.
@@ -469,7 +507,8 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .Should()
             .Equal(
                 ("001", "Accredited", "Submitted"),
-                ("002", "Accredited", "Submitted"),
+                // RA-812: ORS 002 is withdrawn, so registered only; its seeded update is still pending.
+                ("002", "Registered", "Submitted"),
                 ("003", "Accredited", "Submitted"),
                 ("004", "Registered", "InProgress")
             );
@@ -477,7 +516,8 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .Should()
             .BeEquivalentTo("001", "002", "003", "004");
         view.GetProperty("activeRequest").GetProperty("sites")[0].GetProperty("orsId").GetString().Should().Be("004");
-        // RA-697 task 014: the registration-only ORS update is merged in, and RA-676's refused withdrawal: 15 items.
+        // RA-697 task 014: the registration-only ORS update is merged in, RA-676's refused withdrawal and RA-812's
+        // approved one: 16 items.
         var requests = view.GetProperty("requests").EnumerateArray().ToList();
         requests
             .Sum(r =>
@@ -485,7 +525,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
                 + (r.GetProperty("tonnageBandUpgrade").ValueKind == JsonValueKind.Null ? 0 : 1)
             )
             .Should()
-            .Be(15);
+            .Be(16);
         requests.Select(r => r.GetProperty("requestId").GetString())
             .Should()
             .Contain("00002026-0000-0000-a000-050018000012");
