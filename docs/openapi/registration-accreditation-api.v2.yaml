@@ -45,8 +45,6 @@ info:
 
     Assumptions are marked `ASSUMPTION`:
 
-    * ASSUMPTION: no authentication scheme is defined yet. It is expected to be HMAC request
-      signing, to be specified later.
     * ASSUMPTION: `accreditationNumber` is unique across all organisations, so it identifies an
       accreditation on its own.
     * ASSUMPTION: a status takes effect at the start of its `effectiveFromDate` (UK time).
@@ -54,6 +52,12 @@ info:
       is recorded.
 servers:
   - url: /
+# Every request is signed with HMAC-SHA256. All four headers are required together.
+security:
+  - ClientId: []
+    Timestamp: []
+    Nonce: []
+    Signature: []
 tags:
   - name: Accreditations
   - name: Accredited overseas sites
@@ -210,6 +214,32 @@ paths:
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
 components:
+  securitySchemes:
+    # OpenAPI cannot describe how a signature is calculated, only which headers carry it: a client
+    # generated from this spec still needs signing code. docs/reex-api-onboarding.md,
+    # "Signing a request", has the steps and a worked example.
+    ClientId:
+      type: apiKey
+      in: header
+      name: x-cdp-client-id
+      description: Your client id.
+    Timestamp:
+      type: apiKey
+      in: header
+      name: x-cdp-auth-timestamp
+      description: Current UTC time, `yyyy-MM-ddTHH:mm:ssZ`, within 5 minutes of the server's clock.
+    Nonce:
+      type: apiKey
+      in: header
+      name: x-cdp-auth-nonce
+      description: A new random value for each request. A value can be used once.
+    Signature:
+      type: apiKey
+      in: header
+      name: x-cdp-auth-signature
+      description: >-
+        Base64 of HMAC-SHA256 over the signing payload, using your secret. See "Signing a request"
+        in the onboarding guide.
   parameters:
     OrganisationNumber:
       name: organisationNumber
