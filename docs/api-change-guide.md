@@ -161,7 +161,8 @@ Points that are easy to miss:
   can be `null`, such as `effectiveToDate`. Keep the DTO and the spec the same.
 - **Search items** share the summary type with the single accreditation. A change to it appears in both.
 - **Two data sources.** `DomainModel:ReadFromModel` decides whether content comes from the Legacy document or
-  the domain model. A change must give the right response with the flag off and on.
+  the domain model. A change must give the right response with the flag off and on. No test covers these routes
+  after the cut (`DomainModel:LegacyWrites` off): see [Known gaps](#known-gaps).
 - **Page size limits.** Search and the overseas sites list have separate maximums. A change to one needs the
   right spec parameter (`SearchLimit` or `Limit`), the route table and "How do I read every accreditation?" in
   the onboarding guide, the page size table at the top of this guide, and the limit checks in both the backend
@@ -174,6 +175,26 @@ Points that are easy to miss:
   (`OrderedAccreditedSites`), exporter rule (`IsExporter`) and blank-value rule (`Blank`). Changing them changes
   that endpoint too.
 - **Global JSON settings** in `Program.cs` (camelCase, enums as strings) affect response shapes.
+
+## Security set-up
+
+- **Who can read.** Any configured service client with a secret can read the whole Accreditation API, for every
+  organisation, including personal data such as PRN signatories and site contacts. Adding a client is a data
+  sharing decision, not only a configuration change.
+- **Adding a client.** Set its name and client id (`ServiceClients__Clients__N__Name` and `__ClientId`) in
+  `cdp-app-config` (`reex` and `admin` are in `services/epr-register-enrol-backend/defaults.env`), put its secret in
+  CDP secrets as `AUTH_SHARED_SECRET__{NAME}`, and redeploy. A client named `admin` can also call the Admin API.
+  See [Service client APIs](../README.md#service-client-apis) in the README.
+- **Rotating a secret.** Add the new one as `AUTH_SHARED_SECRET__{NAME}_NEXT`. Both work, so the consumer can switch
+  when ready. Then make it the main secret and remove `_NEXT`. Consumers are told this under
+  [Credentials](reex-api-onboarding.md#credentials) in the onboarding guide.
+- **Rate limit.** Each client has its own allowance of `ServiceClients__RateLimitPermitsPerMinute` requests a minute
+  (600 by default; one setting for all clients). Past it, a request is answered `429` with `Retry-After`.
+- **Logging.** The access log records the client, method, route, organisation number, registration number, year,
+  status and duration of each request. Never log request or response bodies, secrets, signatures or nonces:
+  responses hold personal data.
+- **Signing.** The steps and a worked example are under [Signing a request](reex-api-onboarding.md#signing-a-request).
+  Changing them breaks every consumer: see [Breaking and safe changes](#breaking-and-safe-changes).
 
 ## How tests protect consumers
 
@@ -290,5 +311,6 @@ As of 27 November 2026. Remove each one when it is fixed.
   again after the cut (`DomainModel:LegacyWrites` off). `ReadFromModel` loads applications one at a time, and
   after the cut each page appears to rebuild every approved accreditation. In the code, the query time limit
   covers only the first query there. Measure again before turning either on.
-- The spec's introduction still says no authentication scheme is defined. The API uses HMAC request signing, as
-  the onboarding guide describes.
+- No backend test calls the Accreditation API after the cut (`DomainModel:LegacyWrites` off), so nothing shows its
+  responses stay the same once reads rely on the model alone (found 4 December 2026). Add those tests before the cut
+  is turned on in any environment (RA-706).
