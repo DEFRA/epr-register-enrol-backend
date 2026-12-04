@@ -550,6 +550,7 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
 {
     private const string OrsId = "orsId";
     private const string Country = "country";
+    private const string ProposedByApplicationId = "proposedByApplicationId";
 
     public override string Path => "overseas-sites";
     public override string EndpointName => "SearchOperatorJourneyOverseasSites";
@@ -568,6 +569,7 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
         SearchFilter.EnumNames<OverseasSiteStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.ExactText(Country, "invalid_country"),
         OperatorJourneyRecordTypes.RegistrationIdFilter,
+        SearchFilter.ObjectIds(ProposedByApplicationId, "invalid_proposed_by_application_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.OverseasSiteVersions;
@@ -601,6 +603,8 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             filter &= Filter.In(s => s.Country, countries.Distinct(StringComparer.Ordinal));
         if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
             filter &= Filter.In(s => s.RegistrationId, linkedRegistrationIds);
+        if (search.ObjectIds(ProposedByApplicationId) is { Count: > 0 } applicationIds)
+            filter &= Filter.In(s => s.ProposedByApplicationId, applicationIds.Select(id => (ObjectId?)id));
         return filter;
     }
 
