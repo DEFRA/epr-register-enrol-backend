@@ -1082,6 +1082,8 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         item.GetProperty("validFrom").ValueKind.Should().Be(JsonValueKind.Null);
         item.GetProperty("withdrawnAt").ValueKind.Should().Be(JsonValueKind.Null);
         item.GetProperty("caseManagementReference").GetString().Should().Be("IYC-TBU-2026-00001");
+        // RA-812: only an ORS withdrawal has a valid to date, so the tonnage band upgrade has no such field.
+        item.TryGetProperty("validTo", out _).Should().BeFalse();
     }
 
     // A granted, refused or withdrawn item is history: the site is not pending and can be added again.

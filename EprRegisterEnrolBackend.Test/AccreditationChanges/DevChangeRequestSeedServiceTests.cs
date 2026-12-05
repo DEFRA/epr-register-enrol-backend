@@ -234,6 +234,70 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             .BeNull();
     }
 
+    private static readonly string WithdrawnOrsOrg = DevExporterOrg.WithdrawnOrs.OrganisationId;
+    private static readonly string WithdrawnOrsApp = DevExporterAccreditationSeedService
+        .ApplicationIdFor(DevExporterOrg.WithdrawnOrs, Year)
+        .ToString();
+
+    private async Task<List<AccreditationChangeRequest>> SeedAndListWithdrawnOrs()
+    {
+        await CreateSut().SeedAsync(Ct);
+        return await _requests.ListAsync(WithdrawnOrsOrg, WithdrawnOrsApp, Ct);
+    }
+
+    // RA-812: org 50050 has two decided ORS withdrawals and nothing else: ORS 002's refused, with neither date, and
+    // ORS 001's granted, valid to 30 September with no valid from date, recording the interim site it took as the
+    // grant does.
+    [Fact]
+    public async Task SeedAsync_GivesTheWithdrawnOrsOrgARefusedAndAGrantedWithdrawal()
+    {
+        var requests = await SeedAndListWithdrawnOrs();
+
+        requests.Should().HaveCount(2);
+        var sites = requests.SelectMany(r => r.Sites).ToList();
+        sites.Should().OnlyContain(s => s.ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType);
+        var refused = sites.Should().ContainSingle(s => s.Status == ChangeItemStatus.Rejected).Subject;
+        refused.OrsId.Should().Be("002");
+        refused.ValidFrom.Should().BeNull();
+        refused.ValidTo.Should().BeNull();
+        var granted = sites.Should().ContainSingle(s => s.Status == ChangeItemStatus.Approved).Subject;
+        granted.OrsId.Should().Be("001");
+        granted.ValidTo.Should().Be(new DateTime(Year, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        granted.ValidFrom.Should().BeNull();
+        var site = DevExporterAccreditationSeedService
+            .ExporterAccreditation(DevExporterOrg.WithdrawnOrs, Year)
+            .OverseasSites!.Sites.Single(s => s.OrsId == "001");
+        granted.WithdrawnInterimSiteIds.Should().ContainSingle().And.Equal(site.WithdrawnInterimSiteIds);
+    }
+
+    // RA-812: the view the operator's pages read carries the granted withdrawal's valid to date.
+    [Fact]
+    public async Task SeedAsync_GrantedWithdrawalsViewCarriesItsValidToDate()
+    {
+        var request = (await SeedAndListWithdrawnOrs())
+            .Single(r => r.Sites.Exists(s => s.Status == ChangeItemStatus.Approved));
+
+        var view = ChangeRequestRules.ToView(
+            request,
+            DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.WithdrawnOrs, Year)
+        );
+
+        var site = view.Sites.Should().ContainSingle().Subject;
+        site.ValidTo.Should().Be(new DateTime(Year, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        site.ValidFrom.Should().BeNull();
+    }
+
+    // RA-812: only org 50050 has a granted withdrawal, so no other org's seeded data changes.
+    [Fact]
+    public void Requests_OnlyTheWithdrawnOrsOrgHasAGrantedWithdrawal()
+    {
+        DevChangeRequestSeedService
+            .Requests(Year)
+            .Where(r => r.Sites.Exists(s => s.IsWithdrawal && s.Status == ChangeItemStatus.Approved))
+            .Should()
+            .OnlyContain(r => r.OrganisationId == WithdrawnOrsOrg);
+    }
+
     [Fact]
     public async Task SeedAsync_GivesTheReprocessorTonnageBandUpgradesOnly()
     {
