@@ -1,6 +1,18 @@
 # Register & Enrol backend: splitting the application aggregate into a domain model
 
-**Repo:** `epr-register-enrol-backend` (.NET, MongoDB) · **Baseline:** `origin/main` @ `308f73f` (includes PR #210) · **Status:** draft v6.15, with the 2026 import descoped · **Dates:** v1 2026-10-20, v2 2026-10-21, v3 2026-10-22, v4 2026-10-26, v5 2026-10-26, v6 2026-10-27, v6.1 2026-10-28, v6.2 2026-11-03, v6.3 2026-11-03, v6.4 2026-11-04, v6.5 2026-11-04, v6.6 2026-11-05, v6.7 2026-11-06, v6.8 2026-11-06, v6.9 2026-11-06, v6.10 2026-11-09, v6.12 2026-11-14, v6.13 2026-11-16, v6.14 2026-11-16, v6.15 2026-11-18
+**Repo:** `epr-register-enrol-backend` (.NET, MongoDB) · **Baseline:** `origin/main` @ `308f73f` (includes PR #210) · **Status:** draft v6.16, with the 2026 import descoped · **Dates:** v1 2026-10-20, v2 2026-10-21, v3 2026-10-22, v4 2026-10-26, v5 2026-10-26, v6 2026-10-27, v6.1 2026-10-28, v6.2 2026-11-03, v6.3 2026-11-03, v6.4 2026-11-04, v6.5 2026-11-04, v6.6 2026-11-05, v6.7 2026-11-06, v6.8 2026-11-06, v6.9 2026-11-06, v6.10 2026-11-09, v6.12 2026-11-14, v6.13 2026-11-16, v6.14 2026-11-16, v6.15 2026-11-18, v6.16 2026-12-03
+
+**Changes in v6.16 (2026-12-03): a new registered ORS granted in year (RA-659)**
+
+- **A fourth `firstApprovalSource`, `RegisteredByChangeRequest`.** A granted add-new-overseas-site change request adds
+  the site as a new Active ORS of the registration, under the ORS id the item was given at submission, with the grant
+  date as `firstApprovedAt`. Legacy writes that date as the site's `validFrom` on the registration's current-year
+  Approved accreditation application, the only legacy copy of the site, so unlike `ChangeRequest` the read model serves
+  it as `validFrom` wherever the ORS is held. That replaces v6.10's "only ReEx's date is served to every application
+  holding the site": ReEx's dates and this source's are.
+- **The site is added unselected**: no Accreditation Overseas Site entry is written, because a registered ORS is not on
+  any accreditation. A registration-only operator has no legacy document, and its manage page lists the model's
+  Active ORSs.
 
 **Changes in v6.15 (2026-11-18): the RA-794 isNewSite correction**
 
@@ -1255,7 +1267,7 @@ in `AccreditationDetails`. Envelope fields such as `status` and `applicationRefe
 | `sites[].siteName`, `siteAddress`, `addressLine1`, `addressLine2`, `townOrCity`, `country`, `coordinates`, `contactName`, `contactEmail`, `contactPhone`, `isEu`, `isOecd`, `repatriatedLoads`, `conditionsOfExport` | ORS (structured `address`, `contact`), overlaid with `applicationOverseasSites[].proposedChanges` | derived (flattened again) | |
 | `sites[].operationCodes[]` | ORS.`operationCodes`, plus overlay | derived | Regulator correction writes to the overlay ([A7](#assumptions)) |
 | `sites[].code1`, `code2`, `code3` | ORS.`baselOecdCodes[]` (list) | derived: list split back into `code1`–`code3` | ⚠ **Not** a legacy duplicate of `operationCodes`, as PR #210's mapping suggests (`:267`, `:309`). They are Basel/OECD waste codes: `code1` is mandatory and validated against a BA-signed-off list (`Validators/OverseasSiteRequestValidatorBase.cs:55-73`) and sent to CM (`HttpCaseWorkingApiAdapter.cs:733`). The frontend already holds them as a list (`baselAndOecdCodes`, `MAX_CODES = 3`) and only splits them into three fields for the backend. **Store as a list.** The cap stays at 3 until the legacy consumers of `code1`–`code3` (existing endpoints, the CM payload, management-be's copy) move to the list |
-| `sites[].validFrom` (ReEx ORS-A approval date) | ORS.`firstApprovedAt`, written once, with `firstApprovalSource` (v6.10). It sets `selected` at seed time, and the ReEx API serves it, so the read model returns it for a ReEx-sourced date. A granted change request's submission date, which the grant writes onto the granted legacy site only, is Accreditation.`accreditationOverseasSites[].accreditedFrom`, served to that accreditation's application in place of the ORS's (3bb.43, 3bb.44). An accredited site starts at the approval time of the version that added it | omitted | Not system time |
+| `sites[].validFrom` (ReEx ORS-A approval date) | ORS.`firstApprovedAt`, written once, with `firstApprovalSource` (v6.10). It sets `selected` at seed time, and the ReEx API serves it, so the read model returns it for a ReEx-sourced date. A granted change request's submission date, which the grant writes onto the granted legacy site only, is Accreditation.`accreditationOverseasSites[].accreditedFrom`, served to that accreditation's application in place of the ORS's (3bb.43, 3bb.44). A new registered ORS granted in year has `firstApprovalSource` `RegisteredByChangeRequest` and its grant date as `firstApprovedAt`, which the read model serves as `validFrom` wherever the ORS is held (RA-659, v6.16). An accredited site starts at the approval time of the version that added it | omitted | Not system time |
 | `sites[].selected` | Application.`applicationOverseasSites[].selected` | stored | |
 | `sites[].besEvidence` {besEvidenceUploads[], doYouWantToUploadMoreEvidence} | Application.`applicationOverseasSites[].besEvidence` → Accreditation.`accreditationOverseasSites[].besEvidence[]` at approval | stored | Evidence validity dates are business dates for the accredited site |
 | `sites[].isNewSite` | Application.`applicationOverseasSites[].isNewSite` | stored | Regulator badge (RA-292) |

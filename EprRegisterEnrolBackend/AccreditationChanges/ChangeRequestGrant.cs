@@ -45,39 +45,54 @@ internal static class ChangeRequestGrant
         CancellationToken cancellationToken
     )
     {
-        if (item.IsUpdate)
-            return await ChangeRequestUpdateGrant.ApplyAsync(
-                changeRequest,
-                item,
-                decision.EffectiveDate,
-                applications,
-                services,
-                session,
-                cancellationToken
-            );
+        switch (item.Kind)
+        {
+            case SiteChangeKind.Update:
+                return await ChangeRequestUpdateGrant.ApplyAsync(
+                    changeRequest,
+                    item,
+                    decision.EffectiveDate,
+                    applications,
+                    services,
+                    session,
+                    cancellationToken
+                );
+            // RA-659: a new registered ORS joins the registration.
+            case SiteChangeKind.NewSite:
+                return await ChangeRequestNewSiteGrant.ApplyAsync(
+                    changeRequest,
+                    item,
+                    decision,
+                    applications,
+                    services,
+                    session,
+                    cancellationToken
+                );
+            // RA-676: a withdrawal is granted by ChangeRequestWithdrawGrant, from the date the caseworker entered.
+            case SiteChangeKind.Withdrawal:
+                return await ChangeRequestWithdrawGrant.ApplyAsync(
+                    changeRequest,
+                    item,
+                    decision.EffectiveDate,
+                    applications,
+                    services,
+                    session,
+                    cancellationToken
+                );
+            // An add-ORS item is granted below, by accrediting its site.
+            case SiteChangeKind.AddToAccreditation:
+                break;
+            // Any other change type has no grant here.
+            default:
+                return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
+        }
 
-        // RA-676: a withdrawal is granted by ChangeRequestWithdrawGrant, from the date the caseworker entered.
-        if (item.IsWithdrawal)
-            return await ChangeRequestWithdrawGrant.ApplyAsync(
-                changeRequest,
-                item,
-                decision.EffectiveDate,
-                applications,
-                services,
-                session,
-                cancellationToken
-            );
-
-        // An add-ORS item is granted by accrediting its site; any other change type has no grant here.
-        if (item.ChangeType != AccreditationChangeRequest.AddOverseasSiteChangeType)
-            return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
-
-        if (changeRequest.SubmittedAt is null || changeRequest.ApplicationId is null)
+        if (changeRequest.SubmittedAt is null || changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no submission date or accreditation to grant it on.");
 
         var application = await applications.GetByIdAsync(
             changeRequest.OrganisationId,
-            changeRequest.ApplicationId,
+            applicationId,
             session
         );
         var site = application?.OverseasSites?.Sites.Find(s =>

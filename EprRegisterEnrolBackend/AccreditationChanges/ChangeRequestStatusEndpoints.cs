@@ -124,11 +124,17 @@ public static class ChangeRequestStatusEndpoints
             if (RejectMissingEffectiveDate(logger, known, push) is { } missingEffectiveDate)
                 return missingEffectiveDate;
 
+            var unitApplicationId = await UnitApplicationIdAsync(
+                known,
+                push,
+                applications,
+                httpContext.RequestServices.GetRequiredService<IConfiguration>()
+            );
             try
             {
                 var result = await unitOfWork.RunAsync(
                     Operation,
-                    known.ApplicationId ?? "",
+                    unitApplicationId,
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );
@@ -169,6 +175,32 @@ public static class ChangeRequestStatusEndpoints
             detail: "The change request was being changed at the same time. Try again.",
             statusCode: StatusCodes.Status503ServiceUnavailable
         );
+    }
+
+    // The accreditation application the unit of work migrates and syncs: the pushed item's own accreditation. RA-659:
+    // a registration-only item has none, but the grant of a new registered ORS also adds it to the registration's
+    // current Approved accreditation application, when there is one, so the unit of work syncs that.
+    private static async Task<string> UnitApplicationIdAsync(
+        AccreditationChangeRequest known,
+        Push push,
+        IAccreditationApplicationPersistence applications,
+        IConfiguration configuration
+    )
+    {
+        if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
+            return "";
+        if (known.AccreditationApplicationIdOf(pushed) is { } applicationId)
+            return applicationId;
+        if (!pushed.IsNewSite || push.MappedStatus != ChangeItemStatus.Approved)
+            return "";
+        var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
+            applications,
+            configuration,
+            known,
+            Decision(push.Request).EffectiveDate,
+            session: null
+        );
+        return accreditation?.ApplicationId ?? "";
     }
 
     // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-676: a
@@ -280,11 +312,19 @@ public static class ChangeRequestStatusEndpoints
     // landed here (a lost reply, or a failed write on its side). Accepting a repeat with another date would let it
     // commit that date while the site stays accredited from this one, so it is a 409. Null when the dates agree, the
     // push is not an approval, the item holds no date to compare, or (RA-782) the item is an update, whose date is
-    // the day it was determined, which a caseworker doesn't correct. RA-812: a withdrawal's date is its ValidTo, or its ValidFrom if granted before ValidTo existed.
+    // the day it was determined, which a caseworker doesn't correct. RA-659: nor a new ORS, which Case Management
+    // dates from its confirm contact, so a retry on a later day names a later date, and which no caseworker corrects.
+    // It stays registered from the first date. RA-812: a withdrawal's date is its ValidTo, or its ValidFrom if granted
+    // before ValidTo existed.
     private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
     {
         var granted = item.IsWithdrawal ? item.ValidTo ?? item.ValidFrom : item.ValidFrom;
-        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || granted is not { } grantedDate)
+        if (
+            push.MappedStatus != ChangeItemStatus.Approved
+            || item.IsUpdate
+            || item.IsNewSite
+            || granted is not { } grantedDate
+        )
             return null;
 
         var grantedOn = DateOnly.FromDateTime(grantedDate);

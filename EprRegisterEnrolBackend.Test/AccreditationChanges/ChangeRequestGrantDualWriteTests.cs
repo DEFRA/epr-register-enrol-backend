@@ -688,7 +688,6 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var inserted = await Requests.InsertAsync(
             new AccreditationChangeRequest
             {
-                ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
                 OrganisationId = OrganisationId,
                 ApplicationId = accreditation.Id.ToString(),
                 RegistrationId = ReExRegistrationId,
@@ -945,7 +944,6 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var inserted = await Requests.InsertAsync(
             new AccreditationChangeRequest
             {
-                ChangeType = AccreditationChangeRequest.WithdrawOverseasSiteChangeType,
                 OrganisationId = OrganisationId,
                 ApplicationId = accreditation.Id.ToString(),
                 RegistrationId = ReExRegistrationId,
@@ -1222,7 +1220,6 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var inserted = await Requests.InsertAsync(
             new AccreditationChangeRequest
             {
-                ChangeType = changeType,
                 OrganisationId = OrganisationId,
                 ApplicationId = application.Id.ToString(),
                 RegistrationId = ReExRegistrationId,
@@ -1376,9 +1373,15 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             string organisationId,
             string registrationId,
             MaterialType materialType,
-            int year,
             CancellationToken ct = default
-        ) => inner.ListForRegistrationAsync(organisationId, registrationId, materialType, year, ct);
+        ) => inner.ListForRegistrationAsync(organisationId, registrationId, materialType, ct);
+
+        public Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
+            string organisationId,
+            string registrationId,
+            MaterialType materialType,
+            CancellationToken ct = default
+        ) => inner.GetDraftForRegistrationAsync(organisationId, registrationId, materialType, ct);
 
         public Task<AccreditationChangeRequest?> GetByCaseManagementWorkItemIdAsync(
             Guid workItemId,
