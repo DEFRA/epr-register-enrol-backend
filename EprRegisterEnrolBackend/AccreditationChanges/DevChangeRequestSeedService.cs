@@ -306,7 +306,7 @@ public class DevChangeRequestSeedService(
         }
         var submittedAt = draft ? (DateTime?)null : createdAt.AddHours(2);
         var updatedAt = items
-            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt, i.ValidTo })
+            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt, (i as ChangeRequestSite)?.ValidTo })
             .Append(submittedAt)
             .Max() ?? createdAt;
         var request = new AccreditationChangeRequest

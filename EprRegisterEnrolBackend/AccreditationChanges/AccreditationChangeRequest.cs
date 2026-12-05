@@ -170,9 +170,6 @@ public abstract class ChangeRequestItem
     /// <summary>When a granted change took effect.</summary>
     public DateTime? ValidFrom { get; set; }
 
-    /// <summary>RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to.</summary>
-    public DateTime? ValidTo { get; set; }
-
     public DateTime? WithdrawnAt { get; set; }
 
     /// <summary>
@@ -241,6 +238,13 @@ public class ChangeRequestSite : ChangeRequestItem
     [BsonIgnore]
     [JsonIgnore]
     public bool IsWithdrawal => ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+
+    /// <summary>
+    /// RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to. Null on
+    /// any other item. It is the caseworker's date as entered, from 00:00 UTC, as an ORS update's interim sites are
+    /// withdrawn from its approval date (RA-767, RA-782): the ORS is not accredited on that day itself.
+    /// </summary>
+    public DateTime? ValidTo { get; set; }
 
     /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,

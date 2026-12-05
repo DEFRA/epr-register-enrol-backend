@@ -480,9 +480,7 @@ public sealed record TonnageBandUpgradeView(
     DateTime? ValidFrom,
     DateTime? WithdrawnAt,
     PlannedTonnageBand RequestedBand,
-    string? CaseManagementReference,
-    // RA-812: every item carries ValidTo; only a withdrawal sets it, so it is null here.
-    DateTime? ValidTo = null
+    string? CaseManagementReference
 )
 {
     public static TonnageBandUpgradeView From(TonnageBandUpgradeItem item) =>
@@ -493,8 +491,7 @@ public sealed record TonnageBandUpgradeView(
             item.ValidFrom,
             item.WithdrawnAt,
             item.RequestedBand,
-            item.CaseManagementReference,
-            item.ValidTo
+            item.CaseManagementReference
         );
 }
 

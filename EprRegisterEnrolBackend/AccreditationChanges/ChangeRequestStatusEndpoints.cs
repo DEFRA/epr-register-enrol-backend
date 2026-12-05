@@ -18,7 +18,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// its approval date, which Case Management sends as <c>effectiveDate</c> (the UK date the update was determined). A
 /// push without one, from a Case Management that predates it, falls back to the UK date of <c>occurredAt</c>.
 /// RA-676: <c>approved</c> for a withdraw-ORS item must carry the <c>effectiveDate</c> the caseworker entered, which the
-/// site is withdrawn from, like an add.
+/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held from 00:00 UTC as entered,
+/// as an update's date is (RA-767, RA-782): the ORS is valid up to the start of that day.
 /// </summary>
 public static class ChangeRequestStatusEndpoints
 {
