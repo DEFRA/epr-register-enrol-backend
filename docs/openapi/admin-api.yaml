@@ -491,8 +491,9 @@ paths:
       description: |
         Searches `overseasSiteVersions`. `q` matches, ignoring case, when the ORS id (`orsId`), the
         registration's number, or the organisation's name or number (as text) contains it, or
-        when it is exactly the site's `id`. `registrationId` and `proposedByApplicationId` match
-        the site's links exactly (RA-755).
+        when it is exactly the site's `id`. `registrationId`, `proposedByApplicationId` (the
+        site's own proposer) and `interimSiteProposedByApplicationId` (any of its interim sites'
+        proposers) match the site's links exactly (RA-755).
 
         Only the current version of each record is searched (`isCurrent: true`).
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
@@ -507,6 +508,7 @@ paths:
         - $ref: '#/components/parameters/CountryFilter'
         - $ref: '#/components/parameters/RegistrationIdFilter'
         - $ref: '#/components/parameters/ProposedByApplicationIdFilter'
+        - $ref: '#/components/parameters/InterimSiteProposedByApplicationIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -1296,6 +1298,23 @@ components:
         values combine with OR. An id nothing links to matches nothing. Invalid
         (`invalid_proposed_by_application_id`) unless each is exactly 24 hexadecimal
         characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    InterimSiteProposedByApplicationIdFilter:
+      name: interimSiteProposedByApplicationId
+      in: query
+      description: |
+        Only overseas sites with an interim site proposed by one of these applications: any
+        `interimSites[].proposedByApplicationId`, the application's `id` (its `entityId`)
+        (RA-755). The site's own proposer is `proposedByApplicationId`, not this.
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid
+        (`invalid_interim_site_proposed_by_application_id`) unless each is exactly 24
+        hexadecimal characters, with no padding.
       style: form
       explode: true
       schema:

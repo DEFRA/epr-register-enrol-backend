@@ -454,8 +454,9 @@ type is one more `OperatorJourneyRecordType` subclass.
 For the Admin UI's Linked records panels (RA-755), the searches also take exact id filters that find
 the records linking back to one: `registrationId`, `applicationId` and `overseasSiteId` on
 `/accreditations`; `registrationId`, `reExOrganisationId` and `caseManagementWorkItemId` on
-`/accreditation-applications`; `organisationId` on `/registrations`; `registrationId` and
-`proposedByApplicationId` on `/overseas-sites`; and `reExOrganisationId` on `/organisations`. Like the other filters they are
+`/accreditation-applications`; `organisationId` on `/registrations`; `registrationId`,
+`proposedByApplicationId` (the site's own proposer) and `interimSiteProposedByApplicationId` (any of its
+interim sites' proposers) on `/overseas-sites`; and `reExOrganisationId` on `/organisations`. Like the other filters they are
 repeatable (OR), combine with `q` and each other (AND), and match current versions only. An id nothing
 links to is an empty page. A malformed value is `400 invalid_<name>` (for example
 `invalid_registration_id`), and every refused filter value is logged at Warning with only its length.

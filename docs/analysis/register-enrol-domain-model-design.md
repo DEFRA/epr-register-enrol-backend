@@ -1112,7 +1112,9 @@ db.accreditationVersions.find({ entityId: id }).sort({ version: 1 })
   admin search's `overseasSiteId` filter, which lists the accreditations an overseas site is accredited on.
   `overseasSiteVersions` gets `{proposedByApplicationId: 1}` with the same partial filter
   (`proposedByApplicationId_current`), for the `proposedByApplicationId` filter, which lists the sites an
-  application proposed. The search's other link filters (`registrationId`, `applicationId`, `organisationId`,
+  application proposed, and `{"interimSites.proposedByApplicationId": 1}` with the same partial filter
+  (`interimSites.proposedByApplicationId_current`), for the `interimSiteProposedByApplicationId` filter, which lists
+  the sites with an interim site an application proposed. The search's other link filters (`registrationId`, `applicationId`, `organisationId`,
   `reExOrganisationId`, `caseManagementWorkItemId`) use the indexes above.
 
 #### Validator on `applicationVersions` (v6.9)

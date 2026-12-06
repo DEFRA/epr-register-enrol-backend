@@ -19,6 +19,7 @@ public class OverseasSitePersistence(
 {
     // A path into the embedded interim sites array, which has no typed form for an index key.
     private const string InterimSiteNumber = "interimSites.siteNumber";
+    private const string InterimSiteProposedByApplicationId = "interimSites.proposedByApplicationId";
 
     protected override List<CreateIndexModel<OverseasSiteEntity>> DefineIndexes(
         IndexKeysDefinitionBuilder<OverseasSiteEntity> builder
@@ -44,6 +45,14 @@ public class OverseasSitePersistence(
             VersionedIndexes.Current(
                 "proposedByApplicationId_current",
                 builder.Ascending(x => x.ProposedByApplicationId)
+            )
+        );
+        // RA-755: the sites with an interim site an application proposed, for the Admin API's
+        // interimSiteProposedByApplicationId filter.
+        indexes.Add(
+            VersionedIndexes.Current(
+                "interimSites.proposedByApplicationId_current",
+                builder.Ascending(InterimSiteProposedByApplicationId)
             )
         );
         // Keeps siteNumber unique across all of a registration's current ORSs. A multikey unique index does not

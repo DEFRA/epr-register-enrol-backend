@@ -132,6 +132,8 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("overseas-sites?registrationId={RegistrationB}", "SiteB")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}", "SiteD,SiteA")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationB}", "SiteB")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}", "SiteB")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationB}", "SiteA")]
     [InlineData("organisations?reExOrganisationId=reex-org-a", "OrganisationA")]
     [InlineData("organisations?reExOrganisationId=6512a0f0c0ffee0000000001", "OrganisationC")]
     public async Task ALinkFilter_FindsExactlyTheCurrentRecordsThatLinkToIt(string pathAndQuery, string expected)
@@ -150,6 +152,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("registrations?organisationId={OrganisationC}")]
     [InlineData("overseas-sites?registrationId={RegistrationC}")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationC}")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationC}")]
     public async Task ALinkHeldOnlyByAnOlderVersion_FindsNothing(string pathAndQuery)
     {
         var page = await Page($"{Base}/{_world.Resolve(pathAndQuery)}");
@@ -168,6 +171,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("registrations?organisationId={Unlinked}")]
     [InlineData("overseas-sites?registrationId={Unlinked}")]
     [InlineData("overseas-sites?proposedByApplicationId={Unlinked}")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={Unlinked}")]
     [InlineData("organisations?reExOrganisationId=reex-org-unknown")]
     public async Task AnIdNothingLinksTo_IsAnEmptyPage_NotAnError(string pathAndQuery)
     {
@@ -194,6 +198,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("organisations?reExOrganisationId=reex-org-a&reExOrganisationId=reex-org-b", "OrganisationB,OrganisationA")]
     [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemA}&caseManagementWorkItemId={WorkItemB}", "ApplicationB,ApplicationA")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}&proposedByApplicationId={ApplicationB}", "SiteD,SiteB,SiteA")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&interimSiteProposedByApplicationId={ApplicationB}", "SiteB,SiteA")]
     public async Task ARepeatedLinkFilter_MatchesAnyOfItsValues(string pathAndQuery, string expected)
     {
         (await Ids(pathAndQuery)).Should().Equal(Names(expected));
@@ -216,6 +221,11 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}&registrationId={RegistrationB}", "")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}&status=Proposed", "SiteD")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}&q=ORS-0003", "SiteD")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&registrationId={RegistrationB}", "SiteB")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&registrationId={RegistrationA}", "")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationB}&proposedByApplicationId={ApplicationA}", "SiteA")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&proposedByApplicationId={ApplicationA}", "")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&q=ORS-0002", "SiteB")]
     [InlineData("organisations?reExOrganisationId=reex-org-a&hasRegistration=false", "")]
     [InlineData("organisations?reExOrganisationId=6512a0f0c0ffee0000000001&hasRegistration=false", "OrganisationC")]
     public async Task ALinkFilter_AndTheOtherFiltersAndQ_MustAllMatch(string pathAndQuery, string expected)
@@ -273,6 +283,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("overseas-sites?proposedByApplicationId=", "invalid_proposed_by_application_id")]
     [InlineData("overseas-sites?proposedByApplicationId=AP27EA500112ABPL", "invalid_proposed_by_application_id")]
     [InlineData("overseas-sites?proposedByApplicationId=%206650f1c2a4b3d2e1f0a9b8c7", "invalid_proposed_by_application_id")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId=", "invalid_interim_site_proposed_by_application_id")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId=AP27EA500112ABPL", "invalid_interim_site_proposed_by_application_id")]
+    [InlineData("overseas-sites?interimSiteProposedByApplicationId=6650f1c2a4b3d2e1f0a9b8c7%20", "invalid_interim_site_proposed_by_application_id")]
     [InlineData("organisations?reExOrganisationId=%00", "invalid_re_ex_organisation_id")]
     public async Task ABadLinkValue_Is400_WithItsCode_AndIsLoggedAtWarning_WithoutTheValue(string pathAndQuery, string code)
     {
@@ -310,6 +323,8 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("overseas-sites?applicationId={ApplicationA}")]
     [InlineData("accreditations?caseManagementWorkItemId={WorkItemA}")]
     [InlineData("accreditation-applications?proposedByApplicationId={ApplicationA}")]
+    [InlineData("registrations?interimSiteProposedByApplicationId={ApplicationA}")]
+    [InlineData("overseas-sites?interimSiteProposedById={ApplicationA}")]
     [InlineData("registrations?reExOrganisationId=reex-org-a")]
     [InlineData("accreditations?RegistrationId={RegistrationA}")]
     [InlineData("accreditation-applications?reexOrganisationId=reex-org-a")]
@@ -330,6 +345,8 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
         (await Ids($"accreditation-applications?caseManagementWorkItemId={_world.WorkItemB.ToString().ToUpperInvariant()}"))
             .Should().Equal(Names("ApplicationB"));
         (await Ids($"overseas-sites?proposedByApplicationId={_world.ApplicationB.ToString().ToUpperInvariant()}"))
+            .Should().Equal(Names("SiteB"));
+        (await Ids($"overseas-sites?interimSiteProposedByApplicationId={_world.ApplicationA.ToString().ToUpperInvariant()}"))
             .Should().Equal(Names("SiteB"));
     }
 
@@ -376,7 +393,8 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
 
     // The seeded domain model. Organisation A has registrations A and C, B has registration B, and C has none.
     // Registration A has accreditations A (2027) and C (2026), application A and sites A and D (both proposed by
-    // application A); registration B has accreditation B, application B and site B (proposed by application B). Each older version links to the C records, or the old work item.
+    // application A); registration B has accreditation B, application B and site B (proposed by application B).
+    // Site A's interim site was proposed by application B, and one of site B's by application A. Each older version links to the C records, or the old work item.
     internal sealed class World
     {
         public ObjectId OrganisationA { get; } = ObjectId.GenerateNewId();
@@ -462,9 +480,11 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
                 .GetCollection<OverseasSiteEntity>(DomainModelCollections.OverseasSiteVersions)
                 .InsertManyAsync(
                 [
-                    Site(SiteA, RegistrationC, ApplicationC, "ORS-0001", "France", OverseasSiteStatus.Proposed, T0.AddMinutes(50), current: false, version: 1),
-                    Site(SiteA, RegistrationA, ApplicationA, "ORS-0001", "Netherlands", OverseasSiteStatus.Active, T0.AddHours(10), current: true, version: 2),
-                    Site(SiteB, RegistrationB, ApplicationB, "ORS-0002", "Germany", OverseasSiteStatus.Active, T0.AddHours(11), current: true, version: 1),
+                    Site(SiteA, RegistrationC, ApplicationC, "ORS-0001", "France", OverseasSiteStatus.Proposed, T0.AddMinutes(50), current: false, version: 1, interimSitesProposedBy: [ApplicationC]),
+                    // Proposed by application A; its interim site by application B.
+                    Site(SiteA, RegistrationA, ApplicationA, "ORS-0001", "Netherlands", OverseasSiteStatus.Active, T0.AddHours(10), current: true, version: 2, interimSitesProposedBy: [ApplicationB]),
+                    // Proposed by application B; one interim site by application A, one with no proposer.
+                    Site(SiteB, RegistrationB, ApplicationB, "ORS-0002", "Germany", OverseasSiteStatus.Active, T0.AddHours(11), current: true, version: 1, interimSitesProposedBy: [null, ApplicationA]),
                     // A second site application A proposed, not yet approved.
                     Site(SiteD, RegistrationA, ApplicationA, "ORS-0003", "Belgium", OverseasSiteStatus.Proposed, T0.AddHours(12), current: true, version: 1),
                 ],
@@ -528,7 +548,8 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
 
         private static OverseasSiteEntity Site(
             ObjectId entityId, ObjectId registrationId, ObjectId proposedByApplicationId, string orsId, string country,
-            OverseasSiteStatus status, DateTime validFrom, bool current, long version
+            OverseasSiteStatus status, DateTime validFrom, bool current, long version,
+            ObjectId?[]? interimSitesProposedBy = null
         ) =>
             new()
             {
@@ -542,6 +563,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
                 Country = country,
                 Status = status,
                 ProposedByApplicationId = proposedByApplicationId,
+                InterimSites = (interimSitesProposedBy ?? [])
+                    .Select((proposedBy, i) => new InterimSiteEntry { SiteNumber = $"00{i + 1}", ProposedByApplicationId = proposedBy })
+                    .ToList(),
             };
     }
 }

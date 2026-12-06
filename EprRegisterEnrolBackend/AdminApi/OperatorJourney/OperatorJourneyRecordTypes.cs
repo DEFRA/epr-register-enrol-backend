@@ -551,6 +551,7 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
     private const string OrsId = "orsId";
     private const string Country = "country";
     private const string ProposedByApplicationId = "proposedByApplicationId";
+    private const string InterimSiteProposedByApplicationId = "interimSiteProposedByApplicationId";
 
     public override string Path => "overseas-sites";
     public override string EndpointName => "SearchOperatorJourneyOverseasSites";
@@ -570,6 +571,7 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
         SearchFilter.ExactText(Country, "invalid_country"),
         OperatorJourneyRecordTypes.RegistrationIdFilter,
         SearchFilter.ObjectIds(ProposedByApplicationId, "invalid_proposed_by_application_id"),
+        SearchFilter.ObjectIds(InterimSiteProposedByApplicationId, "invalid_interim_site_proposed_by_application_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.OverseasSiteVersions;
@@ -605,6 +607,19 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             filter &= Filter.In(s => s.RegistrationId, linkedRegistrationIds);
         if (search.ObjectIds(ProposedByApplicationId) is { Count: > 0 } applicationIds)
             filter &= Filter.In(s => s.ProposedByApplicationId, applicationIds.Select(id => (ObjectId?)id));
+
+        // The site's own proposer is the filter above; this one is any of its interim sites' proposers.
+        if (search.ObjectIds(InterimSiteProposedByApplicationId) is { Count: > 0 } interimApplicationIds)
+        {
+            filter &= Filter.ElemMatch(
+                s => s.InterimSites,
+                Builders<InterimSiteEntry>.Filter.In(
+                    e => e.ProposedByApplicationId,
+                    interimApplicationIds.Select(id => (ObjectId?)id)
+                )
+            );
+        }
+
         return filter;
     }
 
