@@ -69,7 +69,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
         if (legacy is { Selected: true })
             return Results.Conflict($"ORS {item.OrsId} is now approved on the accreditation, so its registered update cannot be granted.");
 
-        if (legacy is not null && accreditation is not null)
+        if (accreditation is not null && legacy is not null)
         {
             var before = legacy.ToBsonDocument();
             ApplyToLegacy(legacy, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.FromRegistered(legacy), item));

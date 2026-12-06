@@ -423,6 +423,24 @@ public static class RegistrationChangeEndpoints
         return draft.IsEmpty ? Results.NoContent() : Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
     }
 
+    // RA-683: a registered ORS's update, unchanged so far. Never sent, so Case Management can't hold it, whatever the
+    // draft's earlier attempts left.
+    private static ChangeRequestSite RegisteredUpdateItem(OverseasSiteModel site)
+    {
+        var details = OverseasSiteDetails.FromRegistered(site);
+        return new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            SiteId = site.SiteId,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            Previous = details,
+            Proposed = details,
+            Selected = false,
+            CaseManagementMayHold = false,
+        };
+    }
+
     // RA-683: starts a change to a registered ORS's details on the registration's draft (starting the draft if there is
     // none). Free, not on any accreditation, and never selected. Starting it again returns the draft as it is.
     private static async Task<IResult> AddSiteUpdate(
@@ -473,19 +491,7 @@ public static class RegistrationChangeEndpoints
         if (draft is not null && draft.Sites.Exists(draft.IsFixed))
             return Results.Conflict(SitesFixedMessage);
 
-        var details = OverseasSiteDetails.FromRegistered(site);
-        var item = new ChangeRequestSite
-        {
-            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
-            SiteId = site.SiteId,
-            OrsId = site.OrsId,
-            SiteName = site.SiteName,
-            Previous = details,
-            Proposed = details,
-            Selected = false,
-            // Never sent, so Case Management can't hold it, whatever the draft's earlier attempts left.
-            CaseManagementMayHold = false,
-        };
+        var item = RegisteredUpdateItem(site);
 
         if (draft is null)
         {
