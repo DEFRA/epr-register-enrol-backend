@@ -405,8 +405,6 @@ public class HttpCaseWorkingApiAdapter(
         };
     }
 
-    // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
-    // registered (not selected) and free. It has no BES evidence or interim sites.
     // RA-683: a registered ORS's update is sent as the ORS stood when it was started (its Previous details), with its
     // proposed details. It is not selected, has no interim site changes or BES evidence and costs nothing.
     private static CaseManagementSite RegisteredUpdateForCaseManagement(ChangeRequestSite site)
@@ -440,6 +438,8 @@ public class HttpCaseWorkingApiAdapter(
         };
     }
 
+    // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
+    // registered (not selected) and free. It has no BES evidence or interim sites.
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;
