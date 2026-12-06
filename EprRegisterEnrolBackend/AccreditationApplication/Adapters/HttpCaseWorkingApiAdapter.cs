@@ -319,6 +319,7 @@ public class HttpCaseWorkingApiAdapter(
         return site.Kind switch
         {
             SiteChangeKind.Withdrawal => WithdrawalForCaseManagement(ors, site),
+            SiteChangeKind.Update when site.IsRegisteredUpdate => RegisteredUpdateForCaseManagement(site),
             SiteChangeKind.Update => UpdateForCaseManagement(ors, site),
             SiteChangeKind.NewSite => NewOrsForCaseManagement(site),
             _ => AddForCaseManagement(ors, site),
@@ -406,6 +407,39 @@ public class HttpCaseWorkingApiAdapter(
 
     // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
     // registered (not selected) and free. It has no BES evidence or interim sites.
+    // RA-683: a registered ORS's update is sent as the ORS stood when it was started (its Previous details), with its
+    // proposed details. It is not selected, has no interim site changes or BES evidence and costs nothing.
+    private static CaseManagementSite RegisteredUpdateForCaseManagement(ChangeRequestSite site)
+    {
+        var before = site.Previous ?? new OverseasSiteDetails();
+        return new CaseManagementSite
+        {
+            TypeId = site.ChangeType,
+            SiteId = site.SiteId,
+            Selected = false,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            SiteAddress = OverseasSiteAddress.Format(before.AddressLine1, before.TownOrCity, before.Country),
+            AddressLine1 = before.AddressLine1,
+            AddressLine2 = before.AddressLine2,
+            TownOrCity = before.TownOrCity,
+            StateOrRegion = before.StateOrRegion,
+            Postcode = before.Postcode,
+            Country = before.Country,
+            Coordinates = before.Coordinates,
+            ContactName = before.ContactName,
+            ContactEmail = before.ContactEmail,
+            ContactPhone = before.ContactPhone,
+            OperationCodes = before.OperationCodes,
+            InterimSites = [],
+            BesEvidence = BesEvidenceFiles(null),
+            Previous = site.Previous,
+            Proposed = site.Proposed,
+            InterimSiteChanges = [],
+            ChargePence = 0,
+        };
+    }
+
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;

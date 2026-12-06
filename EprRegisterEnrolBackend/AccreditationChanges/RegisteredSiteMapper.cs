@@ -39,6 +39,8 @@ public static class RegisteredSiteMapper
             AddressLine1 = ors.Address?.Line1,
             AddressLine2 = ors.Address?.Line2,
             TownOrCity = ors.Address?.TownOrCity,
+            StateOrRegion = ors.Address?.Region,
+            Postcode = ors.Address?.Postcode,
             Country = ors.Country,
             Coordinates = ors.Coordinates,
             ContactName = ors.Contact?.FullName,
@@ -53,7 +55,7 @@ public static class RegisteredSiteMapper
             IsEu = ors.IsEu,
             IsOecd = ors.IsOecd,
             // RA-659: when it is registered from: ReEx's date, or the grant date of a new ORS added in year.
-            ValidFrom = ors.LegacyValidFrom(),
+            ValidFrom = ors.LegacyValidFrom() ?? SiteApprovalDate.Format(ors.FirstApprovedAt),
             Selected = false,
             IsNewSite = false,
             InterimSites = ors
