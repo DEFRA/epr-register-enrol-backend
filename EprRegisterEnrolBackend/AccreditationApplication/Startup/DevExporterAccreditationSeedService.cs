@@ -207,7 +207,11 @@ public class DevExporterAccreditationSeedService(
     // RA-697: the registered ORSs of an org with no accreditation, which are domain-model records rather than an
     // accreditation's sites.
     private static readonly Dictionary<DevExporterOrg, Func<ObjectId, List<OverseasSiteEntity>>> RegisteredOverseasSitesFor =
-        new() { [DevExporterOrg.RegistrationOnly] = RegistrationOnlyOverseasSites };
+        new()
+        {
+            [DevExporterOrg.RegistrationOnly] = RegistrationOnlyOverseasSites,
+            [DevExporterOrg.InYearUpdate] = InYearUpdateRegisteredOverseasSites,
+        };
 
     /// <summary>
     /// RA-697: the org's Active domain-model ORSs under <paramref name="registrationEntityId"/>; none for an org
@@ -216,37 +220,60 @@ public class DevExporterAccreditationSeedService(
     internal static List<OverseasSiteEntity> RegisteredOverseasSites(DevExporterOrg org, ObjectId registrationEntityId) =>
         RegisteredOverseasSitesFor.TryGetValue(org, out var sites) ? sites(registrationEntityId) : [];
 
+    // A seeded Active ORS under the registration, on a fixed entity id: 0f + org id + ORS id.
+    private static OverseasSiteEntity RegisteredOverseasSite(
+        DevExporterOrg org,
+        ObjectId registrationEntityId,
+        string orsId,
+        string siteName,
+        string line1,
+        string town,
+        string country,
+        string coordinates,
+        InterimSiteEntry[] interimSites
+    ) =>
+        new()
+        {
+            EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{orsId}"),
+            RegistrationId = registrationEntityId,
+            OrsId = orsId,
+            SiteName = siteName,
+            Address = new PostalAddress { Line1 = line1, TownOrCity = town, Country = country },
+            FormattedAddress = $"{line1}, {town}, {country}",
+            Country = country,
+            IsEu = CountryClassifications.IsEu(country),
+            IsOecd = CountryClassifications.IsOecd(country),
+            Coordinates = coordinates,
+            Contact = new ContactPerson
+            {
+                FullName = "Site Manager",
+                Email = org == DevExporterOrg.RegistrationOnly
+                    ? $"ors{orsId}@registrationonlyexports.example.com"
+                    : $"site{orsId}@example.com",
+                Phone = org == DevExporterOrg.RegistrationOnly ? "+44 1234 567021" : "+44 1234 567890",
+            },
+            OperationCodes = ["R3"],
+            BaselOecdCodes = ["B3011"],
+            RepatriatedLoads = "Rejected loads are returned to the UK exporter.",
+            ConditionsOfExport = true,
+            Status = OverseasSiteStatus.Active,
+            Origin = SiteOrigin.ReEx,
+            InterimSites = [.. interimSites],
+        };
+
+    // RA-683 (org 50025): the registered-only ORSs C and D, which the accreditation lists unselected, held by the
+    // registration too, as a ReEx import leaves them, so their details can be changed.
+    private static List<OverseasSiteEntity> InYearUpdateRegisteredOverseasSites(ObjectId registrationEntityId) =>
+        [
+            RegisteredOverseasSite(DevExporterOrg.InYearUpdate, registrationEntityId, "004", "Ghent Recycling NV", "902504 Harbour Estate", "Ghent", "Belgium", "51.0543, 3.7174", []),
+            RegisteredOverseasSite(DevExporterOrg.InYearUpdate, registrationEntityId, "005", "Vienna Recycling GmbH", "902505 Harbour Estate", "Vienna", "Austria", "48.2082, 16.3738", []),
+        ];
+
     // Org 50021: four ORSs, two with interim sites and one of those with two. Fixed entity ids: 0f + org id + ORS id.
     private static List<OverseasSiteEntity> RegistrationOnlyOverseasSites(ObjectId registrationEntityId)
     {
-        var orgId = DevExporterOrg.RegistrationOnly.OrgId;
         OverseasSiteEntity Site(string orsId, string siteName, string line1, string town, string country, string coordinates, params InterimSiteEntry[] interimSites) =>
-            new()
-            {
-                EntityId = ObjectId.Parse($"0f{orgId:D19}{orsId}"),
-                RegistrationId = registrationEntityId,
-                OrsId = orsId,
-                SiteName = siteName,
-                Address = new PostalAddress { Line1 = line1, TownOrCity = town, Country = country },
-                FormattedAddress = $"{line1}, {town}, {country}",
-                Country = country,
-                IsEu = CountryClassifications.IsEu(country),
-                IsOecd = CountryClassifications.IsOecd(country),
-                Coordinates = coordinates,
-                Contact = new ContactPerson
-                {
-                    FullName = "Site Manager",
-                    Email = $"ors{orsId}@registrationonlyexports.example.com",
-                    Phone = "+44 1234 567021",
-                },
-                OperationCodes = ["R3"],
-                BaselOecdCodes = ["B3011"],
-                RepatriatedLoads = "Rejected loads are returned to the UK exporter.",
-                ConditionsOfExport = true,
-                Status = OverseasSiteStatus.Active,
-                Origin = SiteOrigin.ReEx,
-                InterimSites = [.. interimSites],
-            };
+            RegisteredOverseasSite(DevExporterOrg.RegistrationOnly, registrationEntityId, orsId, siteName, line1, town, country, coordinates, interimSites);
         InterimSiteEntry Interim(string siteNumber, string siteName, string line1, string town, string country) =>
             new()
             {
