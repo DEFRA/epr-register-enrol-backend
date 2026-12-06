@@ -168,6 +168,8 @@ public class DevExporterAccreditationSeedService(
             );
     }
 
+    private const string Belgium = "Belgium";
+
     // RA-697: by ORS id, each left alone once it has a current version. Under the registration's current version,
     // which may not be the seeded one's entity.
     private async Task SeedOverseasSitesAsync(DevExporterOrg org, CancellationToken cancellationToken)
@@ -221,35 +223,39 @@ public class DevExporterAccreditationSeedService(
         RegisteredOverseasSitesFor.TryGetValue(org, out var sites) ? sites(registrationEntityId) : [];
 
     // A seeded Active ORS under the registration, on a fixed entity id: 0f + org id + ORS id.
+    private sealed record SeededOrs(
+        string OrsId,
+        string SiteName,
+        string Line1,
+        string Town,
+        string Country,
+        string Coordinates
+    );
+
     private static OverseasSiteEntity RegisteredOverseasSite(
         DevExporterOrg org,
         ObjectId registrationEntityId,
-        string orsId,
-        string siteName,
-        string line1,
-        string town,
-        string country,
-        string coordinates,
+        SeededOrs ors,
         InterimSiteEntry[] interimSites
     ) =>
         new()
         {
-            EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{orsId}"),
+            EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{ors.OrsId}"),
             RegistrationId = registrationEntityId,
-            OrsId = orsId,
-            SiteName = siteName,
-            Address = new PostalAddress { Line1 = line1, TownOrCity = town, Country = country },
-            FormattedAddress = $"{line1}, {town}, {country}",
-            Country = country,
-            IsEu = CountryClassifications.IsEu(country),
-            IsOecd = CountryClassifications.IsOecd(country),
-            Coordinates = coordinates,
+            OrsId = ors.OrsId,
+            SiteName = ors.SiteName,
+            Address = new PostalAddress { Line1 = ors.Line1, TownOrCity = ors.Town, Country = ors.Country },
+            FormattedAddress = $"{ors.Line1}, {ors.Town}, {ors.Country}",
+            Country = ors.Country,
+            IsEu = CountryClassifications.IsEu(ors.Country),
+            IsOecd = CountryClassifications.IsOecd(ors.Country),
+            Coordinates = ors.Coordinates,
             Contact = new ContactPerson
             {
                 FullName = "Site Manager",
                 Email = org == DevExporterOrg.RegistrationOnly
-                    ? $"ors{orsId}@registrationonlyexports.example.com"
-                    : $"site{orsId}@example.com",
+                    ? $"ors{ors.OrsId}@registrationonlyexports.example.com"
+                    : $"site{ors.OrsId}@example.com",
                 Phone = org == DevExporterOrg.RegistrationOnly ? "+44 1234 567021" : "+44 1234 567890",
             },
             OperationCodes = ["R3"],
@@ -265,15 +271,30 @@ public class DevExporterAccreditationSeedService(
     // registration too, as a ReEx import leaves them, so their details can be changed.
     private static List<OverseasSiteEntity> InYearUpdateRegisteredOverseasSites(ObjectId registrationEntityId) =>
         [
-            RegisteredOverseasSite(DevExporterOrg.InYearUpdate, registrationEntityId, "004", "Ghent Recycling NV", "902504 Harbour Estate", "Ghent", "Belgium", "51.0543, 3.7174", []),
-            RegisteredOverseasSite(DevExporterOrg.InYearUpdate, registrationEntityId, "005", "Vienna Recycling GmbH", "902505 Harbour Estate", "Vienna", "Austria", "48.2082, 16.3738", []),
+            RegisteredOverseasSite(
+                DevExporterOrg.InYearUpdate,
+                registrationEntityId,
+                new SeededOrs("004", "Ghent Recycling NV", "902504 Harbour Estate", "Ghent", Belgium, "51.0543, 3.7174"),
+                []
+            ),
+            RegisteredOverseasSite(
+                DevExporterOrg.InYearUpdate,
+                registrationEntityId,
+                new SeededOrs("005", "Vienna Recycling GmbH", "902505 Harbour Estate", "Vienna", "Austria", "48.2082, 16.3738"),
+                []
+            ),
         ];
 
     // Org 50021: four ORSs, two with interim sites and one of those with two. Fixed entity ids: 0f + org id + ORS id.
     private static List<OverseasSiteEntity> RegistrationOnlyOverseasSites(ObjectId registrationEntityId)
     {
         OverseasSiteEntity Site(string orsId, string siteName, string line1, string town, string country, string coordinates, params InterimSiteEntry[] interimSites) =>
-            RegisteredOverseasSite(DevExporterOrg.RegistrationOnly, registrationEntityId, orsId, siteName, line1, town, country, coordinates, interimSites);
+            RegisteredOverseasSite(
+                DevExporterOrg.RegistrationOnly,
+                registrationEntityId,
+                new SeededOrs(orsId, siteName, line1, town, country, coordinates),
+                interimSites
+            );
         InterimSiteEntry Interim(string siteNumber, string siteName, string line1, string town, string country) =>
             new()
             {
@@ -490,7 +511,7 @@ public class DevExporterAccreditationSeedService(
         [
             Ors(902001, "001", "Gdansk Recykling Sp. z o.o.", "ul. Portowa 20", "Poland", $"{year}-01-01T00:00:00Z", []),
             WithBesEvidence(
-                Ors(902002, "002", "Ghent Recycling NV", "Havenlaan 5", "Belgium", null, []),
+                Ors(902002, "002", "Ghent Recycling NV", "Havenlaan 5", Belgium, null, []),
                 year,
                 ("0e000000-0000-4000-8000-000000902002", "ghent-bes-certificate.pdf"),
                 ("0e000000-0000-4000-8000-000000902003", "ghent-bes-audit-report.pdf")
@@ -683,7 +704,7 @@ public class DevExporterAccreditationSeedService(
                 conditionsOfExport: true
             ),
             InYearChangeOrs(
-                Ors(902504, "004", "Ghent Recycling NV", "902504 Harbour Estate", "Belgium", null, []),
+                Ors(902504, "004", "Ghent Recycling NV", "902504 Harbour Estate", Belgium, null, []),
                 isEu: true,
                 isOecd: true,
                 coordinates: "51.0543, 3.7174",
@@ -723,7 +744,7 @@ public class DevExporterAccreditationSeedService(
     )
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
-        string[] countries = ["France", "Germany", "Spain", "Italy", "Netherlands", "Belgium", "Poland", "Portugal"];
+        string[] countries = ["France", "Germany", "Spain", "Italy", "Netherlands", Belgium, "Poland", "Portugal"];
         var models = Enumerable
             .Range(1, count)
             .Select(i =>
@@ -760,7 +781,7 @@ public class DevExporterAccreditationSeedService(
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
         (int Id, string Name, string Country, string Coordinates, bool Accredited)[] sites =
         [
-            (904201, "Antwerp Kunststof NV", "Belgium", "51.2194, 4.4025", true),
+            (904201, "Antwerp Kunststof NV", Belgium, "51.2194, 4.4025", true),
             (904202, "Bremen Recycling GmbH", "Germany", "53.0793, 8.8017", true),
             (904203, "Marseille Plastiques SAS", "France", "43.2965, 5.3698", false),
             (904204, "Valencia Reciclaje SL", "Spain", "39.4699, -0.3763", false),
@@ -820,7 +841,7 @@ public class DevExporterAccreditationSeedService(
     // One physical site serving two ORSs: a separate copy under each, so withdrawing it from one ORS
     // leaves the other untouched.
     private static InterimSiteModel AntwerpInterimSite(int siteId, string siteNumber) =>
-        InterimSite(siteId, siteNumber, "Antwerp Transfer Hub", "Belgium");
+        InterimSite(siteId, siteNumber, "Antwerp Transfer Hub", Belgium);
 
     private static InterimSiteModel InterimSite(
         int siteId,

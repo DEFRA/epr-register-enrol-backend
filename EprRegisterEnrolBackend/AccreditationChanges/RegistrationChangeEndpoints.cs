@@ -423,6 +423,32 @@ public static class RegistrationChangeEndpoints
         return draft.IsEmpty ? Results.NoContent() : Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
     }
 
+    // RA-683: the draft with the update in it, started if there was none; null when another edit got there first.
+    private static async Task<AccreditationChangeRequest?> SaveStartedUpdateAsync(
+        AccreditationChangeRequest? draft,
+        ChangeRequestSite item,
+        RegistrationRouteKeys route,
+        MaterialType material,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        if (draft is not null)
+        {
+            draft.Sites.Add(item);
+            return await services.Requests.UpdateAsync(draft, services.CancellationToken) ? draft : null;
+        }
+        draft = new AccreditationChangeRequest
+        {
+            OrganisationId = route.OrganisationId,
+            RegistrationId = route.RegistrationId,
+            MaterialType = material,
+            Year = registrations.Clock.GetUtcNow().Year,
+            Sites = [item],
+        };
+        return await services.Requests.InsertAsync(draft, services.CancellationToken) ? draft : null;
+    }
+
     // RA-683: a registered ORS's update, unchanged so far. Never sent, so Case Management can't hold it, whatever the
     // draft's earlier attempts left.
     private static ChangeRequestSite RegisteredUpdateItem(OverseasSiteModel site)
@@ -493,25 +519,9 @@ public static class RegistrationChangeEndpoints
 
         var item = RegisteredUpdateItem(site);
 
+        draft = await SaveStartedUpdateAsync(draft, item, route, registration.Material, registrations, services);
         if (draft is null)
-        {
-            draft = new AccreditationChangeRequest
-            {
-                OrganisationId = organisationId,
-                RegistrationId = registrationId,
-                MaterialType = registration.Material,
-                Year = registrations.Clock.GetUtcNow().Year,
-                Sites = [item],
-            };
-            if (!await services.Requests.InsertAsync(draft, services.CancellationToken))
-                return Results.Conflict(ConcurrentEditMessage);
-        }
-        else
-        {
-            draft.Sites.Add(item);
-            if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
-                return Results.Conflict(ConcurrentEditMessage);
-        }
+            return Results.Conflict(ConcurrentEditMessage);
 
         var (error2, view) = await DraftViewAsync(organisationId, held, draft, registrations, services);
         return error2 ?? Results.Created(string.Empty, view);
