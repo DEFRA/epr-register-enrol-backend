@@ -26,6 +26,16 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         return (factory, client);
     }
 
+    private async Task<(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Factory, HttpClient Client)> WithTwoOrs()
+    {
+        var (factory, _) = SubmittingFactory(Factory());
+        var client = FrontendClient(factory);
+        var registration = await SeedRegistration(factory);
+        await SeedOrs(factory, Ors(registration.EntityId, "004", "Porto Plastics"));
+        await SeedOrs(factory, Ors(registration.EntityId, "005", "Vienna Recycling"));
+        return (factory, client);
+    }
+
     private static async Task<AccreditationChangeRequest> OnlyDraft(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory) =>
         (
             await factory
@@ -71,6 +81,48 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         await SeedRequests(factory, Request(1, ("004", ChangeItemStatus.Submitted)));
 
         (await client.PostAsync($"{SiteUpdatePath}/4", null, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task StartingASecondUpdate_AddsItToTheSameDraft()
+    {
+        var (factory, client) = await WithTwoOrs();
+        await client.PostAsync($"{SiteUpdatePath}/4", null, Ct);
+
+        (await client.PostAsync($"{SiteUpdatePath}/5", null, Ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await OnlyDraft(factory)).Sites.Select(site => site.OrsId).Should().BeEquivalentTo("004", "005");
+    }
+
+    [Fact]
+    public async Task Removing_OneOfTwoUpdates_KeepsTheDraftWithTheOther()
+    {
+        var (factory, client) = await WithTwoOrs();
+        await client.PostAsync($"{SiteUpdatePath}/4", null, Ct);
+        await client.PostAsync($"{SiteUpdatePath}/5", null, Ct);
+
+        (await client.DeleteAsync($"{SiteUpdatePath}/4", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await OnlyDraft(factory)).Sites.Should().ContainSingle().Which.OrsId.Should().Be("005");
+    }
+
+    [Fact]
+    public async Task PatchingAndRemoving_AnUpdateThatWasNeverStarted_Is404()
+    {
+        var (_, client) = await WithTwoOrs();
+
+        // No draft at all.
+        (await client.PatchAsJsonAsync($"{SiteUpdatePath}/4", new { siteName = "X" }, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+        (await client.DeleteAsync($"{SiteUpdatePath}/4", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // A draft that holds a different ORS's update.
+        await client.PostAsync($"{SiteUpdatePath}/5", null, Ct);
+        (await client.PatchAsJsonAsync($"{SiteUpdatePath}/4", new { siteName = "X" }, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+        (await client.DeleteAsync($"{SiteUpdatePath}/4", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
