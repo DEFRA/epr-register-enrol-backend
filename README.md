@@ -461,6 +461,17 @@ repeatable (OR), combine with `q` and each other (AND), and match current versio
 links to is an empty page. A malformed value is `400 invalid_<name>` (for example
 `invalid_registration_id`), and every refused filter value is logged at Warning with only its length.
 
+The migration's conflicts (RA-823) are one more record type: `GET
+/admin/operator-journey/migration-conflicts` searches `migrationConflicts`, every conflict when there
+is no `q` or `kind`, most recently recorded first. `q` is an ID matched whole and exactly: the
+conflict's `id`, `reExRegistrationId`, `registrationId`, `applicationId` (an application the conflict
+lists or kept the values of) or `orsId`. `kind` is repeatable (OR), with the `MigrationConflictKind`
+names; any other value is `400 invalid_kind`. Each row is the conflict's kind, its ids, ORS id and site
+number, the number of applications concerned (those listed plus the one kept, each once) and when it
+was recorded. A ReEx registration id is sent as stored, which is blank when the Legacy application held
+none. Conflicts are not versioned: `/{id}` reads one as stored, and `/{id}/versions` is `404
+not_versioned`.
+
 The Operator journey record page (RA-754) adds two reads under each record type. For the four
 versioned types, `GET /admin/operator-journey/{type}/{entityId}/versions` lists every version of a
 record, newest first, with the version number, `validFrom`, `validTo`, `status`, whether it is

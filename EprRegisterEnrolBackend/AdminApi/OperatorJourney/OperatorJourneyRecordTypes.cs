@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -8,7 +9,8 @@ namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 
 /// <summary>
 /// RA-753: the five record types of AC02, with the filters the ticket lists for each (AC07). RA-755 adds the exact
-/// id filters that find the records linking back to one, for the Admin UI's Linked records panels.
+/// id filters that find the records linking back to one, for the Admin UI's Linked records panels. RA-823 adds the
+/// migration's conflicts.
 /// </summary>
 public static class OperatorJourneyRecordTypes
 {
@@ -19,6 +21,7 @@ public static class OperatorJourneyRecordTypes
         new RegistrationRecordType(),
         new OrganisationRecordType(),
         new OverseasSiteRecordType(),
+        new MigrationConflictRecordType(),
     ];
 
     // Search field and filter names shared by several types.
@@ -655,4 +658,110 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             )
             .ToList();
     }
+}
+
+/// <summary>
+/// RA-823: the conflicts the Operator journey migration recorded in <c>migrationConflicts</c> (design doc §6.1). One
+/// document per conflict, never versioned, and no organisation to look up: the row is the conflict's own ids. Every
+/// <c>q</c> field is matched whole and exactly (AC02: "every conflict that names that ID"), each by its own index.
+/// </summary>
+internal sealed class MigrationConflictRecordType : OperatorJourneyRecordType<MigrationConflict>
+{
+    private const string ReExRegistrationId = "reExRegistrationId";
+    private const string ApplicationId = "applicationId";
+    private const string OrsId = "orsId";
+    private const string Kind = "kind";
+
+    public override string Path => "migration-conflicts";
+    public override string EndpointName => "SearchOperatorJourneyMigrationConflicts";
+
+    public override IReadOnlyList<string> SearchFields { get; } =
+    [
+        OperatorJourneySearch.IdField,
+        ReExRegistrationId,
+        OperatorJourneyRecordTypes.RegistrationId,
+        ApplicationId,
+        OrsId,
+    ];
+
+    public override IReadOnlyList<SearchFilter> Filters { get; } =
+        [SearchFilter.EnumNames<MigrationConflictKind>(Kind, "invalid_kind")];
+
+    public override string CollectionName => DomainModelCollections.MigrationConflicts;
+
+    // Conflicts are not versioned: every one is searched.
+    protected override FilterDefinition<MigrationConflict> Scope => Filter.Empty;
+
+    // Most recently recorded first (AC04). The conflicts' recordedAt_id index holds this order.
+    protected override SortDefinition<MigrationConflict> Order =>
+        Builders<MigrationConflict>.Sort.Descending(c => c.RecordedAt).Descending(c => c.Id);
+
+    protected override Task<FilterDefinition<MigrationConflict>> MatchAsync(
+        OperatorJourneySearch search,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var filter = Filter.Empty;
+        if (search.Text is { } text)
+        {
+            var matches = new List<FilterDefinition<MigrationConflict>>();
+            AddIdMatch(search, c => c.Id, matches);
+            if (search.Searches(ReExRegistrationId))
+                matches.Add(Filter.Eq(c => c.ReExRegistrationId, text));
+            if (search.Searches(OrsId))
+                matches.Add(Filter.Eq(c => c.OrsId, text));
+            if (ObjectId.TryParse(text, out var id))
+            {
+                if (search.Searches(OperatorJourneyRecordTypes.RegistrationId))
+                    matches.Add(Filter.Eq(c => c.RegistrationId, id));
+
+                // A conflict names an application whether it lists it or kept its values.
+                if (search.Searches(ApplicationId))
+                {
+                    matches.Add(Filter.AnyEq(c => c.ApplicationIds, id));
+                    matches.Add(Filter.Eq(c => c.WinnerApplicationId, id));
+                }
+            }
+
+            filter &= AnyOf(matches);
+        }
+
+        if (search.Values<MigrationConflictKind>(Kind) is { Count: > 0 } kinds)
+            filter &= Filter.In(c => c.Kind, kinds);
+
+        return Task.FromResult(filter);
+    }
+
+    protected override Task<IReadOnlyList<object>> RowsAsync(
+        IReadOnlyList<MigrationConflict> page,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult<IReadOnlyList<object>>(
+            page.Select(conflict =>
+                    (object)
+                        new OperatorJourneyMigrationConflictDto(
+                            conflict.Id.ToString(),
+                            conflict.Kind,
+                            conflict.ReExRegistrationId,
+                            conflict.RegistrationId?.ToString(),
+                            conflict.OrsId,
+                            conflict.SiteNumber,
+                            ApplicationCount(conflict),
+                            conflict.RecordedAt
+                        )
+                )
+                .ToList()
+        );
+
+    /// <summary>
+    /// The applications concerned (AC04): those listed and the one whose values were kept, which a details conflict
+    /// does not list (<see cref="MigrationConflict.ApplicationIds"/>). Each counted once, however it is held.
+    /// </summary>
+    internal static int ApplicationCount(MigrationConflict conflict) =>
+        conflict
+            .ApplicationIds.Concat(conflict.WinnerApplicationId is { } winner ? [winner] : [])
+            .Distinct()
+            .Count();
 }
