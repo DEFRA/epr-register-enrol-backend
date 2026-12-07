@@ -8,9 +8,9 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 
 /// <summary>
-/// RA-753: the five record types of AC02, with the filters the ticket lists for each (AC07). RA-755 adds the exact
-/// id filters that find the records linking back to one, for the Admin UI's Linked records panels. RA-823 adds the
-/// migration's conflicts.
+/// The six Operator journey record types: RA-753's five of AC02, with the filters the ticket lists for each (AC07),
+/// and RA-823's migration conflicts. RA-755 adds the exact id filters that find the records linking back to one, for
+/// the Admin UI's Linked records panels.
 /// </summary>
 public static class OperatorJourneyRecordTypes
 {

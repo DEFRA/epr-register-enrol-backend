@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -25,8 +26,8 @@ namespace EprRegisterEnrolBackend.Test.AdminApi;
 
 // RA-823: the migration conflicts record type of the Operator journey search, and the read of one conflict for the
 // conflict page. Driven the way the admin service calls it (signed, through the real host outside Development) over a
-// real ephemeral Mongo. Every test only reads the seeded world (the one that needs a broken stored conflict inserts and
-// removes its own), so the class shares one host and one database, and its tests run one at a time, so the shared log
+// real ephemeral Mongo. Every test only reads the seeded world (the ones that need a broken stored conflict insert and
+// remove their own), so the class shares one host and one database, and its tests run one at a time, so the shared log
 // can be cleared before each request.
 public class OperatorJourneyMigrationConflictEndpointTests
     : IClassFixture<OperatorJourneyMigrationConflictEndpointTests.Fixture>
@@ -574,6 +575,43 @@ public class OperatorJourneyMigrationConflictEndpointTests
         finally
         {
             await conflicts.DeleteOneAsync(new BsonDocument("_id", broken["_id"]), Ct);
+        }
+    }
+
+    // Only the admin read is strict. The migration and the live dual-write read their own conflicts back too, and an
+    // older stored conflict without a value the admin search requires must never stop them.
+    [Theory]
+    [InlineData("recordedAt")]
+    [InlineData("reExRegistrationId")]
+    public async Task AStoredConflictMissingAValueTheAdminRequires_StillReadsForTheMigration(string element)
+    {
+        var applicationId = ObjectId.GenerateNewId();
+        var older = new BsonDocument
+        {
+            { "_id", ObjectId.GenerateNewId() },
+            { "kind", "SeededDetailsDiffer" },
+            { "reExRegistrationId", "R25ER5009999998PL" },
+            { "applicationIds", new BsonArray { applicationId } },
+            { "recordedAt", new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+        };
+        older.Remove(element);
+        var conflicts = _fixture.Mongo.GetCollection<BsonDocument>(DomainModelCollections.MigrationConflicts);
+        await conflicts.InsertOneAsync(older, cancellationToken: Ct);
+        try
+        {
+            var persistence = new MigrationConflictPersistence(_fixture.Mongo, NullLoggerFactory.Instance);
+            using var session = await _fixture.Mongo.GetClient().StartSessionAsync(cancellationToken: Ct);
+
+            (await persistence.ExistsAsync(MigrationConflictKind.SeededDetailsDiffer, applicationId, session, Ct))
+                .Should()
+                .BeTrue();
+            (await persistence.KindsForApplicationAsync(applicationId, session, Ct))
+                .Should()
+                .Equal(MigrationConflictKind.SeededDetailsDiffer);
+        }
+        finally
+        {
+            await conflicts.DeleteOneAsync(new BsonDocument("_id", older["_id"]), Ct);
         }
     }
 
