@@ -162,8 +162,14 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         };
 
     // The new ORS as submitted: numbered at submission, keyed in its draft by a negative site id, and duly made.
-    private async Task SubmittedNewSiteAsync(string orsId = NewOrsId)
+    // RA-667: approvedOn makes it a New approved ORS: selected on that accreditation, with the accreditation answers
+    // and BES evidence, and charged.
+    private async Task SubmittedNewSiteAsync(
+        string orsId = NewOrsId,
+        AccreditationApplicationModel? approvedOn = null
+    )
     {
+        var approved = approvedOn is not null;
         var inserted = await Requests.InsertAsync(
             new AccreditationChangeRequest
             {
@@ -183,8 +189,10 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                         SiteId = -1,
                         OrsId = orsId,
                         SiteName = "Lisbon Plastics",
-                        Selected = false,
-                        ChargePence = 0,
+                        Selected = approved,
+                        AccreditationApplicationId = approvedOn?.Id.ToString(),
+                        ChargePence = approved ? 32800 : 0,
+                        BesEvidence = approved ? NewApprovedOrsBesEvidence() : null,
                         Status = ChangeItemStatus.DulyMade,
                         CaseManagementWorkItemId = _workItemId,
                         CaseManagementStatusUpdatedAt = Watermark,
@@ -200,6 +208,9 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                             ContactEmail = "ana@example.com",
                             ContactPhone = "+351 2",
                             OperationCodes = ["R3"],
+                            BaselCodes = approved ? ["B3011", "A3210"] : null,
+                            RejectedLoadsArrangements = approved ? "Shipped back to the UK." : null,
+                            ConditionsOfExport = approved ? true : null,
                         },
                     },
                 ],
@@ -208,6 +219,26 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         );
         Assert.True(inserted);
     }
+
+    private static BesEvidenceModel NewApprovedOrsBesEvidence() =>
+        new()
+        {
+            DoYouWantToUploadMoreEvidence = false,
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel
+                {
+                    FileId = "bes-1",
+                    Filename = "bes-1.pdf",
+                    ContentType = "application/pdf",
+                    ScanStatus = "Clean",
+                    BesEvidenceValidFromDate = "2026-01-01",
+                    BesEvidenceExpiryDate = "2027-01-01",
+                    S3Key = "bes/bes-1",
+                    S3Bucket = "bes-bucket",
+                },
+            ],
+        };
 
     private Task<HttpResponseMessage> PushAsync(
         string toStateId,
@@ -496,5 +527,112 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         var ors = Assert.Single(await OrssAsync("002"));
         Assert.Null(ors.FirstApprovedAt);
         Assert.Equal(["001", "002"], (await LegacySitesAsync(application)).Select(s => s.OrsId));
+    }
+
+    // --- RA-667: a New approved ORS (selected) ---------------------------------------------------------------------
+
+    // The regulator's Valid from date: earlier than the submission, as an in-year approval may be.
+    private static readonly DateOnly EnteredValidFrom = new(2026, 3, 2);
+    private static readonly DateTime ApprovedFrom = new(2026, 3, 2, 0, 0, 0, DateTimeKind.Utc);
+
+    private async Task<AccreditationEntity> AccreditationEntityAsync(AccreditationApplicationModel application) =>
+        (
+            await Stores.Accreditations.Versions.FindCurrentAsync(
+                Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, application.Id),
+                cancellationToken: Ct
+            )
+        )!;
+
+    // AC: the grant registers the ORS and approves it on the accreditation, from the regulator's Valid from date with no
+    // Valid to, with the accreditation answers and BES evidence, in legacy and the model alike.
+    [Fact]
+    public async Task Approved_NewApprovedOrs_RegistersAndApprovesItOnTheAccreditationFromTheEnteredDate()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application);
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await ItemAsync();
+        Assert.Equal(ChangeItemStatus.Approved, item.Status);
+        Assert.Equal(ApprovedFrom, item.ValidFrom);
+
+        var site = (await LegacySitesAsync(application)).Single(s => s.OrsId == NewOrsId);
+        Assert.Equal(3, site.SiteId);
+        Assert.True(site.Selected);
+        Assert.False(site.IsNewSite);
+        Assert.Equal(SiteApprovalDate.Format(ApprovedFrom), site.ValidFrom);
+        Assert.Null(site.ValidTo);
+        Assert.Equal("B3011", site.Code1);
+        Assert.Equal("A3210", site.Code2);
+        Assert.Null(site.Code3);
+        Assert.Equal("Shipped back to the UK.", site.RepatriatedLoads);
+        Assert.True(site.ConditionsOfExport);
+        Assert.Equal(["bes-1"], site.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId));
+
+        var ors = Assert.Single(await OrssAsync(NewOrsId));
+        Assert.Equal(OverseasSiteStatus.Active, ors.Status);
+        Assert.Equal("Lisbon Plastics", ors.SiteName);
+        Assert.Equal(["B3011", "A3210"], ors.BaselOecdCodes);
+        Assert.Equal("Shipped back to the UK.", ors.RepatriatedLoads);
+        Assert.True(ors.ConditionsOfExport);
+        Assert.Equal(ApprovedFrom, ors.FirstApprovedAt);
+
+        var entry = (await AccreditationEntityAsync(application)).AccreditationOverseasSites.Single(e =>
+            e.OverseasSiteId == ors.EntityId
+        );
+        Assert.Equal(ApprovedFrom, entry.AccreditedFrom);
+        Assert.Equal("bes-1", Assert.Single(entry.BesEvidence).FileId);
+        var applicationEntry = (
+            await Stores.Applications.Versions.FindCurrentAsync(
+                Builders<ApplicationEntity>.Filter.Eq(a => a.EntityId, application.Id!.Value),
+                cancellationToken: Ct
+            )
+        )!
+            .AsAccreditation()
+            .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
+        Assert.True(applicationEntry.Selected);
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // Case Management's confirm-contact retry: accepted, and nothing is written twice.
+    [Fact]
+    public async Task Approved_NewApprovedOrs_Retried_IsIdempotent()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom)).StatusCode
+        );
+        var granted = Assert.Single(await OrssAsync(NewOrsId));
+        var accreditation = await AccreditationEntityAsync(application);
+
+        var retried = await PushAsync("approved", Watermark.AddMinutes(10), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.Equal(granted.Version, Assert.Single(await OrssAsync(NewOrsId)).Version);
+        Assert.Equal(accreditation.Version, (await AccreditationEntityAsync(application)).Version);
+        Assert.Single(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
+    }
+
+    // AC: a refusal adds nothing, neither the registration nor the accreditation.
+    [Fact]
+    public async Task Rejected_NewApprovedOrs_AddsNothing()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application);
+
+        var response = await PushAsync("rejected", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ChangeItemStatus.Rejected, (await ItemAsync()).Status);
+        Assert.Empty(await OrssAsync(NewOrsId));
+        Assert.DoesNotContain(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
+        Assert.DoesNotContain(
+            (await AccreditationEntityAsync(application)).AccreditationOverseasSites,
+            e => e.OrsId == NewOrsId
+        );
     }
 }
