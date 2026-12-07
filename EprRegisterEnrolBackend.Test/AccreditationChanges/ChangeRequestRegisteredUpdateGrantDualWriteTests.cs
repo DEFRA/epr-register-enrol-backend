@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
@@ -22,7 +23,7 @@ namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
 /// <summary>
 /// RA-683: Case Management's approval of an update to a registered ORS, over HTTP with dual-write on. The ORS gets a new
-/// version with the changed details, valid from the approval date; it stays Active, registered and not selected; its
+/// version with the changed details, valid from when it is recorded; it stays Active, registered and not selected; its
 /// first approved date is kept. On an accredited operator's registration the unselected site on the current
 /// accreditation changes too. A replayed approval writes nothing more.
 /// </summary>
@@ -42,6 +43,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
     private readonly Guid _workItemId = Guid.NewGuid();
+    private readonly LegacyWrites _legacyWrites = new();
 
     public ChangeRequestRegisteredUpdateGrantDualWriteTests(MongoIntegrationFixture fixture)
     {
@@ -63,6 +65,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
                 {
                     services.AddSingleton(caseWorking);
                     services.AddSingleton(reEx);
+                    _legacyWrites.Wrap(services);
                 })
         );
         _client = _factory.CreateClient();
@@ -81,7 +84,9 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
 
     private OverseasSiteVersionStore OverseasSites => _factory.Services.GetRequiredService<OverseasSiteVersionStore>();
 
-    private async Task<RegistrationEntity> RegistrationWithOrsAsync()
+    private async Task<RegistrationEntity> RegistrationWithOrsAsync(
+        OverseasSiteStatus status = OverseasSiteStatus.Active
+    )
     {
         var registration = await _factory
             .Services.GetRequiredService<RegistrationVersionStore>()
@@ -111,7 +116,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
             Coordinates = "41.1579, -8.6291",
             Contact = new ContactPerson { FullName = "Rui Costa", Email = "rui@example.com", Phone = "+351 1" },
             OperationCodes = ["R3"],
-            Status = OverseasSiteStatus.Active,
+            Status = status,
         };
         ors.RecordFirstApproval(FirstApproved, FirstApprovalSource.RegisteredByChangeRequest);
         await OverseasSites.Versions.InsertAsync(
@@ -122,7 +127,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
         return registration;
     }
 
-    private async Task<AccreditationApplicationModel> AccreditationAsync()
+    private async Task<AccreditationApplicationModel> AccreditationAsync(bool selected = false)
     {
         var created = (
             await Applications.CreateAsync(
@@ -158,7 +163,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
                                 ContactPhone = "+351 1",
                                 OperationCodes = ["R3"],
                                 ValidFrom = "2026-01-01T00:00:00.000Z",
-                                Selected = false,
+                                Selected = selected,
                             },
                         ],
                     },
@@ -173,7 +178,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
     }
 
     // The update as submitted: no accreditation on the item or the request, the ORS renamed and moved to Spain.
-    private async Task SubmittedUpdateAsync()
+    private async Task SubmittedUpdateAsync(Action<AccreditationChangeRequest>? alter = null)
     {
         var before = new OverseasSiteDetails
         {
@@ -187,8 +192,7 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
             ContactPhone = "+351 1",
             OperationCodes = ["R3"],
         };
-        var inserted = await Requests.InsertAsync(
-            new AccreditationChangeRequest
+        var request = new AccreditationChangeRequest
             {
                 OrganisationId = OrganisationId,
                 RegistrationId = ReExRegistrationId,
@@ -221,10 +225,9 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
                         },
                     },
                 ],
-            },
-            Ct
-        );
-        Assert.True(inserted);
+            };
+        alter?.Invoke(request);
+        Assert.True(await Requests.InsertAsync(request, Ct));
     }
 
     private Task<HttpResponseMessage> ApproveAsync(DateTime occurredAt) =>
@@ -246,10 +249,12 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
         OverseasSites.Versions.GetVersionsAsync(entityId, cancellationToken: Ct);
 
     [Fact]
-    public async Task Approved_WritesANewOrsVersionFromTheApprovalDate_AndKeepsItRegistered()
+    public async Task Approved_WritesANewOrsVersionWhenRecorded_AndKeepsItRegistered()
     {
         var registration = await RegistrationWithOrsAsync();
         await SubmittedUpdateAsync();
+
+        var approving = DateTime.UtcNow.AddSeconds(-1);
 
         var response = await ApproveAsync(Watermark.AddMinutes(5));
 
@@ -268,8 +273,110 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
         var versions = await VersionsAsync(current.EntityId);
         Assert.Equal(2, versions.Count);
         Assert.Equal("Porto Plastics", versions[0].SiteName);
-        Assert.Equal(ValidFrom, versions[1].ValidFrom);
-        Assert.Equal(ValidFrom, versions[0].ValidTo);
+        // Recorded time, not the approval date, which the item keeps.
+        Assert.InRange(versions[1].ValidFrom, approving, DateTime.UtcNow.AddSeconds(1));
+        Assert.Equal(versions[1].ValidFrom, versions[0].ValidTo);
+        Assert.Equal(ValidFrom, (await ItemAsync()).ValidFrom);
+    }
+
+    private async Task<ChangeRequestSite> ItemAsync() =>
+        (await Requests.ListForRegistrationAsync(OrganisationId, ReExRegistrationId, MaterialType.Plastic, Ct))
+            .Single()
+            .Sites.Single();
+
+    private async Task AssertNothingWrittenAsync(RegistrationEntity registration)
+    {
+        var ors = Assert.Single(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct));
+        Assert.Equal("Porto Plastics", ors.SiteName);
+        Assert.Single(await VersionsAsync(ors.EntityId));
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+    }
+
+    [Theory]
+    [InlineData("SubmittedAt")]
+    [InlineData("OrsId")]
+    [InlineData("RegistrationId")]
+    public async Task Approved_OfARequestMissingWhatTheGrantNeeds_IsRefused(string missing)
+    {
+        var registration = await RegistrationWithOrsAsync();
+        await SubmittedUpdateAsync(request =>
+        {
+            if (missing == "SubmittedAt")
+                request.SubmittedAt = null;
+            if (missing == "OrsId")
+                request.Sites[0].OrsId = null;
+            if (missing == "RegistrationId")
+                request.RegistrationId = null;
+        });
+
+        var response = await ApproveAsync(Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var ors = Assert.Single(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct));
+        Assert.Single(await VersionsAsync(ors.EntityId));
+    }
+
+    [Fact]
+    public async Task Approved_WhenTheOrsIsNotActive_IsRefused()
+    {
+        var registration = await RegistrationWithOrsAsync(OverseasSiteStatus.Discarded);
+        await SubmittedUpdateAsync();
+
+        var response = await ApproveAsync(Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Empty(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct));
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Approved_WhenTheAccreditationSiteIsNowSelected_IsRefused()
+    {
+        var registration = await RegistrationWithOrsAsync();
+        await AccreditationAsync(selected: true);
+        await SubmittedUpdateAsync();
+        var ors = Assert.Single(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct));
+        var versions = (await VersionsAsync(ors.EntityId)).Count;
+
+        var response = await ApproveAsync(Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(versions, (await VersionsAsync(ors.EntityId)).Count);
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Approved_WhenTheAccreditationWriteConflicts_WritesNothing()
+    {
+        var registration = await RegistrationWithOrsAsync();
+        await AccreditationAsync();
+        await SubmittedUpdateAsync();
+        var ors = Assert.Single(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct));
+        var versions = (await VersionsAsync(ors.EntityId)).Count;
+        _legacyWrites.Conflict = true;
+
+        var response = await ApproveAsync(Watermark.AddMinutes(5));
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.Equal(versions, (await VersionsAsync(ors.EntityId)).Count);
+        Assert.Equal(ChangeItemStatus.DulyMade, (await ItemAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Approved_WithNoProposedRecyclingOperations_FailsAndKeepsTheOrss()
+    {
+        var registration = await RegistrationWithOrsAsync();
+        await SubmittedUpdateAsync(request =>
+            request.Sites[0].Proposed = request.Sites[0].Proposed! with { OperationCodes = null }
+        );
+
+        // The in-memory server hands an unhandled exception back to the caller.
+        var failure = await Record.ExceptionAsync(async () =>
+            (await ApproveAsync(Watermark.AddMinutes(5))).EnsureSuccessStatusCode()
+        );
+
+        Assert.NotNull(failure);
+        await AssertNothingWrittenAsync(registration);
     }
 
     [Fact]
@@ -314,5 +421,42 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
             "Madrid Plastics",
             Assert.Single(await OverseasSites.FindActiveByRegistrationAsync(registration.EntityId, Ct)).SiteName
         );
+    }
+
+    // The legacy store, with writes that can be made to lose the optimistic-concurrency race.
+    internal sealed class LegacyWrites
+    {
+        public bool Conflict { get; set; }
+
+        public void Wrap(IServiceCollection services)
+        {
+            var real = services.Last(d => d.ServiceType == typeof(IAccreditationApplicationPersistence));
+            services.Remove(real);
+            services.AddSingleton(provider =>
+            {
+                var inner = (IAccreditationApplicationPersistence)(
+                    real.ImplementationInstance
+                    ?? real.ImplementationFactory?.Invoke(provider)
+                    ?? ActivatorUtilities.CreateInstance(provider, real.ImplementationType!)
+                );
+                var proxy = DispatchProxy.Create<IAccreditationApplicationPersistence, Proxy>();
+                ((Proxy)(object)proxy).Setup(inner, this);
+                return proxy;
+            });
+        }
+
+        public class Proxy : DispatchProxy
+        {
+            private IAccreditationApplicationPersistence _inner = null!;
+            private LegacyWrites _writes = null!;
+
+            public void Setup(IAccreditationApplicationPersistence inner, LegacyWrites writes) =>
+                (_inner, _writes) = (inner, writes);
+
+            protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+                _writes.Conflict && method!.Name == nameof(IAccreditationApplicationPersistence.UpdateAsync)
+                    ? Task.FromResult<AccreditationApplicationModel?>(null)
+                    : method!.Invoke(_inner, args);
+        }
     }
 }

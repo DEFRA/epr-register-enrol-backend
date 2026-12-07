@@ -61,8 +61,7 @@ public class VersionedMongoRepository<T>(
         long expectedVersion,
         ChangeInfo change,
         IClientSessionHandle? session = null,
-        CancellationToken cancellationToken = default,
-        DateTime? validFrom = null
+        CancellationToken cancellationToken = default
     )
     {
         if (session is not null)
@@ -79,8 +78,7 @@ public class VersionedMongoRepository<T>(
                 entity,
                 expectedVersion,
                 change,
-                cancellationToken,
-                validFrom
+                cancellationToken
             );
         }
 
@@ -88,7 +86,7 @@ public class VersionedMongoRepository<T>(
         // The driver re-runs the callback on a TransientTransactionError, which is what turns two racing
         // writers into one winner plus one VersionConflictException on the re-read.
         return await own.WithTransactionAsync(
-            (s, token) => UpdateCoreAsync(s, entity, expectedVersion, change, token, validFrom),
+            (s, token) => UpdateCoreAsync(s, entity, expectedVersion, change, token),
             DomainModelTransactions.Options,
             cancellationToken
         );
@@ -174,8 +172,7 @@ public class VersionedMongoRepository<T>(
         T entity,
         long expectedVersion,
         ChangeInfo change,
-        CancellationToken cancellationToken,
-        DateTime? validFrom = null
+        CancellationToken cancellationToken
     )
     {
         var old =
@@ -195,9 +192,7 @@ public class VersionedMongoRepository<T>(
 
         // Monotonic per entity: BSON dates are millisecond precision, so two writes in one millisecond
         // would otherwise leave a zero-length period.
-        // RA-683: a change can take effect from a given date (a granted change request's approval date); never before the
-        // version it replaces began.
-        var now = validFrom is { } at ? At(at) : Now();
+        var now = Now();
         var earliest = old.ValidFrom.AddMilliseconds(1);
         if (now < earliest)
         {
@@ -305,12 +300,6 @@ public class VersionedMongoRepository<T>(
         copy.IsCurrent = true;
         copy.LastChange = change;
         return copy;
-    }
-
-    private static DateTime At(DateTime instant)
-    {
-        var utc = instant.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(instant, DateTimeKind.Utc) : instant.ToUniversalTime();
-        return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
     }
 
     private DateTime Now()

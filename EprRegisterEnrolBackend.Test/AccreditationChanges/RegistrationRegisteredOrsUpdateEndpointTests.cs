@@ -126,6 +126,23 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     }
 
     [Fact]
+    public async Task Patching_AnUpdateThatHoldsNoDetails_FailsAndWritesNothing()
+    {
+        var (factory, client) = await WithOrs();
+        await client.PostAsync($"{SiteUpdatePath}/4", null, Ct);
+        var draft = await OnlyDraft(factory);
+        draft.Sites[0].Previous = null;
+        draft.Sites[0].Proposed = null;
+        (await factory.Services.GetRequiredService<IChangeRequestPersistence>().UpdateAsync(draft, Ct)).Should().BeTrue();
+
+        var response = await client.PatchAsJsonAsync($"{SiteUpdatePath}/4", new { siteName = "X" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await OnlyDraft(factory)).Sites[0].Proposed.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Patching_ChangesAnyField_IncludingCountryCoordinatesAndOperations()
     {
         var (factory, client) = await WithOrs();

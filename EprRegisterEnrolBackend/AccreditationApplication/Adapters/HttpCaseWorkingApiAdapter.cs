@@ -123,7 +123,7 @@ public class HttpCaseWorkingApiAdapter(
         {
             TypeId = SubmissionTypeId(changeRequest),
             Source = "operator-fe",
-            Payload = BuildChangeRequestPayload(changeRequest, applicant, sites),
+            Payload = BuildCheckedChangeRequestPayload(changeRequest, applicant, sites),
         };
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -265,6 +265,28 @@ public class HttpCaseWorkingApiAdapter(
     /// </summary>
     internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
         ChangeRequestRules.SitesChangeType(changeRequest.Sites);
+
+    // RA-683: a registered ORS update with no previous details is a broken draft; sending blanks in their place would
+    // show Case Management every detail as changed.
+    private object BuildCheckedChangeRequestPayload(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestApplicant applicant,
+        IReadOnlyList<ChangeRequestSite> sites
+    )
+    {
+        if (sites.FirstOrDefault(s => s.IsRegisteredUpdate && s.Previous is null) is { } broken)
+        {
+            logger.LogError(
+                "Registered ORS update has no previous details. ChangeRequestId={ChangeRequestId} ItemId={ItemId}",
+                changeRequest.RequestId,
+                broken.ItemId
+            );
+            throw new InvalidOperationException(
+                $"Change request {changeRequest.RequestId} item {broken.ItemId} has no previous details."
+            );
+        }
+        return BuildChangeRequestPayload(changeRequest, applicant, sites);
+    }
 
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
@@ -409,7 +431,9 @@ public class HttpCaseWorkingApiAdapter(
     // proposed details. It is not selected, has no interim site changes or BES evidence and costs nothing.
     private static CaseManagementSite RegisteredUpdateForCaseManagement(ChangeRequestSite site)
     {
-        var before = site.Previous ?? new OverseasSiteDetails();
+        var before =
+            site.Previous
+            ?? throw new InvalidOperationException($"Registered ORS update item {site.ItemId} has no previous details.");
         return new CaseManagementSite
         {
             TypeId = site.ChangeType,

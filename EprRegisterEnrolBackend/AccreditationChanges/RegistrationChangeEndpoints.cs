@@ -548,6 +548,26 @@ public static class RegistrationChangeEndpoints
         return item is null ? (Results.NotFound(), null, null) : (null, loaded, item);
     }
 
+    // RA-683: both are set when the update starts, so with neither there is nothing to apply the change to.
+    private static IResult BrokenSiteUpdate(
+        ILoggerFactory loggerFactory,
+        AccreditationChangeRequest draft,
+        ChangeRequestSite item
+    )
+    {
+        loggerFactory
+            .CreateLogger(nameof(RegistrationChangeEndpoints))
+            .LogError(
+                "Registered ORS update has no stored details. ChangeRequestId={ChangeRequestId} ItemId={ItemId}",
+                draft.RequestId,
+                item.ItemId
+            );
+        return Results.Problem(
+            "This overseas site update can't be changed. Remove it and start it again.",
+            statusCode: StatusCodes.Status500InternalServerError
+        );
+    }
+
     private static async Task<IResult> PatchSiteUpdate(
         [AsParameters] RegistrationRouteKeys route,
         int siteId,
@@ -568,10 +588,9 @@ public static class RegistrationChangeEndpoints
         if (draft.IsFixed(item!))
             return Results.Conflict(ItemFixedMessage);
 
-        item!.Proposed = UpdateOverseasSiteRules.ApplyRegisteredDetails(
-            item.Proposed ?? item.Previous ?? new OverseasSiteDetails(),
-            body
-        );
+        if ((item!.Proposed ?? item.Previous) is not { } current)
+            return BrokenSiteUpdate(registrations.LoggerFactory, draft, item);
+        item.Proposed = UpdateOverseasSiteRules.ApplyRegisteredDetails(current, body);
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));

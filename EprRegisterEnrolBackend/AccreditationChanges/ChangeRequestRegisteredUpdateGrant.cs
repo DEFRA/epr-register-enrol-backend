@@ -11,7 +11,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-683: grants an update of a registered ORS's details. The details the operator changed are written to the ORS as a
-/// new version of it, valid from the approval date Case Management sent, and, when the registration has a current-year
+/// new version of it, valid from when it is recorded (design A6: nothing is back-dated), and, when the registration has a current-year
 /// Approved accreditation application, onto the ORS's unselected site on it, which the unit of work's sync links to
 /// that ORS. The ORS stays registered: it is never selected, and its status and first approved date are not touched.
 /// It runs in the dual-write unit of work with the item's own write, so they commit or roll back together.
@@ -24,7 +24,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 internal static class ChangeRequestRegisteredUpdateGrant
 {
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
-    /// <exception cref="InvalidOperationException">The domain model lacks the registration.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The domain model lacks the registration, or the stored item would remove every recycling operation.
+    /// </exception>
     public static async Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
@@ -42,7 +44,23 @@ internal static class ChangeRequestRegisteredUpdateGrant
         )
             return Results.Conflict("The change request has no submission date, ORS id or registration to grant it on.");
 
-        var validFrom = decision.ValidFrom;
+        // Only a broken stored item grants no recycling operations; writing none would wipe the ORS's.
+        var probe = new OverseasSiteDetails { OperationCodes = [] };
+        if (UpdateOverseasSiteRules.GrantedDetails(probe, item).OperationCodes is null)
+        {
+            services
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger(nameof(ChangeRequestRegisteredUpdateGrant))
+                .LogError(
+                    "Registered ORS update has no recycling operations to grant. ChangeRequestId={ChangeRequestId} ItemId={ItemId}",
+                    changeRequest.RequestId,
+                    item.ItemId
+                );
+            throw new InvalidOperationException(
+                $"Change request {changeRequest.RequestId} item {item.ItemId} has no recycling operations to grant."
+            );
+        }
+
         // Without dual-write there is no session and no model to write, as for every other write path.
         ChangeRequestNewSiteGrant.ModelGrant? model = null;
         if (session is not null)
@@ -62,7 +80,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
             applications,
             services.GetRequiredService<IConfiguration>(),
             changeRequest,
-            validFrom,
+            decision.ValidFrom,
             session
         );
         var legacy = accreditation?.OverseasSites?.Sites.Find(s => s.OrsId == item.OrsId);
@@ -90,8 +108,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
                         ors.Version,
                         ChangeInfo.Of(ChangeReason.ChangeRequestGranted, orsId: ors.OrsId),
                         session,
-                        cancellationToken,
-                        validFrom
+                        cancellationToken
                     );
             }
         }
@@ -136,7 +153,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
         ors.Contact.FullName = details.ContactName;
         ors.Contact.Email = details.ContactEmail;
         ors.Contact.Phone = details.ContactPhone;
-        ors.OperationCodes = [.. details.OperationCodes ?? []];
+        ors.OperationCodes = [.. details.OperationCodes!];
     }
 
     // The unselected legacy site as the new ORS grant writes it: the details, with the address as one line.
@@ -156,6 +173,6 @@ internal static class ChangeRequestRegisteredUpdateGrant
         site.ContactName = details.ContactName;
         site.ContactEmail = details.ContactEmail;
         site.ContactPhone = details.ContactPhone;
-        site.OperationCodes = [.. details.OperationCodes ?? []];
+        site.OperationCodes = [.. details.OperationCodes!];
     }
 }

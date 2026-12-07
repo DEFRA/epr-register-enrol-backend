@@ -55,7 +55,7 @@ public static class RegisteredSiteMapper
             IsEu = ors.IsEu,
             IsOecd = ors.IsOecd,
             // RA-659: when it is registered from: ReEx's date, or the grant date of a new ORS added in year.
-            ValidFrom = ors.LegacyValidFrom() ?? SiteApprovalDate.Format(ors.FirstApprovedAt),
+            ValidFrom = ors.LegacyValidFrom(),
             Selected = false,
             IsNewSite = false,
             InterimSites = ors
