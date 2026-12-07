@@ -36,6 +36,10 @@ public static class RegistrationChangeEndpoints
         registration.MapPost("requests/current/new-sites", AddNewSite);
         registration.MapPatch("requests/current/new-sites/{itemId:guid}", PatchNewSite);
         registration.MapDelete("requests/current/new-sites/{itemId:guid}", RemoveNewSite);
+        // RA-683: a registered ORS's details changed, by the ORS's id.
+        registration.MapPost("requests/current/site-updates/{siteId:int}", AddSiteUpdate);
+        registration.MapPatch("requests/current/site-updates/{siteId:int}", PatchSiteUpdate);
+        registration.MapDelete("requests/current/site-updates/{siteId:int}", RemoveSiteUpdate);
     }
 
     internal sealed record RegistrationServices(
@@ -416,6 +420,203 @@ public static class RegistrationChangeEndpoints
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         // RA-659: emptied but kept for its retired ORS ids, it reads as no draft, as if it had been deleted.
+        return draft.IsEmpty ? Results.NoContent() : Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    // RA-683: the draft with the update in it, started if there was none; null when another edit got there first.
+    private static async Task<AccreditationChangeRequest?> SaveStartedUpdateAsync(
+        AccreditationChangeRequest? draft,
+        ChangeRequestSite item,
+        RegistrationRouteKeys route,
+        MaterialType material,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        if (draft is not null)
+        {
+            draft.Sites.Add(item);
+            return await services.Requests.UpdateAsync(draft, services.CancellationToken) ? draft : null;
+        }
+        draft = new AccreditationChangeRequest
+        {
+            OrganisationId = route.OrganisationId,
+            RegistrationId = route.RegistrationId,
+            MaterialType = material,
+            Year = registrations.Clock.GetUtcNow().Year,
+            Sites = [item],
+        };
+        return await services.Requests.InsertAsync(draft, services.CancellationToken) ? draft : null;
+    }
+
+    // RA-683: a registered ORS's update, unchanged so far. Never sent, so Case Management can't hold it, whatever the
+    // draft's earlier attempts left.
+    private static ChangeRequestSite RegisteredUpdateItem(OverseasSiteModel site)
+    {
+        var details = OverseasSiteDetails.FromRegistered(site);
+        return new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            SiteId = site.SiteId,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            Previous = details,
+            Proposed = details,
+            Selected = false,
+            CaseManagementMayHold = false,
+        };
+    }
+
+    // RA-683: starts a change to a registered ORS's details on the registration's draft (starting the draft if there is
+    // none). Free, not on any accreditation, and never selected. Starting it again returns the draft as it is.
+    private static async Task<IResult> AddSiteUpdate(
+        [AsParameters] RegistrationRouteKeys route,
+        int siteId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (organisationId, registrationId, materialType) = route;
+        var (error, held) = await LoadRegistrationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            registrations,
+            services.CancellationToken
+        );
+        if (error is not null)
+            return error;
+        var registration = held!.Registration;
+        if (registration.WasteProcessingType != WasteProcessingKind.Exporter)
+            return Results.Conflict("Overseas sites can only be changed on an exporter registration.");
+
+        var sites = await RegistrationSitesAsync(registration, registrations, services.CancellationToken);
+        var site = sites.Find(s => s.SiteId == siteId);
+        if (site is null)
+            return Results.NotFound();
+        if (ChangeRequestRules.IsWithdrawn(site))
+            return Results.Conflict("A withdrawn overseas site's details can't be changed.");
+
+        var requests = await services.Requests.ListForRegistrationAsync(
+            organisationId,
+            registrationId,
+            registration.Material,
+            services.CancellationToken
+        );
+        if (HeldElsewhere(site, requests) is { } heldElsewhere)
+            return heldElsewhere;
+
+        var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
+        if (draft?.Sites.Find(s => ChangeRequestRules.IsForSite(s, site)) is { } inDraft)
+        {
+            if (!inDraft.IsRegisteredUpdate)
+                return Results.Conflict("This overseas site is already in the draft change request with a different change.");
+            var (viewError, existing) = await DraftViewAsync(organisationId, held, draft, registrations, services);
+            return viewError ?? Results.Ok(existing);
+        }
+        if (draft is not null && draft.Sites.Exists(draft.IsFixed))
+            return Results.Conflict(SitesFixedMessage);
+
+        var item = RegisteredUpdateItem(site);
+
+        draft = await SaveStartedUpdateAsync(draft, item, route, registration.Material, registrations, services);
+        if (draft is null)
+            return Results.Conflict(ConcurrentEditMessage);
+
+        var (error2, view) = await DraftViewAsync(organisationId, held, draft, registrations, services);
+        return error2 ?? Results.Created(string.Empty, view);
+    }
+
+    // RA-683: the draft's registered ORS update for this ORS, or why it can't be changed.
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadSiteUpdateAsync(
+        RegistrationRouteKeys route,
+        int siteId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, loaded) = await LoadRegistrationDraftAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return (error, null, null);
+        var item = loaded!.Draft.Sites.Find(s => s.SiteId == siteId && s.IsRegisteredUpdate);
+        return item is null ? (Results.NotFound(), null, null) : (null, loaded, item);
+    }
+
+    // RA-683: both are set when the update starts, so with neither there is nothing to apply the change to.
+    private static IResult BrokenSiteUpdate(
+        ILoggerFactory loggerFactory,
+        AccreditationChangeRequest draft,
+        ChangeRequestSite item
+    )
+    {
+        loggerFactory
+            .CreateLogger(nameof(RegistrationChangeEndpoints))
+            .LogError(
+                "Registered ORS update has no stored details. ChangeRequestId={ChangeRequestId} ItemId={ItemId}",
+                draft.RequestId,
+                item.ItemId
+            );
+        return Results.Problem(
+            "This overseas site update can't be changed. Remove it and start it again.",
+            statusCode: StatusCodes.Status500InternalServerError
+        );
+    }
+
+    private static async Task<IResult> PatchSiteUpdate(
+        [AsParameters] RegistrationRouteKeys route,
+        int siteId,
+        NewOverseasSiteRequest body,
+        IValidator<NewOverseasSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+
+        var (error, loaded, item) = await LoadSiteUpdateAsync(route, siteId, registrations, services);
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+
+        if ((item!.Proposed ?? item.Previous) is not { } current)
+            return BrokenSiteUpdate(registrations.LoggerFactory, draft, item);
+        item.Proposed = UpdateOverseasSiteRules.ApplyRegisteredDetails(current, body);
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    private static async Task<IResult> RemoveSiteUpdate(
+        [AsParameters] RegistrationRouteKeys route,
+        int siteId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadSiteUpdateAsync(route, siteId, registrations, services);
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(SitesFixedMessage);
+
+        if (draft.RemoveSite(item!))
+            return await services.Requests.DeleteDraftAsync(draft, services.CancellationToken)
+                ? Results.NoContent()
+                : Results.Conflict(ConcurrentEditMessage);
+        draft.ReleaseAccreditationIfUnused();
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
         return draft.IsEmpty ? Results.NoContent() : Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
     }
 

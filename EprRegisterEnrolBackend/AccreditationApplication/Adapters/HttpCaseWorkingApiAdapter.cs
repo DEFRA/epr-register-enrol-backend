@@ -123,7 +123,7 @@ public class HttpCaseWorkingApiAdapter(
         {
             TypeId = SubmissionTypeId(changeRequest),
             Source = "operator-fe",
-            Payload = BuildChangeRequestPayload(changeRequest, applicant, sites),
+            Payload = BuildCheckedChangeRequestPayload(changeRequest, applicant, sites),
         };
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -266,6 +266,28 @@ public class HttpCaseWorkingApiAdapter(
     internal static string SubmissionTypeId(AccreditationChangeRequest changeRequest) =>
         ChangeRequestRules.SitesChangeType(changeRequest.Sites);
 
+    // RA-683: a registered ORS update with no previous details is a broken draft; sending blanks in their place would
+    // show Case Management every detail as changed.
+    private object BuildCheckedChangeRequestPayload(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestApplicant applicant,
+        IReadOnlyList<ChangeRequestSite> sites
+    )
+    {
+        if (sites.FirstOrDefault(s => s.IsRegisteredUpdate && s.Previous is null) is { } broken)
+        {
+            logger.LogError(
+                "Registered ORS update has no previous details. ChangeRequestId={ChangeRequestId} ItemId={ItemId}",
+                changeRequest.RequestId,
+                broken.ItemId
+            );
+            throw new InvalidOperationException(
+                $"Change request {changeRequest.RequestId} item {broken.ItemId} has no previous details."
+            );
+        }
+        return BuildChangeRequestPayload(changeRequest, applicant, sites);
+    }
+
     // RA-767: the whole request as one submission. ManagementBe sets its size and replays it on operatorRequestId.
     // RA-682 AC05: only adds are charged, so the charge and payment reference are sent only when the request holds one.
     // RA-659: the applicant's details come from the request's accreditation, or its registration when it holds none.
@@ -319,6 +341,7 @@ public class HttpCaseWorkingApiAdapter(
         return site.Kind switch
         {
             SiteChangeKind.Withdrawal => WithdrawalForCaseManagement(ors, site),
+            SiteChangeKind.Update when site.IsRegisteredUpdate => RegisteredUpdateForCaseManagement(site),
             SiteChangeKind.Update => UpdateForCaseManagement(ors, site),
             SiteChangeKind.NewSite => NewOrsForCaseManagement(site),
             _ => AddForCaseManagement(ors, site),
@@ -401,6 +424,41 @@ public class HttpCaseWorkingApiAdapter(
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),
             ChargePence = site.ChargePence,
+        };
+    }
+
+    // RA-683: a registered ORS's update is sent as the ORS stood when it was started (its Previous details), with its
+    // proposed details. It is not selected, has no interim site changes or BES evidence and costs nothing.
+    private static CaseManagementSite RegisteredUpdateForCaseManagement(ChangeRequestSite site)
+    {
+        var before =
+            site.Previous
+            ?? throw new InvalidOperationException($"Registered ORS update item {site.ItemId} has no previous details.");
+        return new CaseManagementSite
+        {
+            TypeId = site.ChangeType,
+            SiteId = site.SiteId,
+            Selected = false,
+            OrsId = site.OrsId,
+            SiteName = site.SiteName,
+            SiteAddress = OverseasSiteAddress.Format(before.AddressLine1, before.TownOrCity, before.Country),
+            AddressLine1 = before.AddressLine1,
+            AddressLine2 = before.AddressLine2,
+            TownOrCity = before.TownOrCity,
+            StateOrRegion = before.StateOrRegion,
+            Postcode = before.Postcode,
+            Country = before.Country,
+            Coordinates = before.Coordinates,
+            ContactName = before.ContactName,
+            ContactEmail = before.ContactEmail,
+            ContactPhone = before.ContactPhone,
+            OperationCodes = before.OperationCodes,
+            InterimSites = [],
+            BesEvidence = BesEvidenceFiles(null),
+            Previous = site.Previous,
+            Proposed = site.Proposed,
+            InterimSiteChanges = [],
+            ChargePence = 0,
         };
     }
 
