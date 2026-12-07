@@ -793,7 +793,11 @@ public class HttpCaseWorkingApiAdapter(
             RemovedBesFileIds = response.RemovedBesFileIds is { Count: > 0 } removed ? removed : null,
         };
 
-        var endpoint = $"{url.TrimEnd('/')}/work-items/add-overseas-site/{workItemId}/resume-from-query";
+        // RA-667 task 013: routed by type: a new ORS (approved or registered) is answered on its own type's route.
+        var typeId = item.IsNewSite
+            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
+            : AccreditationChangeRequest.AddOverseasSiteChangeType;
+        var endpoint = $"{url.TrimEnd('/')}/work-items/{typeId}/{workItemId}/resume-from-query";
 
         try
         {

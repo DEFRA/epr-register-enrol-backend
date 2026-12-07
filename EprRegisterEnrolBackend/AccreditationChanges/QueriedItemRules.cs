@@ -150,6 +150,37 @@ public static class QueriedItemRules
     internal static void Apply(ChangeRequestSiteAnswers answers, PatchQueriedSiteRequest body, OverseasSiteModel site) =>
         ApplyFields(OrsFields, answers, body, site);
 
+    /// <summary>
+    /// RA-667 task 013: applies the body's non-null values to a new ORS, whose answers are its details (there is no ORS
+    /// to fall back to): each value trimmed, a blank optional one cleared. The name is the item's own too, as it is
+    /// how the item is listed and what the grant names the ORS.
+    /// </summary>
+    internal static void ApplyToNewSite(ChangeRequestSite item, PatchQueriedSiteRequest body)
+    {
+        foreach (var field in OrsFields)
+        {
+            if (field.FromBody(body)?.Trim() is not { } value)
+                continue;
+            field.Set(item.Answers, value.Length == 0 && !field.Required ? null : value);
+        }
+        item.SiteName = item.Answers.SiteName ?? item.SiteName;
+    }
+
+    /// <summary>
+    /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
+    /// evidence.
+    /// </summary>
+    public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item) =>
+        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+            ? [.. EditableOrsFields.Where(f => f is not (RejectedLoadsArrangements or ChangeRequestRules.BesEvidence))]
+            : EditableOrsFields;
+
+    /// <summary>RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads).</summary>
+    public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item) =>
+        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+            ? [.. LockedOrsFields, RejectedLoadsArrangements]
+            : LockedOrsFields;
+
     internal static void Apply(
         ChangeRequestInterimSiteAnswers answers,
         PatchQueriedSiteRequest body,

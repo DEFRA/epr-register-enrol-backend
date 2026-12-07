@@ -18,6 +18,12 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// sits in a Submitted request, so none of this uses the draft's <c>requests/current</c> routes, and no other item
 /// or ORS of the request can be changed.
 /// </para>
+/// <para>
+/// RA-667 task 013: a new ORS (approved or registered) is queried the same way, but it isn't on an accreditation until
+/// it is granted, so its routes are the registration's (<see cref="MapRegistration"/>) and a response changes the
+/// item's own answers, which are the new ORS's details. A new registered ORS has no rejected loads, BES evidence or
+/// interim sites to answer.
+/// </para>
 /// </summary>
 public static class QueriedItemEndpoints
 {
@@ -40,51 +46,136 @@ public static class QueriedItemEndpoints
         group.MapPost("items/{itemId:guid}/resubmit", Resubmit);
     }
 
+    /// <summary>
+    /// RA-667 task 013: a new ORS's item-keyed routes, in the registration's group: its answers, the interim sites it
+    /// adds (by their add change's id), BES evidence and resubmit.
+    /// </summary>
+    public static void MapRegistration(RouteGroupBuilder registration)
+    {
+        registration.MapPatch("items/{itemId:guid}/answers", PatchNewSiteAnswers);
+        registration.MapPatch("items/{itemId:guid}/interim-sites/{changeId:guid}/answers", PatchNewSiteInterimAnswers);
+        registration.MapPost("items/{itemId:guid}/bes-evidence/initiate", InitiateNewSiteBesEvidenceUpload);
+        registration.MapPost("items/{itemId:guid}/bes-evidence/files", AddNewSiteBesEvidenceFile);
+        registration.MapDelete("items/{itemId:guid}/bes-evidence/files/{fileId}", DeleteNewSiteBesEvidenceFile);
+        registration.MapPost("items/{itemId:guid}/resubmit", ResubmitNewSite);
+    }
+
     public static void MapCaseManagement(IEndpointRouteBuilder app) =>
         app.MapPost(QueryRoute, QueryFromCaseManagement).RequireCaseManagementCaller();
 
+    /// <summary>
+    /// A queried item with what it is read against: its request, the ORS it is for (none for a new ORS, which isn't
+    /// on an accreditation yet), the sites its request's view is read against, and the accreditation (if any) whose
+    /// BES filenames a new file may not share.
+    /// </summary>
+    private sealed record QueriedItem(
+        AccreditationChangeRequest Request,
+        ChangeRequestSite Item,
+        OverseasSiteModel? Site,
+        IReadOnlyList<OverseasSiteModel> Sites,
+        AccreditationApplicationModel? Accreditation
+    );
+
+    /// <summary>Loads (and reloads) the queried item a route is for, or why it can't be answered.</summary>
+    private delegate Task<(IResult? Error, QueriedItem? Loaded)> QueriedLoader();
+
     // A queried item of a request the accreditation holds, with the ORS it is for. 404 for an unknown item, 409 when it
     // is not Queried (the only state in which anything on it may change) or its ORS has left the accreditation.
-    private static async Task<(
-        IResult? Error,
-        AccreditationApplicationModel? Accreditation,
-        AccreditationChangeRequest? Request,
-        ChangeRequestSite? Item,
-        OverseasSiteModel? Site
-    )> LoadQueriedAsync(
+    private static QueriedLoader AccreditationLoader(
         string organisationId,
         string applicationId,
         Guid itemId,
         AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        async () =>
+        {
+            var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
+                organisationId,
+                applicationId,
+                services
+            );
+            if (error is not null)
+                return (error, null);
+            var requests = await services.Requests.ListAsync(organisationId, applicationId, services.CancellationToken);
+            var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId));
+            var item = request?.Sites.Find(s => s.ItemId == itemId);
+            // RA-667: a new ORS is answered on the registration's routes.
+            if (request is null || item is null || item.IsNewSite)
+                return (Results.NotFound(), null);
+            if (item.Status != ChangeItemStatus.Queried || item.Query is null)
+                return (Results.Conflict(NotQueriedMessage), null);
+            var site = ChangeRequestRules.FindSite(accreditation!, item.SiteId);
+            if (site is null)
+                return (Results.Conflict("The overseas site is no longer on the accreditation."), null);
+            return (null, new QueriedItem(request, item, site, accreditation!.OverseasSites?.Sites ?? [], accreditation));
+        };
+
+    // RA-667 task 013: a queried new ORS of the registration. 404 for an unknown item or one that isn't a new ORS, 409
+    // when it is not Queried.
+    private static QueriedLoader RegistrationLoader(
+        RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        RegistrationChangeEndpoints.RegistrationServices registrations,
+        AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        async () =>
+        {
+            var (error, loaded, item) = await RegistrationChangeEndpoints.LoadNewSiteItemAsync(
+                route,
+                itemId,
+                registrations,
+                services
+            );
+            if (error is not null)
+                return (error, null);
+            if (item!.Status != ChangeItemStatus.Queried || item.Query is null)
+                return (Results.Conflict(NotQueriedMessage), null);
+            return (null, new QueriedItem(loaded!.Draft, item, null, loaded.Sites, loaded.Accreditation));
+        };
+
+    // Saves the request with its version check, then returns its view; 409 if someone else saved it first.
+    private static async Task<IResult> SaveAndViewAsync(
+        QueriedItem queried,
+        AccreditationChangeEndpoints.ChangeServices services,
+        bool created = false
     )
     {
-        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
-            organisationId,
-            applicationId,
-            services
-        );
-        if (error is not null)
-            return (error, null, null, null, null);
-        var requests = await services.Requests.ListAsync(organisationId, applicationId, services.CancellationToken);
-        var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId));
-        var item = request?.Sites.Find(s => s.ItemId == itemId);
-        if (request is null || item is null)
-            return (Results.NotFound(), null, null, null, null);
-        if (item.Status != ChangeItemStatus.Queried || item.Query is null)
-            return (Results.Conflict(NotQueriedMessage), null, null, null, null);
-        var site = ChangeRequestRules.FindSite(accreditation!, item.SiteId);
-        if (site is null)
-            return (Results.Conflict("The overseas site is no longer on the accreditation."), null, null, null, null);
-        return (null, accreditation, request, item, site);
+        if (!await services.Requests.UpdateAsync(queried.Request, services.CancellationToken))
+            return Results.Conflict(AccreditationChangeEndpoints.ConcurrentEditMessage);
+        var view = ChangeRequestRules.ToView(queried.Request, queried.Sites);
+        return created ? Results.Created(string.Empty, view) : Results.Ok(view);
     }
 
-    private static async Task<IResult> PatchAnswers(
+    // RA-667: what a new registered ORS has none of, so cannot answer: rejected loads, BES evidence and interim sites.
+    private const string NotSelectedMessage =
+        "A new overseas reprocessing site that is only being registered has no accreditation answers to change.";
+
+    private static bool IsNewRegisteredSite(ChangeRequestSite item) =>
+        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item);
+
+    private static Task<IResult> PatchAnswers(
         string organisationId,
         string applicationId,
         Guid itemId,
         PatchQueriedSiteRequest body,
         IValidator<PatchQueriedSiteRequest> validator,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => PatchAnswersAsync(AccreditationLoader(organisationId, applicationId, itemId, services), body, validator, services);
+
+    private static Task<IResult> PatchNewSiteAnswers(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        PatchQueriedSiteRequest body,
+        IValidator<PatchQueriedSiteRequest> validator,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => PatchAnswersAsync(RegistrationLoader(route, itemId, registrations, services), body, validator, services);
+
+    private static async Task<IResult> PatchAnswersAsync(
+        QueriedLoader load,
+        PatchQueriedSiteRequest body,
+        IValidator<PatchQueriedSiteRequest> validator,
+        AccreditationChangeEndpoints.ChangeServices services
     )
     {
         var locked = QueriedItemRules.LockedViolations(body, interim: false);
@@ -94,17 +185,29 @@ public static class QueriedItemEndpoints
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
-        var (error, accreditation, request, item, site) = await LoadQueriedAsync(
-            organisationId,
-            applicationId,
-            itemId,
-            services
-        );
+        var (error, queried) = await load();
         if (error is not null)
             return error;
+        var item = queried!.Item;
 
-        QueriedItemRules.Apply(item!.Answers, body, site!);
-        return await AccreditationChangeEndpoints.SaveAndViewAsync(request!, accreditation!, services);
+        if (item.IsNewSite)
+        {
+            // RA-667: a new registered ORS has no rejected loads to change.
+            if (IsNewRegisteredSite(item) && body.RejectedLoadsArrangements is not null)
+                return Results.ValidationProblem(
+                    new Dictionary<string, string[]>
+                    {
+                        [QueriedItemRules.RejectedLoadsArrangements] = [NotSelectedMessage],
+                    },
+                    statusCode: StatusCodes.Status422UnprocessableEntity
+                );
+            QueriedItemRules.ApplyToNewSite(item, body);
+        }
+        else
+        {
+            QueriedItemRules.Apply(item.Answers, body, queried.Site!);
+        }
+        return await SaveAndViewAsync(queried, services);
     }
 
     private static Task<IResult> PatchInterimSiteAnswers(
@@ -117,7 +220,7 @@ public static class QueriedItemEndpoints
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
     ) =>
         PatchInterimAsync(
-            (organisationId, applicationId, itemId),
+            AccreditationLoader(organisationId, applicationId, itemId, services),
             body,
             validator,
             services,
@@ -141,25 +244,49 @@ public static class QueriedItemEndpoints
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
     ) =>
         PatchInterimAsync(
-            (organisationId, applicationId, itemId),
+            AccreditationLoader(organisationId, applicationId, itemId, services),
             body,
             validator,
             services,
-            (item, _) =>
-                QueriedItemRules.AddedInterimSites(item).FirstOrDefault(c => c.ChangeId == changeId) is { } addition
-                    ? (addition.Proposed!, a => a.ChangeId == changeId, () => new() { ChangeId = changeId })
-                    : null
+            AddedInterimTarget(changeId)
         );
+
+    /// <summary>
+    /// RA-667 task 013: an answer to an interim site a new approved ORS adds (a new ORS has no others). A new
+    /// registered ORS adds none, so nothing is found to answer.
+    /// </summary>
+    private static Task<IResult> PatchNewSiteInterimAnswers(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        PatchQueriedSiteRequest body,
+        IValidator<PatchQueriedSiteRequest> validator,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        PatchInterimAsync(
+            RegistrationLoader(route, itemId, registrations, services),
+            body,
+            validator,
+            services,
+            AddedInterimTarget(changeId)
+        );
+
+    private static InterimTarget AddedInterimTarget(Guid changeId) =>
+        (item, _) =>
+            QueriedItemRules.AddedInterimSites(item).FirstOrDefault(c => c.ChangeId == changeId) is { } addition
+                ? (addition.Proposed!, a => a.ChangeId == changeId, () => new() { ChangeId = changeId })
+                : null;
 
     // The interim site an answer is for: its values before any answer, which answers are its, and a new empty one.
     private delegate (
         IInterimSiteFields Base,
         Predicate<ChangeRequestInterimSiteAnswers> IsFor,
         Func<ChangeRequestInterimSiteAnswers> Create
-    )? InterimTarget(ChangeRequestSite item, OverseasSiteModel site);
+    )? InterimTarget(ChangeRequestSite item, OverseasSiteModel? site);
 
     private static async Task<IResult> PatchInterimAsync(
-        (string OrganisationId, string ApplicationId, Guid ItemId) ids,
+        QueriedLoader load,
         PatchQueriedSiteRequest body,
         IValidator<PatchQueriedSiteRequest> validator,
         AccreditationChangeEndpoints.ChangeServices services,
@@ -180,17 +307,13 @@ public static class QueriedItemEndpoints
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
-        var (error, accreditation, request, item, site) = await LoadQueriedAsync(
-            ids.OrganisationId,
-            ids.ApplicationId,
-            ids.ItemId,
-            services
-        );
+        var (error, queried) = await load();
         if (error is not null)
             return error;
+        var item = queried!.Item;
 
         // No adding or removing interim sites: only an active one of this ORS, or one the item adds, can be answered.
-        if (target(item!, site!) is not var (interimBase, isFor, create))
+        if (target(item, queried.Site) is not var (interimBase, isFor, create))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
@@ -202,7 +325,7 @@ public static class QueriedItemEndpoints
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
 
-        var answers = item!.Answers.InterimSites.Find(isFor);
+        var answers = item.Answers.InterimSites.Find(isFor);
         if (answers is null)
         {
             answers = create();
@@ -211,7 +334,7 @@ public static class QueriedItemEndpoints
         QueriedItemRules.Apply(answers, body, interimBase);
         // An interim site back at its own values holds no answers.
         item.Answers.InterimSites.RemoveAll(a => isFor(a) && !HasAnswer(a));
-        return await AccreditationChangeEndpoints.SaveAndViewAsync(request!, accreditation!, services);
+        return await SaveAndViewAsync(queried, services);
     }
 
     private static bool HasAnswer(ChangeRequestInterimSiteAnswers answers) =>
@@ -226,21 +349,49 @@ public static class QueriedItemEndpoints
         [AsParameters] AccreditationChangeEndpoints.UploadServices uploads
     )
     {
-        var (error, _, _, _, _) = await LoadQueriedAsync(organisationId, applicationId, itemId, services);
+        var (error, _) = await AccreditationLoader(organisationId, applicationId, itemId, services)();
         if (error is not null)
             return error;
 
-        return await AccreditationApplicationEndpoints.StartCdpUploadAsync(
+        return await StartBesUploadAsync(organisationId, applicationId, body, services, uploads);
+    }
+
+    // RA-667 task 013: as the draft's new ORS upload, the CDP status URL is keyed by the registration.
+    private static async Task<IResult> InitiateNewSiteBesEvidenceUpload(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        InitiateUploadRequest body,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services,
+        [AsParameters] AccreditationChangeEndpoints.UploadServices uploads
+    )
+    {
+        var (error, queried) = await RegistrationLoader(route, itemId, registrations, services)();
+        if (error is not null)
+            return error;
+        if (IsNewRegisteredSite(queried!.Item))
+            return Results.UnprocessableEntity(NotSelectedMessage);
+
+        return await StartBesUploadAsync(route.OrganisationId, route.RegistrationId, body, services, uploads);
+    }
+
+    private static Task<IResult> StartBesUploadAsync(
+        string organisationId,
+        string scopeId,
+        InitiateUploadRequest body,
+        AccreditationChangeEndpoints.ChangeServices services,
+        AccreditationChangeEndpoints.UploadServices uploads
+    ) =>
+        AccreditationApplicationEndpoints.StartCdpUploadAsync(
             organisationId,
-            applicationId,
+            scopeId,
             body,
             uploads.CdpConfig.Value.BesEvidenceBucket,
             new(uploads.CdpUploader, uploads.PendingUploads, uploads.AppConfig.Value),
             services.CancellationToken
         );
-    }
 
-    private static async Task<IResult> AddBesEvidenceFile(
+    private static Task<IResult> AddBesEvidenceFile(
         string organisationId,
         string applicationId,
         Guid itemId,
@@ -248,20 +399,45 @@ public static class QueriedItemEndpoints
         IValidator<AddBesEvidenceFileRequest> validator,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services,
         [AsParameters] AccreditationChangeEndpoints.UploadServices uploads
+    ) =>
+        AddBesEvidenceFileAsync(
+            AccreditationLoader(organisationId, applicationId, itemId, services),
+            body,
+            validator,
+            services,
+            uploads
+        );
+
+    private static Task<IResult> AddNewSiteBesEvidenceFile(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        AddBesEvidenceFileRequest body,
+        IValidator<AddBesEvidenceFileRequest> validator,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services,
+        [AsParameters] AccreditationChangeEndpoints.UploadServices uploads
+    ) =>
+        AddBesEvidenceFileAsync(RegistrationLoader(route, itemId, registrations, services), body, validator, services, uploads);
+
+    private static async Task<IResult> AddBesEvidenceFileAsync(
+        QueriedLoader load,
+        AddBesEvidenceFileRequest body,
+        IValidator<AddBesEvidenceFileRequest> validator,
+        AccreditationChangeEndpoints.ChangeServices services,
+        AccreditationChangeEndpoints.UploadServices uploads
     )
     {
         var validation = await validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
-        var (error, accreditation, request, item, site) = await LoadQueriedAsync(
-            organisationId,
-            applicationId,
-            itemId,
-            services
-        );
+        var (error, queried) = await load();
         if (error is not null)
             return error;
+        var (request, item, site, _, accreditation) = queried!;
+        // RA-667: a new registered ORS has no BES evidence.
+        if (IsNewRegisteredSite(item))
+            return Results.UnprocessableEntity(NotSelectedMessage);
 
         var (uploadError, scannedFile) = await AccreditationApplicationEndpoints.TryResolveScannedFileAsync(
             body.FileUploadId,
@@ -272,15 +448,14 @@ public static class QueriedItemEndpoints
             return uploadError;
 
         // The same caps as the draft's upload: across the files the site holds and the item's, and no file in the
-        // accreditation or in this request may share the upload's name.
+        // accreditation (RA-667: the one a new ORS joins) or in this request may share the upload's name.
         var overCap = AccreditationApplicationEndpoints.BesEvidenceFileCapRejection(
-            ChangeRequestRules.GrantedBesEvidence(site, item!.BesEvidence)
+            ChangeRequestRules.GrantedBesEvidence(site, item.BesEvidence)
         );
         if (overCap is not null)
             return overCap;
-        var existingFilenames = DuplicateFilenameGuard
-            .ExistingFilenames(accreditation!)
-            .Concat(request!.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename));
+        var existingFilenames = (accreditation is null ? [] : DuplicateFilenameGuard.ExistingFilenames(accreditation))
+            .Concat(request.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename));
         if (DuplicateFilenameGuard.IsDuplicate(scannedFile!.Filename, existingFilenames))
             return AccreditationApplicationEndpoints.DuplicateFilenameRejection();
 
@@ -299,34 +474,44 @@ public static class QueriedItemEndpoints
             }
         );
 
-        return await AccreditationChangeEndpoints.SaveAndViewAsync(request, accreditation!, services, created: true);
+        return await SaveAndViewAsync(queried!, services, created: true);
     }
 
-    private static async Task<IResult> DeleteBesEvidenceFile(
+    private static Task<IResult> DeleteBesEvidenceFile(
         string organisationId,
         string applicationId,
         Guid itemId,
         string fileId,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => DeleteBesEvidenceFileAsync(AccreditationLoader(organisationId, applicationId, itemId, services), fileId, services);
+
+    private static Task<IResult> DeleteNewSiteBesEvidenceFile(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        string fileId,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => DeleteBesEvidenceFileAsync(RegistrationLoader(route, itemId, registrations, services), fileId, services);
+
+    private static async Task<IResult> DeleteBesEvidenceFileAsync(
+        QueriedLoader load,
+        string fileId,
+        AccreditationChangeEndpoints.ChangeServices services
     )
     {
-        var (error, accreditation, request, item, _) = await LoadQueriedAsync(
-            organisationId,
-            applicationId,
-            itemId,
-            services
-        );
+        var (error, queried) = await load();
         if (error is not null)
             return error;
+        var item = queried!.Item;
 
         // Only a file added in response to the query can be removed.
-        if (item!.Query!.BesFileIdsAtQuery.Contains(fileId))
+        if (item.Query!.BesFileIdsAtQuery.Contains(fileId))
             return Results.UnprocessableEntity("A file uploaded before the query cannot be removed.");
         var uploads = item.BesEvidence?.BesEvidenceUploads;
         if (uploads is null || uploads.RemoveAll(f => f.FileId == fileId) == 0)
             return Results.NotFound();
 
-        return await AccreditationChangeEndpoints.SaveAndViewAsync(request!, accreditation!, services);
+        return await SaveAndViewAsync(queried, services);
     }
 
     internal sealed record ResubmitServices(
@@ -335,44 +520,69 @@ public static class QueriedItemEndpoints
         TimeProvider Clock
     );
 
-    private static async Task<IResult> Resubmit(
+    // RA-667 task 013: ResubmitServices less its Clock, which RegistrationServices binds: [AsParameters] records may not
+    // share a member name.
+    internal sealed record NewSiteResubmitServices(
+        IValidator<ResubmitItemRequest> Validator,
+        ICaseWorkingApiAdapter CaseWorking
+    );
+
+    private static Task<IResult> Resubmit(
         string organisationId,
         string applicationId,
         Guid itemId,
         ResubmitItemRequest body,
         [AsParameters] ResubmitServices resubmit,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => ResubmitAsync(AccreditationLoader(organisationId, applicationId, itemId, services), body, resubmit, services);
+
+    /// <summary>RA-667 task 013: a new ORS's resubmit. As any query response, it adds no charge.</summary>
+    private static Task<IResult> ResubmitNewSite(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        ResubmitItemRequest body,
+        [AsParameters] NewSiteResubmitServices resubmit,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        ResubmitAsync(
+            RegistrationLoader(route, itemId, registrations, services),
+            body,
+            new ResubmitServices(resubmit.Validator, resubmit.CaseWorking, registrations.Clock),
+            services
+        );
+
+    private static async Task<IResult> ResubmitAsync(
+        QueriedLoader load,
+        ResubmitItemRequest body,
+        ResubmitServices resubmit,
+        AccreditationChangeEndpoints.ChangeServices services
     )
     {
         var validation = await resubmit.Validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
-        var (error, accreditation, request, item, site) = await LoadQueriedAsync(
-            organisationId,
-            applicationId,
-            itemId,
-            services
-        );
+        var (error, queried) = await load();
         if (error is not null)
             return error;
-        ArgumentNullException.ThrowIfNull(item);
+        var (request, item, site, _, _) = queried!;
 
         var changed = QueriedItemRules.ChangedFields(item);
         var newFiles = QueriedItemRules.NewBesFiles(item);
-        var notReady = ResubmitPrecondition(item, site, request!.MaterialType, changed, newFiles);
+        var notReady = ResubmitPrecondition(item, site, request.MaterialType, changed, newFiles);
         if (notReady is not null)
             return notReady;
 
         var now = resubmit.Clock.GetUtcNow().UtcDateTime;
-        var response = BuildQueryResponse(now, item, site!, changed, newFiles);
+        var response = BuildQueryResponse(now, item, site, changed, newFiles);
         var sent = JsonSerializer.Serialize(response);
 
         // ManagementBe first, as for an application: the item is Updated only once the regulator's side knows.
         var contact = new QuerySubmitterContactDetails
         {
             FullName = body.FullName,
-            Email = body.Email ?? request!.SubmittedBy?.Email ?? string.Empty,
+            Email = body.Email ?? request.SubmittedBy?.Email ?? string.Empty,
             Role = body.JobTitle,
         };
         var result = await resubmit.CaseWorking.ResumeChangeRequestItemFromQueryAsync(
@@ -409,30 +619,20 @@ public static class QueriedItemEndpoints
         var sentFileIds = newFiles.ConvertAll(f => f.FileId);
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            item.Query!.QuerySubmissions.Add(submission);
-            item.Status = ChangeItemStatus.Updated;
-            if (await services.Requests.UpdateAsync(request!, services.CancellationToken))
-                return Results.Ok(ChangeRequestRules.ToView(request!, accreditation!));
+            queried.Item.Query!.QuerySubmissions.Add(submission);
+            queried.Item.Status = ChangeItemStatus.Updated;
+            if (await services.Requests.UpdateAsync(queried.Request, services.CancellationToken))
+                return Results.Ok(ChangeRequestRules.ToView(queried.Request, queried.Sites));
             if (attempt == MaxAttempts)
                 break;
 
-            (error, accreditation, request, item, site) = await LoadQueriedAsync(
-                organisationId,
-                applicationId,
-                itemId,
-                services
-            );
+            (error, queried) = await load();
             if (error is not null)
                 return error;
-            ArgumentNullException.ThrowIfNull(item);
-            if (!MatchesSent(sent, now, item, site!))
+            ArgumentNullException.ThrowIfNull(queried);
+            if (!MatchesSent(sent, now, queried.Item, queried.Site))
             {
-                await RecordSentAsync(
-                    (organisationId, applicationId, itemId),
-                    (request!, item),
-                    (sentAnswers, sentFileIds),
-                    services
-                );
+                await RecordSentAsync(load, queried, (sentAnswers, sentFileIds), services);
                 break;
             }
         }
@@ -446,28 +646,23 @@ public static class QueriedItemEndpoints
     /// returned either way, and the operator's next resubmit then only compares against the query's answers).
     /// </summary>
     private static async Task RecordSentAsync(
-        (string OrganisationId, string ApplicationId, Guid ItemId) ids,
-        (AccreditationChangeRequest Request, ChangeRequestSite Item) loaded,
+        QueriedLoader load,
+        QueriedItem loaded,
         (ChangeRequestSiteAnswers Answers, List<string> FileIds) sent,
         AccreditationChangeEndpoints.ChangeServices services
     )
     {
-        var (request, item) = loaded;
+        var queried = loaded;
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            item.Query!.AnswersSent = sent.Answers;
-            item.Query.BesFileIdsSent = sent.FileIds;
-            if (await services.Requests.UpdateAsync(request, services.CancellationToken))
+            queried.Item.Query!.AnswersSent = sent.Answers;
+            queried.Item.Query.BesFileIdsSent = sent.FileIds;
+            if (await services.Requests.UpdateAsync(queried.Request, services.CancellationToken))
                 return;
-            var (error, _, reloaded, reloadedItem, _) = await LoadQueriedAsync(
-                ids.OrganisationId,
-                ids.ApplicationId,
-                ids.ItemId,
-                services
-            );
+            var (error, reloaded) = await load();
             if (error is not null)
                 return;
-            (request, item) = (reloaded!, reloadedItem!);
+            queried = reloaded!;
         }
     }
 
@@ -489,10 +684,10 @@ public static class QueriedItemEndpoints
                 title: "Nothing has changed.",
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
-        // Required BES evidence still has to be in place and scanned clean.
+        // Required BES evidence still has to be in place and scanned clean. RA-667: a new ORS's by its own answers.
         var effective = ChangeRequestRules.Effective(site, item.Answers);
         if (
-            ChangeRequestRules.IsBesEvidenceRequired(site, effective, material)
+            ChangeRequestRules.BesEvidenceRequired(site, item, effective, material)
             && !ChangeRequestRules.HasCleanBesEvidence(item.BesEvidence)
         )
             return Results.ValidationProblem(
@@ -506,7 +701,7 @@ public static class QueriedItemEndpoints
     }
 
     /// <summary>Whether the item as reloaded would send the same response as the one ManagementBe already holds.</summary>
-    private static bool MatchesSent(string sent, DateTime now, ChangeRequestSite item, OverseasSiteModel site)
+    private static bool MatchesSent(string sent, DateTime now, ChangeRequestSite item, OverseasSiteModel? site)
     {
         var changed = QueriedItemRules.ChangedFields(item);
         var response = BuildQueryResponse(now, item, site, changed, QueriedItemRules.NewBesFiles(item));
@@ -516,15 +711,19 @@ public static class QueriedItemEndpoints
     private static ChangeRequestQueryResponse BuildQueryResponse(
         DateTime now,
         ChangeRequestSite item,
-        OverseasSiteModel site,
+        OverseasSiteModel? site,
         IReadOnlyCollection<string> changed,
         List<BesEvidenceFileModel> newFiles
     )
     {
         // An answer undone since the query is sent as the ORS's own value, which case management must now hold.
+        // RA-667: a new ORS's answers are its details, so a cleared optional one is sent blank.
         var siteChanges = QueriedItemRules
             .OrsFields.Where(f => changed.Contains(f.Key))
-            .ToDictionary(f => f.Key, f => (string?)(f.Get(item.Answers) ?? f.Base(site) ?? string.Empty));
+            .ToDictionary(
+                f => f.Key,
+                f => (string?)(f.Get(item.Answers) ?? (site is null ? null : f.Base(site)) ?? string.Empty)
+            );
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
         // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id.

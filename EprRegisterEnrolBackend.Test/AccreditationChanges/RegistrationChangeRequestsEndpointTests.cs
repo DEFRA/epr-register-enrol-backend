@@ -45,7 +45,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
 
     private WebApplicationFactory<Program> Factory(
         bool expandEnabled = true,
-        bool inYearChangesEnabled = true
+        bool inYearChangesEnabled = true,
+        Action<IServiceCollection>? configureServices = null
     ) =>
         new EphemeralMongoTestFactory(
             fixture,
@@ -63,10 +64,12 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>
+                {
                     services.AddSingleton<TimeProvider>(
                         new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
-                    )
-                )
+                    );
+                    configureServices?.Invoke(services);
+                })
         );
 
     private static HttpClient FrontendClient(WebApplicationFactory<Program> factory)

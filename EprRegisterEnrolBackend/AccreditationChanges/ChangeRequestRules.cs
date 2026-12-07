@@ -381,8 +381,8 @@ public static class ChangeRequestRules
             query.QueryNote,
             query.RaisedAt,
             query.QuerySubmissions,
-            open ? QueriedItemRules.EditableOrsFields : [],
-            open ? QueriedItemRules.LockedOrsFields : [],
+            open ? QueriedItemRules.EditableOrsFieldsOf(item) : [],
+            open ? QueriedItemRules.LockedOrsFieldsOf(item) : [],
             query.BesFileIdsAtQuery,
             interimSites
         );

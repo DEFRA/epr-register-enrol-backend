@@ -2023,6 +2023,34 @@ public class HttpCaseWorkingApiAdapterTests
         root.TryGetProperty("removedBesFileIds", out _).Should().BeFalse();
     }
 
+    // RA-667 task 013: the resume is routed by type: a new ORS (approved or registered) is answered on its own route.
+    [Fact]
+    public async Task ResumeChangeRequestItemFromQueryAsync_ANewOrs_PostsToTheNewOrsResumeFromQueryUrl()
+    {
+        var workItemId = Guid.NewGuid();
+        var (adapter, handler) = CreateAdapter();
+        var item = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            SiteId = -1,
+            SiteName = "Site",
+            CaseManagementWorkItemId = workItemId,
+        };
+
+        var result = await adapter.ResumeChangeRequestItemFromQueryAsync(
+            item,
+            QueryContact(),
+            QueryResponse(),
+            TestContext.Current.CancellationToken
+        );
+
+        result.IsSuccess.Should().BeTrue();
+        handler
+            .CapturedRequest!.RequestUri!.ToString()
+            .Should()
+            .Be($"{TestUrl}/work-items/add-new-overseas-site/{workItemId}/resume-from-query");
+    }
+
     // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id alone.
     [Fact]
     public async Task ResumeChangeRequestItemFromQueryAsync_SendsAnAddedInterimSiteByItsChangeId()

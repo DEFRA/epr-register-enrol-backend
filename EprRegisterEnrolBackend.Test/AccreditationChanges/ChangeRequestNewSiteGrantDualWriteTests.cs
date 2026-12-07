@@ -681,6 +681,34 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // RA-667 task 013: a new approved ORS answered a query: its corrected answers (its own details) and the answer to an
+    // interim site it adds are what the grant creates.
+    [Fact]
+    public async Task Approved_NewApprovedOrsAfterAQueryResponse_IsGrantedWithTheCorrectedAnswers()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application, interimSiteNames: ["Vigo Depot"]);
+        var request = (await Requests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct))!;
+        var item = request.Sites.Single();
+        item.SiteName = item.Answers.SiteName = "Lisbon Recycling";
+        item.Answers.RejectedLoadsArrangements = "Returned by sea.";
+        item.Answers.InterimSites.Add(
+            new ChangeRequestInterimSiteAnswers { ChangeId = item.InterimSiteChanges[0].ChangeId, SiteName = "Vigo Hub" }
+        );
+        Assert.True(await Requests.UpdateAsync(request, Ct));
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = (await LegacySitesAsync(application)).Single(s => s.OrsId == NewOrsId);
+        Assert.Equal("Lisbon Recycling", site.SiteName);
+        Assert.Equal("Returned by sea.", site.RepatriatedLoads);
+        Assert.Equal(["Vigo Hub"], site.InterimSites.Select(i => i.SiteName));
+        var ors = Assert.Single(await OrssAsync(NewOrsId));
+        Assert.Equal("Lisbon Recycling", ors.SiteName);
+        Assert.Equal(["Vigo Hub"], ors.InterimSites.Select(i => i.SiteName));
+    }
+
     // AC: a refusal adds nothing, neither the registration nor the accreditation.
     [Fact]
     public async Task Rejected_NewApprovedOrs_AddsNothing()

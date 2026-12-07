@@ -57,6 +57,9 @@ public static class RegistrationChangeEndpoints
             "requests/current/new-sites/{itemId:guid}/interim-site-changes/{changeId:guid}",
             RemoveNewSiteInterim
         );
+        // RA-667 task 013: the operator's response to a query on a new ORS, keyed by its item. A new ORS isn't on an
+        // accreditation until it is granted, so it is answered here rather than on the accreditation's item routes.
+        QueriedItemEndpoints.MapRegistration(registration);
     }
 
     internal sealed record RegistrationServices(
@@ -81,7 +84,7 @@ public static class RegistrationChangeEndpoints
     );
 
     /// <summary>RA-659: an Approved registration the organisation holds, with the organisation name ReEx gives it.</summary>
-    private sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
+    internal sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
 
     // RA-697: the registration's current version. 404 for an unknown registration, another material, or an
     // organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 409 if it is not Approved.
@@ -186,7 +189,7 @@ public static class RegistrationChangeEndpoints
     }
 
     /// <summary>RA-659: the registration's draft and what it is read against.</summary>
-    private sealed record RegistrationDraft(
+    internal sealed record RegistrationDraft(
         HeldRegistration Held,
         AccreditationChangeRequest Draft,
         AccreditationApplicationModel? Accreditation,
@@ -348,6 +351,42 @@ public static class RegistrationChangeEndpoints
 
         var (viewError, view) = await DraftViewAsync(organisationId, held, draft, registrations, services);
         return viewError ?? Results.Created(string.Empty, new NewOverseasSiteCreatedView(item.ItemId, view!));
+    }
+
+    /// <summary>
+    /// RA-667 task 013: the new ORS item with this id in any of the registration's requests (a queried one sits in a
+    /// submitted request, not the draft), with what its request is read against. 404 for an unknown item or one that
+    /// isn't a new ORS, whose queries are answered on the accreditation's item routes.
+    /// </summary>
+    internal static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteItemAsync(
+        RegistrationRouteKeys route,
+        Guid itemId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, held) = await LoadRegistrationAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            registrations,
+            services.CancellationToken
+        );
+        if (error is not null)
+            return (error, null, null);
+        var requests = await services.Requests.ListForRegistrationAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            held!.Registration.Material,
+            services.CancellationToken
+        );
+        var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId && s.IsNewSite));
+        if (request is null)
+            return (Results.NotFound(), null, null);
+        var (readError, loaded) = await ReadDraftAsync(route.OrganisationId, held, request, registrations, services);
+        return readError is not null
+            ? (readError, null, null)
+            : (null, loaded, request.Sites.Find(s => s.ItemId == itemId));
     }
 
     // RA-659: the draft's new ORS with this item id, or why it can't be changed.
