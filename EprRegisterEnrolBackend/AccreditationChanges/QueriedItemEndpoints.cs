@@ -307,7 +307,7 @@ public static class QueriedItemEndpoints
 
         var changed = QueriedItemRules.ChangedFields(item);
         var newFiles = QueriedItemRules.NewBesFiles(item);
-        var notReady = ResubmitPrecondition(item, site, changed, newFiles);
+        var notReady = ResubmitPrecondition(item, site, request!.MaterialType, changed, newFiles);
         if (notReady is not null)
             return notReady;
 
@@ -422,6 +422,7 @@ public static class QueriedItemEndpoints
     private static IResult? ResubmitPrecondition(
         ChangeRequestSite item,
         OverseasSiteModel? site,
+        MaterialType material,
         IReadOnlyCollection<string> changed,
         List<BesEvidenceFileModel> newFiles
     )
@@ -438,7 +439,7 @@ public static class QueriedItemEndpoints
         // Required BES evidence still has to be in place and scanned clean.
         var effective = ChangeRequestRules.Effective(site, item.Answers);
         if (
-            ChangeRequestRules.IsBesEvidenceRequired(site, effective)
+            ChangeRequestRules.IsBesEvidenceRequired(site, effective, material)
             && !ChangeRequestRules.HasCleanBesEvidence(item.BesEvidence)
         )
             return Results.ValidationProblem(

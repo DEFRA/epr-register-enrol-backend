@@ -190,7 +190,8 @@ internal static class ChangeRequestEndpointHelpers
                 ChangeRequestRules
                     .MissingFields(
                         orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(requestSite, site)),
-                        requestSite
+                        requestSite,
+                        draft.MaterialType
                     )
                     .Select(field =>
                         (

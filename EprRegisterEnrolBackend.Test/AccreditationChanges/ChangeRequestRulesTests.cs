@@ -132,7 +132,11 @@ public class ChangeRequestRulesTests
         var site = Site(isEu: isEu, isOecd: isOecd);
 
         ChangeRequestRules
-            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { ConditionsOfExport = conditionsOfExport })
+            .IsBesEvidenceRequired(
+                site,
+                new ChangeRequestSiteAnswers { ConditionsOfExport = conditionsOfExport },
+                MaterialType.Steel
+            )
             .Should()
             .Be(required);
     }
@@ -157,7 +161,7 @@ public class ChangeRequestRulesTests
         );
 
         ChangeRequestRules
-            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { Country = answered })
+            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { Country = answered }, MaterialType.Steel)
             .Should()
             .Be(required);
     }
@@ -180,9 +184,56 @@ public class ChangeRequestRulesTests
             },
         };
 
-        ChangeRequestRules.MissingFields(site, requestSite).Should().Equal("besEvidence");
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Steel).Should().Equal("besEvidence");
         requestSite.BesEvidence.BesEvidenceUploads.RemoveAt(1);
-        ChangeRequestRules.MissingFields(site, requestSite).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Steel).Should().BeEmpty();
+    }
+
+    // RA-667: conditions of export apply to steel and aluminium only.
+    [Theory]
+    [InlineData(MaterialType.Steel, true)]
+    [InlineData(MaterialType.Aluminium, true)]
+    [InlineData(MaterialType.Plastic, false)]
+    [InlineData(MaterialType.Glass, false)]
+    [InlineData(MaterialType.Paper, false)]
+    [InlineData(MaterialType.Fibre, false)]
+    [InlineData(MaterialType.Wood, false)]
+    public void ConditionsOfExport_AppliesToSteelAndAluminiumOnly(MaterialType material, bool applies)
+    {
+        ConditionsOfExportRule.AppliesTo(material).Should().Be(applies);
+        ConditionsOfExportRule.IsMet(material, true).Should().Be(applies);
+        ConditionsOfExportRule.IsMet(material, false).Should().BeFalse();
+        ConditionsOfExportRule.IsMet(material, null).Should().BeFalse();
+    }
+
+    // RA-667: for another material conditions of export aren't required, and an answer held for them can't excuse a
+    // site outside the EU and OECD from BES evidence.
+    [Theory]
+    [InlineData(MaterialType.Steel, true)]
+    [InlineData(MaterialType.Aluminium, true)]
+    [InlineData(MaterialType.Plastic, false)]
+    public void MissingFields_ConditionsOfExportRequiredOnlyWhenTheMaterialAsksIt(MaterialType material, bool asked)
+    {
+        var site = Site("India", "13.0827, 80.2707", ["R3"]);
+        var requestSite = new ChangeRequestSite { SiteId = 1, SiteName = "Site" };
+
+        var missing = ChangeRequestRules.MissingFields(site, requestSite, material);
+
+        missing.Contains("conditionsOfExport").Should().Be(asked);
+        missing.Should().Contain("besEvidence");
+    }
+
+    [Theory]
+    [InlineData(MaterialType.Steel, false)]
+    [InlineData(MaterialType.Plastic, true)]
+    public void BesEvidence_ConditionsOfExportOnlyExcuseItWhenTheMaterialAsksThem(MaterialType material, bool required)
+    {
+        var site = Site("India", conditionsOfExport: true);
+
+        ChangeRequestRules
+            .IsBesEvidenceRequired(site, ChangeRequestRules.Effective(site, new ChangeRequestSiteAnswers()), material)
+            .Should()
+            .Be(required);
     }
 
     // RA-697: granted, refused and withdrawn are final; every other item status is still in flight.
@@ -256,9 +307,9 @@ public class ChangeRequestRulesTests
         accredited.Selected = true;
         var registered = Site(country: "France");
 
-        ChangeRequestRules.MissingFields(accredited, Item(Withdraw)).Should().BeEmpty();
-        ChangeRequestRules.MissingFields(registered, Item(Withdraw)).Should().Equal("withdrawSite");
-        ChangeRequestRules.MissingFields(null, Item(Withdraw)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(accredited, Item(Withdraw), MaterialType.Plastic).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(registered, Item(Withdraw), MaterialType.Plastic).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(null, Item(Withdraw), MaterialType.Plastic).Should().Equal("withdrawSite");
         ChangeRequestRules.MissingFieldMessages.Should().ContainKey("withdrawSite");
     }
 

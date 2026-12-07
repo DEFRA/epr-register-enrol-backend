@@ -162,12 +162,17 @@ public static class ChangeRequestRules
 
     /// <summary>
     /// Same rule as the application's BES section (SectionStatusService.IsBesEvidenceComplete):
-    /// evidence is needed for a site outside the EU and OECD unless conditions of export are met.
+    /// evidence is needed for a site outside the EU and OECD unless conditions of export are met. RA-667: they can
+    /// only be met for a material they apply to (<see cref="ConditionsOfExportRule"/>).
     /// </summary>
     public static bool IsBesEvidenceRequired(
         OverseasSiteModel? site,
-        ChangeRequestSiteAnswers effective
-    ) => site is not null && !IsInEuOrOecd(site, effective) && effective.ConditionsOfExport != true;
+        ChangeRequestSiteAnswers effective,
+        MaterialType material
+    ) =>
+        site is not null
+        && !IsInEuOrOecd(site, effective)
+        && !ConditionsOfExportRule.IsMet(material, effective.ConditionsOfExport);
 
     // RA-676: a withdrawn ORS added again may change its country, and the grant then reclassifies it, so the rule
     // classifies the country the request will leave it in. A country that is the ORS's own keeps its stored flags.
@@ -230,16 +235,24 @@ public static class ChangeRequestRules
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite) =>
+    public static List<string> MissingFields(
+        OverseasSiteModel? site,
+        ChangeRequestSite requestSite,
+        MaterialType material
+    ) =>
         requestSite.Kind switch
         {
             SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
             SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite),
             SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
-            _ => AddToAccreditationMissingFields(site, requestSite),
+            _ => AddToAccreditationMissingFields(site, requestSite, material),
         };
 
-    private static List<string> AddToAccreditationMissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    private static List<string> AddToAccreditationMissingFields(
+        OverseasSiteModel? site,
+        ChangeRequestSite requestSite,
+        MaterialType material
+    )
     {
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -249,9 +262,10 @@ public static class ChangeRequestRules
             missing.Add(Coordinates);
         if (effective.OperationCodes is not { Count: > 0 })
             missing.Add(OperationCodes);
-        if (effective.ConditionsOfExport is null)
+        // RA-667: only asked of steel and aluminium.
+        if (ConditionsOfExportRule.AppliesTo(material) && effective.ConditionsOfExport is null)
             missing.Add(ConditionsOfExport);
-        if (IsBesEvidenceRequired(site, effective) && !HasCleanBesEvidence(requestSite.BesEvidence))
+        if (IsBesEvidenceRequired(site, effective, material) && !HasCleanBesEvidence(requestSite.BesEvidence))
             missing.Add(BesEvidence);
         return missing;
     }
@@ -353,7 +367,7 @@ public static class ChangeRequestRules
             {
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
                 var effective = Effective(site, requestSite.Answers);
-                var missing = MissingFields(site, requestSite);
+                var missing = MissingFields(site, requestSite, request.MaterialType);
                 return new ChangeRequestSiteView(
                     requestSite.SiteId,
                     requestSite.OrsId,
@@ -361,7 +375,7 @@ public static class ChangeRequestRules
                     requestSite.Answers,
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
-                    !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective),
+                    !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective, request.MaterialType),
                     requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
@@ -374,7 +388,7 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                    !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
+                    !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective, request.MaterialType) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site)

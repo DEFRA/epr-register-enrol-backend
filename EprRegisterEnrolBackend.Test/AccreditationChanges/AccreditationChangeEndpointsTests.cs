@@ -27,6 +27,14 @@ namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 // (added on the application and deselected).
 public sealed class AccreditationChangeEndpointsTests : IDisposable
 {
+    // RA-667: steel, so conditions of export are asked; the dev seed's plastic is covered by the RA-667 tests below.
+    internal static AccreditationApplicationModel SteelAccreditation()
+    {
+        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        accreditation.MaterialType = MaterialType.Steel;
+        return accreditation;
+    }
+
     private const int Year = 2026;
     private static readonly string Org = DevExporterOrg.InYearChange.OrganisationId;
     private static readonly string AppId = DevExporterAccreditationSeedService.ApplicationIdFor(DevExporterOrg.InYearChange, Year).ToString();
@@ -45,7 +53,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     public AccreditationChangeEndpointsTests()
     {
         _factory = new AccreditationChangeTestFactory();
-        _factory.FakePersistence.Seed(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year));
+        _factory.FakePersistence.Seed(SteelAccreditation());
         _client = _factory.CreateClient();
     }
 
@@ -131,7 +139,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     public async Task InYearChangesFlagOff_EveryRouteReturns404()
     {
         using var factory = new AccreditationChangeTestFactory(inYearChangesEnabled: false);
-        factory.FakePersistence.Seed(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year));
+        factory.FakePersistence.Seed(SteelAccreditation());
         using var client = factory.CreateClient();
 
         (await client.GetAsync(Base, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -156,7 +164,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
     private string SeedOtherAccreditation(ApplicationStatus status, bool isExporter)
     {
-        var other = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        var other = SteelAccreditation();
         other.Id = MongoDB.Bson.ObjectId.GenerateNewId();
         other.ApplicationStatus = status;
         other.IsExporter = isExporter;
@@ -187,7 +195,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
                 OrganisationId = Org,
                 ApplicationId = reprocessor.Split('/')[^1],
                 RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-                MaterialType = MaterialType.Plastic,
+                MaterialType = MaterialType.Steel,
                 Year = Year,
                 Status = ChangeRequestStatus.Submitted,
                 TonnageBandUpgrade = new TonnageBandUpgradeItem
@@ -316,7 +324,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     [InlineData(" ")]
     public async Task RegisteredSiteWithoutAnOrsId_IsNotListedAndCannotBeAdded(string? orsId)
     {
-        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        var accreditation = SteelAccreditation();
         accreditation.OverseasSites!.Sites.Single(s => s.SiteId == 901912).OrsId = orsId;
         using var factory = new AccreditationChangeTestFactory();
         factory.FakePersistence.Seed(accreditation);
@@ -420,6 +428,78 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await Patch(901912, new { conditionsOfExport = true })).StatusCode.Should().Be(HttpStatusCode.NotFound);
         await AddSite(901911);
         (await Patch(901912, new { conditionsOfExport = true })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // ---------------------------------------------------------------- RA-667 conditions of export: steel/aluminium only
+
+    private void SeedPlastic(Action<AccreditationApplicationModel>? change = null) =>
+        SeedAccreditationWith(accreditation =>
+        {
+            accreditation.MaterialType = MaterialType.Plastic;
+            change?.Invoke(accreditation);
+        });
+
+    [Fact]
+    public async Task OtherMaterial_ConditionsOfExportNeverMissing()
+    {
+        SeedPlastic();
+        await AddSite(901911);
+        await AddSite(901912);
+
+        var draft = (await Get()).GetProperty("activeRequest");
+
+        Strings(SiteIn(draft, 901911).GetProperty("missingFields"))
+            .Should()
+            .Equal("coordinates", "operationCodes", "besEvidence");
+        Strings(SiteIn(draft, 901912).GetProperty("missingFields")).Should().Equal("operationCodes");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OtherMaterial_PatchConditionsOfExport_Returns400AndChangesNothing(bool answer)
+    {
+        SeedPlastic();
+        await AddSite(901911);
+
+        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", conditionsOfExport = answer });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var errors = (await ReadJson(response)).GetProperty("errors");
+        errors.TryGetProperty("conditionsOfExport", out _).Should().BeTrue();
+        var answers = _factory.FakeChangeRequests.All.Single().Sites.Single().Answers;
+        answers.ConditionsOfExport.Should().BeNull();
+        answers.Coordinates.Should().BeNull();
+    }
+
+    // An answer the ORS already holds (from before the rule) can't excuse a site outside the EU and OECD either.
+    [Fact]
+    public async Task OtherMaterial_OutsideEuAndOecd_NeedsBesEvidenceWhateverTheOrsHolds()
+    {
+        SeedPlastic(accreditation => FindSite(accreditation, 901911).ConditionsOfExport = true);
+        await AddSite(901911);
+
+        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var site = SiteIn(await ReadJson(response), 901911);
+        site.GetProperty("besEvidenceRequired").GetBoolean().Should().BeTrue();
+        Strings(site.GetProperty("missingFields")).Should().Equal("besEvidence");
+    }
+
+    [Theory]
+    [InlineData(MaterialType.Steel)]
+    [InlineData(MaterialType.Aluminium)]
+    public async Task SteelOrAluminium_ConditionsOfExportStillRequired(MaterialType material)
+    {
+        SeedAccreditationWith(accreditation => accreditation.MaterialType = material);
+        await AddSite(901912);
+
+        var draft = (await Get()).GetProperty("activeRequest");
+
+        Strings(SiteIn(draft, 901912).GetProperty("missingFields"))
+            .Should()
+            .Equal("operationCodes", "conditionsOfExport");
     }
 
     // ---------------------------------------------------------------- BES evidence
@@ -559,7 +639,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
     private void SeedAccreditationWith(Action<AccreditationApplicationModel> change)
     {
-        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        var accreditation = SteelAccreditation();
         change(accreditation);
         _factory.FakePersistence.Clear();
         _factory.FakePersistence.Seed(accreditation);
@@ -1010,7 +1090,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             OrganisationId = Org,
             ApplicationId = AppId,
             RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-            MaterialType = MaterialType.Plastic,
+            MaterialType = MaterialType.Steel,
             Year = Year,
             Status = ChangeRequestStatus.Submitted,
             Sites = sites,
@@ -1129,7 +1209,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         List<ChangeRequestSite> sites,
         ChangeRequestStatus status = ChangeRequestStatus.Submitted,
         string? registrationId = null,
-        MaterialType material = MaterialType.Plastic,
+        MaterialType material = MaterialType.Steel,
         int year = Year,
         string? organisationId = null
     )
@@ -1356,7 +1436,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 
     public AccreditationChangeCaseManagementHandOffTests()
     {
-        _factory.FakePersistence.Seed(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year));
+        _factory.FakePersistence.Seed(AccreditationChangeEndpointsTests.SteelAccreditation());
         _client = _factory.CreateClient();
     }
 
@@ -1519,7 +1599,7 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
                         OrganisationId = Org,
                         ApplicationId = AppId,
                         RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-                        MaterialType = MaterialType.Plastic,
+                        MaterialType = MaterialType.Steel,
                         Year = Year,
                         Sites = [new ChangeRequestSite { SiteId = 901912, OrsId = "007", SiteName = "Other" }],
                     }
@@ -1699,7 +1779,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
 
     // The seeded accreditation, held so a test can fill in an ORS before it is submitted.
     private readonly AccreditationApplicationModel _accreditation =
-        DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        AccreditationChangeEndpointsTests.SteelAccreditation();
 
     public AccreditationChangeCaseManagementHttpTests()
     {

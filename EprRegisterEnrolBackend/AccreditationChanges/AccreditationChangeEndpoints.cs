@@ -479,6 +479,16 @@ public static class AccreditationChangeEndpoints
                 }
             );
 
+        // RA-667: conditions of export are only asked of steel and aluminium; an answer for another material is refused
+        // so it can't excuse the site from BES evidence.
+        if (body.ConditionsOfExport is not null && !ConditionsOfExportRule.AppliesTo(draft.MaterialType))
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    [ChangeRequestRules.ConditionsOfExport] = [ConditionsOfExportRule.NotApplicableMessage],
+                }
+            );
+
         // The ticket locks these four fields once the ORS holds a value for them.
         var locked = ChangeRequestRules.LockedFields(
             ChangeRequestRules.FindSite(accreditation!, siteId)
@@ -773,7 +783,11 @@ public static class AccreditationChangeEndpoints
         // 422, as the other request rules here: a site inside the EU or OECD, or whose conditions
         // of export are met, takes no BES evidence.
         var ors = ChangeRequestRules.FindSite(accreditation!, siteId);
-        if (!ChangeRequestRules.IsBesEvidenceRequired(ors, ChangeRequestRules.Effective(ors, requestSite.Answers)))
+        if (!ChangeRequestRules.IsBesEvidenceRequired(
+                ors,
+                ChangeRequestRules.Effective(ors, requestSite.Answers),
+                draft.MaterialType
+            ))
             return Results.UnprocessableEntity(
                 "This overseas site does not need evidence of broadly equivalent standards."
             );
