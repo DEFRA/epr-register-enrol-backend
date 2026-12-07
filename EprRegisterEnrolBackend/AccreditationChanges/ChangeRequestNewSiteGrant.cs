@@ -80,7 +80,8 @@ internal static class ChangeRequestNewSiteGrant
     /// <summary>
     /// Applies the grant to everything but the item, which the caller writes last. A 409 before any write when there
     /// is nothing to grant: the request was never submitted, the item has no ORS id, or the ORS id is already taken on
-    /// the registration or its accreditation by anything but this grant.
+    /// the registration or its accreditation by anything but this grant, or (RA-667) a New approved ORS's accreditation
+    /// is no longer Approved.
     /// </summary>
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">The domain model lacks the registration.</exception>
@@ -125,6 +126,11 @@ internal static class ChangeRequestNewSiteGrant
                 : null;
             if (accreditation is null)
                 return Results.Conflict("The new approved ORS has no accreditation to be approved on.");
+            // The accreditation may have been withdrawn or refused since the operator chose it.
+            if (accreditation.ApplicationStatus != ApplicationStatus.Approved)
+                return Results.Conflict(
+                    "The accreditation is no longer approved, so the new approved ORS cannot be granted."
+                );
         }
         else
         {
