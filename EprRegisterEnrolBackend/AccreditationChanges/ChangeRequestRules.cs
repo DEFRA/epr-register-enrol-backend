@@ -272,7 +272,7 @@ public static class ChangeRequestRules
         requestSite.Kind switch
         {
             SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
-            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite),
+            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite, material),
             SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
             _ => AddToAccreditationMissingFields(site, requestSite, material),
         };
@@ -403,6 +403,23 @@ public static class ChangeRequestRules
     public static bool Selected(ChangeRequestSite item, OverseasSiteModel? site) =>
         item.Selected ?? (item.IsUpdate && site?.Selected == true);
 
+    /// <summary>
+    /// Whether the item's site takes BES evidence: never for a withdrawal; RA-667: for a new ORS, by its own answers
+    /// (<see cref="NewOverseasSiteRules.IsBesEvidenceRequired"/>); otherwise by its ORS's.
+    /// </summary>
+    public static bool BesEvidenceRequired(
+        OverseasSiteModel? site,
+        ChangeRequestSite item,
+        ChangeRequestSiteAnswers effective,
+        MaterialType material
+    ) =>
+        item.Kind switch
+        {
+            SiteChangeKind.Withdrawal => false,
+            SiteChangeKind.NewSite => NewOverseasSiteRules.IsBesEvidenceRequired(item, material),
+            _ => IsBesEvidenceRequired(site, effective, material),
+        };
+
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation
@@ -420,6 +437,7 @@ public static class ChangeRequestRules
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
                 var effective = Effective(site, requestSite.Answers);
                 var missing = MissingFields(site, requestSite, request.MaterialType);
+                var besRequired = BesEvidenceRequired(site, requestSite, effective, request.MaterialType);
                 return new ChangeRequestSiteView(
                     requestSite.SiteId,
                     requestSite.OrsId,
@@ -427,7 +445,7 @@ public static class ChangeRequestRules
                     requestSite.Answers,
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
-                    !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective, request.MaterialType),
+                    !requestSite.IsUpdate && besRequired,
                     requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
@@ -440,7 +458,7 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                    !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective, request.MaterialType) && !request.IsFixed(requestSite),
+                    besRequired && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site)

@@ -41,14 +41,7 @@ public class PatchChangeRequestSiteRequestValidator
         // RA-667: the application journey's Basel/OECD code and rejected-loads rules (OverseasSiteRequestValidatorBase):
         // one to three approved codes without duplicates, and the arrangements given.
         RuleFor(r => r.BaselCodes)
-            .NotEmpty()
-            .WithMessage("Enter at least one Basel Convention or OECD code.")
-            .Must(codes => codes!.Count <= ChangeRequestRules.MaxBaselCodes)
-            .WithMessage($"Enter no more than {ChangeRequestRules.MaxBaselCodes} Basel Convention or OECD codes.")
-            .Must(codes => codes!.All(c => c is not null && BaselOecdCodes.ApprovedCodes.Contains(c.Trim())))
-            .WithMessage("Each code must be a valid Basel Convention or OECD code (e.g. A1181 or GC030).")
-            .Must(codes => codes!.Select(c => c?.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == codes!.Count)
-            .WithMessage("The Basel Convention and OECD codes must not contain duplicate codes.")
+            .ChangeRequestBaselCodes()
             .When(r => r.BaselCodes is not null)
             .OverridePropertyName(ChangeRequestRules.BaselCodes);
         RuleFor(r => r.RejectedLoadsArrangements)
@@ -67,4 +60,23 @@ public class PatchChangeRequestSiteRequestValidator
         RuleFor(r => r.ContactPhone).OverseasSiteContactPhone();
         RuleFor(r => r.RepatriatedLoads).OverseasSiteRepatriatedLoads().When(r => r.RepatriatedLoads is not null);
     }
+}
+
+/// <summary>
+/// RA-667: the application journey's Basel/OECD code rules (OverseasSiteRequestValidatorBase), shared by the in-year
+/// flows that collect them: RA-492's add and a new approved ORS. One to three approved codes, without duplicates.
+/// </summary>
+internal static class ChangeRequestAnswerRules
+{
+    public static IRuleBuilderOptions<T, List<string>?> ChangeRequestBaselCodes<T>(
+        this IRuleBuilder<T, List<string>?> rule
+    ) =>
+        rule.NotEmpty()
+            .WithMessage("Enter at least one Basel Convention or OECD code.")
+            .Must(codes => codes!.Count <= ChangeRequestRules.MaxBaselCodes)
+            .WithMessage($"Enter no more than {ChangeRequestRules.MaxBaselCodes} Basel Convention or OECD codes.")
+            .Must(codes => codes!.All(c => c is not null && BaselOecdCodes.ApprovedCodes.Contains(c.Trim())))
+            .WithMessage("Each code must be a valid Basel Convention or OECD code (e.g. A1181 or GC030).")
+            .Must(codes => codes!.Select(c => c?.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == codes!.Count)
+            .WithMessage("The Basel Convention and OECD codes must not contain duplicate codes.");
 }

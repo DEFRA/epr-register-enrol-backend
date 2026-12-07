@@ -1,4 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Endpoints;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.CdpUploader.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.DomainModel.Entities;
@@ -36,6 +39,13 @@ public static class RegistrationChangeEndpoints
         registration.MapPost("requests/current/new-sites", AddNewSite);
         registration.MapPatch("requests/current/new-sites/{itemId:guid}", PatchNewSite);
         registration.MapDelete("requests/current/new-sites/{itemId:guid}", RemoveNewSite);
+        // RA-667: a new approved ORS's BES evidence, keyed by its item.
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/bes-evidence/initiate", InitiateNewSiteBesUpload);
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/bes-evidence/files", AddNewSiteBesFile);
+        registration.MapDelete(
+            "requests/current/new-sites/{itemId:guid}/bes-evidence/files/{fileId}",
+            DeleteNewSiteBesFile
+        );
     }
 
     internal sealed record RegistrationServices(
@@ -264,6 +274,9 @@ public static class RegistrationChangeEndpoints
         var errors = (await validator.ValidateAsync(body, services.CancellationToken)).ToDictionary();
         if (body.SiteName is null)
             errors[nameof(NewOverseasSiteRequest.SiteName)] = ["SiteName must not be empty."];
+        // RA-667: whether it joins the accreditation is asked after recycling operations, so never when it starts.
+        if (body.Selected is not null || body.HasAccreditationAnswers)
+            errors[nameof(NewOverseasSiteRequest.Selected)] = [NewOverseasSiteRules.NotSelectedMessage];
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
@@ -357,10 +370,112 @@ public static class RegistrationChangeEndpoints
         NewOverseasSiteRequest body,
         IValidator<NewOverseasSiteRequest> validator,
         [AsParameters] RegistrationServices registrations,
-        [AsParameters] ChangeServices services
+        [AsParameters] ChangeServices services,
+        IConfiguration configuration
     )
     {
-        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        var errors = (await validator.ValidateAsync(body, services.CancellationToken)).ToDictionary();
+        // RA-667: as RA-492, conditions of export are only answered for steel and aluminium.
+        if (
+            body.ConditionsOfExport is not null
+            && Enum.TryParse<MaterialType>(route.MaterialType, ignoreCase: true, out var material)
+            && !ConditionsOfExportRule.AppliesTo(material)
+        )
+            errors[ChangeRequestRules.ConditionsOfExport] = [ConditionsOfExportRule.NotApplicableMessage];
+        if (errors.Count > 0)
+            return Results.ValidationProblem(errors);
+
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+
+        // RA-667: a new ORS can only join the registration's current-year approved accreditation (the one its grant
+        // would add it to), and only a site joining it takes accreditation answers.
+        if (
+            body.Selected == true
+            && await CurrentAccreditationAsync(draft, registrations, services, configuration) is null
+        )
+            return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+        if (body.HasAccreditationAnswers && (body.Selected ?? item!.Selected) != true)
+            return Results.UnprocessableEntity(NewOverseasSiteRules.NotSelectedMessage);
+
+        NewOverseasSiteRules.Apply(item!, body);
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    // RA-667: the registration's current-year Approved accreditation, as a new ORS's grant resolves it.
+    private static Task<AccreditationApplicationModel?> CurrentAccreditationAsync(
+        AccreditationChangeRequest draft,
+        RegistrationServices registrations,
+        ChangeServices services,
+        IConfiguration configuration
+    ) =>
+        ChangeRequestNewSiteGrant.AccreditationAsync(
+            services.Applications,
+            configuration,
+            draft,
+            registrations.Clock.GetUtcNow().UtcDateTime,
+            null
+        );
+
+    // RA-667: a new approved ORS's BES upload: started for the draft's new ORS. The CDP status URL is keyed by the
+    // registration, as the new ORS has no accreditation application of its own yet.
+    private static async Task<IResult> InitiateNewSiteBesUpload(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        InitiateUploadRequest body,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services,
+        [AsParameters] UploadServices uploads
+    )
+    {
+        var (error, _, _) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        return await AccreditationApplicationEndpoints.StartCdpUploadAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            body,
+            uploads.CdpConfig.Value.BesEvidenceBucket,
+            new(uploads.CdpUploader, uploads.PendingUploads, uploads.AppConfig.Value),
+            services.CancellationToken
+        );
+    }
+
+    internal sealed record NewSiteBesServices(IValidator<AddBesEvidenceFileRequest> Validator, IConfiguration Configuration);
+
+    // RA-667: attaches a scanned file to a new approved ORS whose site needs BES evidence, by the same rules as an add
+    // to the accreditation: the file cap, and no filename shared with the accreditation it joins or the draft.
+    private static async Task<IResult> AddNewSiteBesFile(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        AddBesEvidenceFileRequest body,
+        [AsParameters] NewSiteBesServices besServices,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services,
+        [AsParameters] UploadServices uploads
+    )
+    {
+        var validation = await besServices.Validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
@@ -377,8 +492,51 @@ public static class RegistrationChangeEndpoints
         var draft = loaded!.Draft;
         if (draft.IsFixed(item!))
             return Results.Conflict(ItemFixedMessage);
+        if (!NewOverseasSiteRules.IsBesEvidenceRequired(item!, draft.MaterialType))
+            return Results.UnprocessableEntity(
+                "This overseas site does not need evidence of broadly equivalent standards."
+            );
 
-        NewOverseasSiteRules.Apply(item!, body);
+        var accreditation = await CurrentAccreditationAsync(draft, registrations, services, besServices.Configuration);
+        var rejection = await AttachBesEvidenceFileAsync(
+            draft,
+            item!,
+            null,
+            accreditation is null ? [] : DuplicateFilenameGuard.ExistingFilenames(accreditation),
+            body,
+            uploads.PendingUploads,
+            services.CancellationToken
+        );
+        if (rejection is not null)
+            return rejection;
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Created(string.Empty, ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    private static async Task<IResult> DeleteNewSiteBesFile(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        string fileId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+        if (item!.BesEvidence?.BesEvidenceUploads.RemoveAll(f => f.FileId == fileId) is not > 0)
+            return Results.NotFound();
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));

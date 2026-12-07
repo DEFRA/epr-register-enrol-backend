@@ -1,3 +1,4 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Validators;
 using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
@@ -7,7 +8,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// <summary>
 /// RA-659: the rules for a new ORS added to a registration: which details it needs before it can be submitted, and
 /// how a step's details are kept. The details are those of the ORS journey's add-overseas-site steps that Figma's
-/// new-ORS journey asks for (no Basel codes, rejected loads or conditions of export).
+/// new-ORS journey asks for. RA-667: a new ORS the operator adds to their accreditation (selected, a "New approved
+/// ORS") also needs RA-492's accreditation answers: Basel codes, rejected loads, conditions of export (steel and
+/// aluminium only) and BES evidence when its site needs it.
 /// </summary>
 public static class NewOverseasSiteRules
 {
@@ -26,10 +29,35 @@ public static class NewOverseasSiteRules
         [ContactEmail] = "Enter the email address of the contact at the overseas reprocessing site.",
     };
 
+    public const string NotSelectedMessage =
+        "Only an overseas reprocessing site being added to the accreditation takes accreditation answers.";
+
+    public const string NoAccreditationMessage =
+        "The registration has no current approved accreditation to add the overseas reprocessing site to.";
+
+    /// <summary>RA-667: whether the new ORS is to be approved on the accreditation rather than only registered.</summary>
+    public static bool IsSelected(ChangeRequestSite item) => item.Selected == true;
+
+    /// <summary>
+    /// RA-667: the application's BES rule (as <see cref="ChangeRequestRules.IsBesEvidenceRequired"/>) for a new approved
+    /// ORS, which has no ORS to read the country's flags from: a country outside the EU and OECD whose conditions of
+    /// export aren't met. A registered-only one never takes BES evidence.
+    /// </summary>
+    public static bool IsBesEvidenceRequired(ChangeRequestSite item, MaterialType material)
+    {
+        var country = item.Answers.Country;
+        return IsSelected(item)
+            && !string.IsNullOrWhiteSpace(country)
+            && !CountryClassifications.IsEu(country)
+            && !CountryClassifications.IsOecd(country)
+            && !ConditionsOfExportRule.IsMet(material, item.Answers.ConditionsOfExport);
+    }
+
     /// <summary>The required details the new ORS does not have yet, in the journey's order.</summary>
-    public static List<string> MissingFields(ChangeRequestSite item)
+    public static List<string> MissingFields(ChangeRequestSite item, MaterialType material)
     {
         var answers = item.Answers;
+        var selected = IsSelected(item);
         return new (string Field, bool Missing)[]
         {
             (SiteName, string.IsNullOrWhiteSpace(item.SiteName)),
@@ -40,6 +68,20 @@ public static class NewOverseasSiteRules
             (ContactName, string.IsNullOrWhiteSpace(answers.ContactName)),
             (ContactEmail, string.IsNullOrWhiteSpace(answers.ContactEmail)),
             (ChangeRequestRules.OperationCodes, answers.OperationCodes is not { Count: > 0 }),
+            // RA-667: as RA-492 requires of an ORS added to the accreditation.
+            (ChangeRequestRules.BaselCodes, selected && answers.BaselCodes is not { Count: > 0 }),
+            (
+                ChangeRequestRules.RejectedLoadsArrangements,
+                selected && string.IsNullOrWhiteSpace(answers.RejectedLoadsArrangements)
+            ),
+            (
+                ChangeRequestRules.ConditionsOfExport,
+                selected && ConditionsOfExportRule.AppliesTo(material) && answers.ConditionsOfExport is null
+            ),
+            (
+                ChangeRequestRules.BesEvidence,
+                IsBesEvidenceRequired(item, material) && !ChangeRequestRules.HasCleanBesEvidence(item.BesEvidence)
+            ),
         }
             .Where(f => f.Missing)
             .Select(f => f.Field)
@@ -74,6 +116,22 @@ public static class NewOverseasSiteRules
         answers.ContactEmail = Required(body.ContactEmail, answers.ContactEmail);
         answers.ContactPhone = Optional(body.ContactPhone, answers.ContactPhone);
         answers.OperationCodes = body.OperationCodes is null ? answers.OperationCodes : [.. body.OperationCodes];
+
+        // RA-667: the answer to "add it to the accreditation?", then the accreditation answers. Answering No drops
+        // them, so a registered-only ORS carries none.
+        if (body.Selected is { } selected)
+            item.Selected = selected;
+        if (!IsSelected(item))
+        {
+            answers.BaselCodes = null;
+            answers.RejectedLoadsArrangements = null;
+            answers.ConditionsOfExport = null;
+            item.BesEvidence = null;
+            return;
+        }
+        answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : [.. body.BaselCodes.Select(c => c.Trim())];
+        answers.RejectedLoadsArrangements = Required(body.RejectedLoadsArrangements, answers.RejectedLoadsArrangements);
+        answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
     }
 }
 
@@ -112,5 +170,14 @@ public class NewOverseasSiteRequestValidator : AbstractValidator<NewOverseasSite
                 $"OperationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
             )
             .When(r => r.OperationCodes is not null);
+        // RA-667: the accreditation answers, with RA-492's rules.
+        RuleFor(r => r.BaselCodes)
+            .ChangeRequestBaselCodes()
+            .When(r => r.BaselCodes is not null)
+            .OverridePropertyName(ChangeRequestRules.BaselCodes);
+        RuleFor(r => r.RejectedLoadsArrangements)
+            .OverseasSiteRepatriatedLoads()
+            .When(r => r.RejectedLoadsArrangements is not null)
+            .OverridePropertyName(ChangeRequestRules.RejectedLoadsArrangements);
     }
 }

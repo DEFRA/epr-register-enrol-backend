@@ -82,7 +82,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     private static async Task<RegistrationEntity> SeedRegistration(
         WebApplicationFactory<Program> factory,
         RegistrationStatus status = RegistrationStatus.Approved,
-        WasteProcessingKind kind = WasteProcessingKind.Exporter
+        WasteProcessingKind kind = WasteProcessingKind.Exporter,
+        MaterialType material = MaterialType.Plastic
     ) =>
         await factory
             .Services.GetRequiredService<RegistrationVersionStore>()
@@ -94,7 +95,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
                     RegistrationNumber = "R26EX0500030001PL",
                     Status = status,
                     WasteProcessingType = kind,
-                    Material = MaterialType.Plastic,
+                    Material = material,
                 },
                 Imported,
                 cancellationToken: Ct

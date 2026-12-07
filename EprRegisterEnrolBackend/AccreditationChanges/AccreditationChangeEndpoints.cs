@@ -801,11 +801,40 @@ public static class AccreditationChangeEndpoints
                 "This overseas site does not need evidence of broadly equivalent standards."
             );
 
+        var rejection = await AttachBesEvidenceFileAsync(
+            draft,
+            requestSite,
+            ors,
+            DuplicateFilenameGuard.ExistingFilenames(accreditation!),
+            body,
+            uploads.PendingUploads,
+            services.CancellationToken
+        );
+        if (rejection is not null)
+            return rejection;
+
+        return await SaveAndViewAsync(draft, accreditation!, services, created: true);
+    }
+
+    /// <summary>
+    /// Attaches a scanned upload to the item's BES evidence (unsaved), or returns why not. RA-667: shared with a new
+    /// approved ORS, which has no ORS on the accreditation (<paramref name="ors"/> null) yet.
+    /// </summary>
+    internal static async Task<IResult?> AttachBesEvidenceFileAsync(
+        AccreditationChangeRequest draft,
+        ChangeRequestSite requestSite,
+        OverseasSiteModel? ors,
+        IEnumerable<string?> accreditationFilenames,
+        AddBesEvidenceFileRequest body,
+        IPendingUploadService pendingUploads,
+        CancellationToken cancellationToken
+    )
+    {
         var (uploadError, scannedFile) =
             await AccreditationApplicationEndpoints.TryResolveScannedFileAsync(
                 body.FileUploadId,
-                uploads.PendingUploads,
-                services.CancellationToken
+                pendingUploads,
+                cancellationToken
             );
         if (uploadError is not null)
             return uploadError;
@@ -820,9 +849,9 @@ public static class AccreditationChangeEndpoints
 
         // Same rule as RA-571 on the application. 3bb.38: no file on the accreditation application (where a grant
         // puts the request's files) or in the request may share the upload's name.
-        var existingFilenames = DuplicateFilenameGuard
-            .ExistingFilenames(accreditation!)
-            .Concat(draft.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename));
+        var existingFilenames = accreditationFilenames.Concat(
+            draft.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename)
+        );
         if (DuplicateFilenameGuard.IsDuplicate(scannedFile!.Filename, existingFilenames))
             return AccreditationApplicationEndpoints.DuplicateFilenameRejection();
 
@@ -841,7 +870,7 @@ public static class AccreditationChangeEndpoints
             }
         );
 
-        return await SaveAndViewAsync(draft, accreditation!, services, created: true);
+        return null;
     }
 
     private static async Task<IResult> DeleteBesEvidenceFile(

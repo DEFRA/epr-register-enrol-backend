@@ -348,8 +348,9 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>
     /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
-    /// ORS" / "New registered ORS" label follows (RA-681). False for every new ORS until RA-667; null on other types,
-    /// which take theirs from the ORS.
+    /// ORS" / "New registered ORS" label follows (RA-681). RA-667: false when a new ORS is started, then the operator's
+    /// answer to "add it to an existing accreditation?"; a draft never answered stays registered only. Null on other
+    /// types, which take theirs from the ORS.
     /// </summary>
     public bool? Selected { get; set; }
 
@@ -719,6 +720,21 @@ public class NewOverseasSiteRequest
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
     public List<string>? OperationCodes { get; set; }
+
+    /// <summary>
+    /// RA-667: the answer to "add this site to an existing accreditation?": true to approve it on the registration's
+    /// current-year approved accreditation, false to only register it. Null leaves the answer unchanged.
+    /// </summary>
+    public bool? Selected { get; set; }
+
+    // RA-667: the accreditation answers a selected (new approved) ORS needs, with RA-492's rules.
+    public List<string>? BaselCodes { get; set; }
+    public string? RejectedLoadsArrangements { get; set; }
+    public bool? ConditionsOfExport { get; set; }
+
+    /// <summary>RA-667: whether the body sends any accreditation answer.</summary>
+    internal bool HasAccreditationAnswers =>
+        BaselCodes is not null || RejectedLoadsArrangements is not null || ConditionsOfExport is not null;
 }
 
 /// <summary>RA-698: Case Management's query on an item, pushed by ManagementBe.</summary>
