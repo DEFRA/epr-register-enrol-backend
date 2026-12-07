@@ -246,6 +246,35 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
             );
     }
 
+    // RA-667 task 014: the same locked fields as a New approved ORS, for a registration-only operator.
+    [Theory]
+    [InlineData("country", "\"Spain\"")]
+    [InlineData("coordinates", "\"1, 2\"")]
+    [InlineData("operationCodes", "[\"R4\"]")]
+    [InlineData("conditionsOfExport", "true")]
+    public async Task NewRegisteredOrsQuery_ForARegistrationOnlyOperator_ALockedField_Returns422(
+        string field,
+        string json
+    )
+    {
+        var (factory, _) = QueryFactory(this);
+        using var __ = factory;
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var itemId = await CompleteNewSite(client);
+        await SubmitAndQuery(factory);
+        var before = (await StoredItem(factory, itemId)).Answers.Country;
+
+        var response = await client.PatchAsync(
+            ItemPath(itemId, "answers"),
+            new StringContent($"{{\"{field}\":{json}}}", System.Text.Encoding.UTF8, "application/json"),
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await StoredItem(factory, itemId)).Answers.Country.Should().Be(before);
+    }
+
     [Fact]
     public async Task NewRegisteredOrsQuery_HasNoRejectedLoadsOrBesToAnswer()
     {
