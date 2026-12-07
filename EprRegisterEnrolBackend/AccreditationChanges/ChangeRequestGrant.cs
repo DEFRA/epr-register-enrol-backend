@@ -160,6 +160,13 @@ internal static class ChangeRequestGrant
             site.OperationCodes = [.. operationCodes];
         if (answers.ConditionsOfExport is { } conditionsOfExport)
             site.ConditionsOfExport = conditionsOfExport;
+        // RA-667: the Basel/OECD codes, as the application journey holds them.
+        if (answers.BaselCodes is { Count: > 0 } baselCodes)
+        {
+            site.Code1 = baselCodes.ElementAtOrDefault(0);
+            site.Code2 = baselCodes.ElementAtOrDefault(1);
+            site.Code3 = baselCodes.ElementAtOrDefault(2);
+        }
 
         // RA-698: what the operator changed in answer to a query: the ORS's own details and its interim sites'.
         // A pre-RA-603 site holds its interim site only in the singular field: promote it to the list first, so the
@@ -238,6 +245,8 @@ internal static class ChangeRequestGrant
             ors.OperationCodes = [.. site.OperationCodes];
         if (answers.ConditionsOfExport is not null)
             ors.ConditionsOfExport = site.ConditionsOfExport;
+        if (answers.BaselCodes is { Count: > 0 })
+            ors.BaselOecdCodes = ChangeRequestRules.HeldBaselCodes(site);
 
         // RA-698: the ORS's details and interim sites' as changed in answer to a query, from the legacy site that now
         // holds them. Only what was changed, so nothing else of the ORS is overwritten.

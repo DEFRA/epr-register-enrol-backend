@@ -489,7 +489,7 @@ public static class AccreditationChangeEndpoints
                 }
             );
 
-        // The ticket locks these four fields once the ORS holds a value for them.
+        // The ticket locks these fields once the ORS holds a value for them.
         var locked = ChangeRequestRules.LockedFields(
             ChangeRequestRules.FindSite(accreditation!, siteId)
         );
@@ -501,6 +501,8 @@ public static class AccreditationChangeEndpoints
                     Coordinates = body.Coordinates,
                     OperationCodes = body.OperationCodes,
                     ConditionsOfExport = body.ConditionsOfExport,
+                    BaselCodes = body.BaselCodes,
+                    RejectedLoadsArrangements = body.RejectedLoadsArrangements,
                 }
             )
             .Where(locked.Contains)
@@ -519,6 +521,9 @@ public static class AccreditationChangeEndpoints
         answers.Coordinates = body.Coordinates?.Trim() ?? answers.Coordinates;
         answers.OperationCodes = body.OperationCodes ?? answers.OperationCodes;
         answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
+        // RA-667: stored as the application journey stores them, upper case.
+        answers.BaselCodes = body.BaselCodes?.Select(c => c.Trim().ToUpperInvariant()).ToList() ?? answers.BaselCodes;
+        answers.RejectedLoadsArrangements = body.RejectedLoadsArrangements?.Trim() ?? answers.RejectedLoadsArrangements;
 
         return await SaveAndViewAsync(draft, accreditation!, services);
     }

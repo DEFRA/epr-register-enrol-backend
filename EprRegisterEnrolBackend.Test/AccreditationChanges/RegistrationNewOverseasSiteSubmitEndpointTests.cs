@@ -267,6 +267,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                                 Country = "France",
                                 Coordinates = "48.8566, 2.3522",
                                 OperationCodes = ["R3"],
+                                Code1 = "B3011",
+                                RepatriatedLoads = "Returned to the UK.",
                                 ConditionsOfExport = true,
                                 IsEu = true,
                                 IsOecd = true,

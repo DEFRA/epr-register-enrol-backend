@@ -432,6 +432,45 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // RA-667: the Basel/OECD codes and rejected-loads arrangements an ORS lacked, supplied on the request, are written
+    // to the legacy site (Code1-3, RepatriatedLoads) and the ORS alike.
+    [Fact]
+    public async Task Approved_WritesTheSuppliedBaselCodesAndRejectedLoadsToLegacyAndTheModel()
+    {
+        var unanswered = UnansweredSite();
+        unanswered.Code1 = null;
+        unanswered.RepatriatedLoads = null;
+        var application = await AccreditationAsync(unanswered);
+        await SubmittedRequestAsync(
+            application,
+            new ChangeRequestSiteAnswers
+            {
+                Country = "India",
+                Coordinates = "28.6139, 77.2090",
+                OperationCodes = ["R3"],
+                ConditionsOfExport = false,
+                BaselCodes = ["B3011", "GC030"],
+                RejectedLoadsArrangements = "Returned to the UK exporter.",
+            },
+            SuppliedBesEvidence()
+        );
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 2);
+        Assert.Equal("B3011", site.Code1);
+        Assert.Equal("GC030", site.Code2);
+        Assert.Null(site.Code3);
+        Assert.Equal("Returned to the UK exporter.", site.RepatriatedLoads);
+
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal(["B3011", "GC030"], ors.BaselOecdCodes);
+        Assert.Equal("Returned to the UK exporter.", ors.RepatriatedLoads);
+
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
     [Fact]
     public async Task Approved_WithSuppliedAnswers_ApprovedAgainWritesNothing()
     {

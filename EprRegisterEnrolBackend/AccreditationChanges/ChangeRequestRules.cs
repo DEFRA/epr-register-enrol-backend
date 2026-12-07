@@ -22,12 +22,20 @@ public static class ChangeRequestRules
     public const string ConditionsOfExport = "conditionsOfExport";
     public const string BesEvidence = "besEvidence";
 
+    // RA-667: as the application journey, which re-accreditation requires.
+    public const string BaselCodes = QueriedItemRules.BaselCodes;
+    public const string RejectedLoadsArrangements = QueriedItemRules.RejectedLoadsArrangements;
+    public const int MaxBaselCodes = 3;
+
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages =
         new Dictionary<string, string>(NewOverseasSiteRules.MissingFieldMessages)
         {
             [Country] = "Enter the country of the overseas reprocessing site.",
             [Coordinates] = "Enter the coordinates of the overseas reprocessing site.",
             [OperationCodes] = "Select the recycling operation (R code) for the overseas reprocessing site.",
+            [BaselCodes] = "Enter the Basel Convention or OECD code for the overseas reprocessing site.",
+            [RejectedLoadsArrangements] =
+                "Describe the arrangements for loads rejected by the overseas reprocessing site or returned to the UK.",
             [ConditionsOfExport] = "Confirm whether the conditions of export are met.",
             [BesEvidence] = "Upload evidence of broadly equivalent standards for the overseas reprocessing site.",
             [Changes] = "Change at least one detail of the overseas reprocessing site, or remove it from the request.",
@@ -54,8 +62,8 @@ public static class ChangeRequestRules
         };
 
     /// <summary>
-    /// The four fields the ticket locks once the ORS holds a value for them; a field the ORS
-    /// lacks is required and may be supplied on the request instead.
+    /// The fields the ticket locks once the ORS holds a value for them (RA-667: and its Basel/OECD codes and
+    /// rejected-loads arrangements); a field the ORS lacks is required and may be supplied on the request instead.
     /// </summary>
     public static List<string> LockedFields(OverseasSiteModel? site)
     {
@@ -70,10 +78,18 @@ public static class ChangeRequestRules
             locked.Add(Coordinates);
         if (site.OperationCodes is { Count: > 0 })
             locked.Add(OperationCodes);
+        if (HeldBaselCodes(site).Count > 0)
+            locked.Add(BaselCodes);
+        if (!string.IsNullOrWhiteSpace(site.RepatriatedLoads))
+            locked.Add(RejectedLoadsArrangements);
         if (site.ConditionsOfExport is not null)
             locked.Add(ConditionsOfExport);
         return locked;
     }
+
+    /// <summary>RA-667: the Basel/OECD codes the ORS holds, in order (its Code1-3 that are given).</summary>
+    public static List<string> HeldBaselCodes(OverseasSiteModel? site) =>
+        [.. new[] { site?.Code1, site?.Code2, site?.Code3 }.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c!)];
 
     /// <summary>
     /// RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn. It keeps its
@@ -119,6 +135,7 @@ public static class ChangeRequestRules
                 site?.ConditionsOfExport is not null,
                 answers.ConditionsOfExport
             ),
+            BaselCodes = BaselCodesOf(withdrawn, site, answers),
             // RA-698: the operator's changes win over the ORS's own values.
             SiteName = answers.SiteName ?? site?.SiteName,
             AddressLine1 = answers.AddressLine1 ?? site?.AddressLine1,
@@ -129,9 +146,17 @@ public static class ChangeRequestRules
             ContactName = answers.ContactName ?? site?.ContactName,
             ContactEmail = answers.ContactEmail ?? site?.ContactEmail,
             ContactPhone = answers.ContactPhone ?? site?.ContactPhone,
+            // RA-667: also an add's answer, which it can give only when the ORS holds none (locked).
             RejectedLoadsArrangements = answers.RejectedLoadsArrangements ?? site?.RepatriatedLoads,
             InterimSites = answers.InterimSites,
         };
+    }
+
+    // RA-667: locked like the four fields above once the ORS holds a code. Null when neither has any.
+    private static List<string>? BaselCodesOf(bool withdrawn, OverseasSiteModel? site, ChangeRequestSiteAnswers answers)
+    {
+        var held = HeldBaselCodes(site);
+        return Resolve(withdrawn, held.Count > 0 ? held : null, held.Count > 0, answers.BaselCodes);
     }
 
     public static List<string> SuppliedFields(ChangeRequestSiteAnswers answers)
@@ -143,6 +168,10 @@ public static class ChangeRequestRules
             supplied.Add(Coordinates);
         if (answers.OperationCodes is not null)
             supplied.Add(OperationCodes);
+        if (answers.BaselCodes is not null)
+            supplied.Add(BaselCodes);
+        if (answers.RejectedLoadsArrangements is not null)
+            supplied.Add(RejectedLoadsArrangements);
         if (answers.ConditionsOfExport is not null)
             supplied.Add(ConditionsOfExport);
         return supplied;
@@ -262,6 +291,11 @@ public static class ChangeRequestRules
             missing.Add(Coordinates);
         if (effective.OperationCodes is not { Count: > 0 })
             missing.Add(OperationCodes);
+        // RA-667: as re-accreditation requires.
+        if (effective.BaselCodes is not { Count: > 0 })
+            missing.Add(BaselCodes);
+        if (string.IsNullOrWhiteSpace(effective.RejectedLoadsArrangements))
+            missing.Add(RejectedLoadsArrangements);
         // RA-667: only asked of steel and aluminium.
         if (ConditionsOfExportRule.AppliesTo(material) && effective.ConditionsOfExport is null)
             missing.Add(ConditionsOfExport);

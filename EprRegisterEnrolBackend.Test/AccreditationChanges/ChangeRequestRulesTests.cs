@@ -14,7 +14,8 @@ public class ChangeRequestRulesTests
         List<string>? operationCodes = null,
         bool? conditionsOfExport = null,
         bool isEu = false,
-        bool isOecd = false
+        bool isOecd = false,
+        bool wasteDetails = true
     ) =>
         new()
         {
@@ -25,6 +26,9 @@ public class ChangeRequestRulesTests
             Coordinates = coordinates,
             OperationCodes = operationCodes ?? [],
             ConditionsOfExport = conditionsOfExport,
+            // RA-667: the Basel/OECD code and rejected-loads arrangements RA-492 also requires.
+            Code1 = wasteDetails ? "B3011" : null,
+            RepatriatedLoads = wasteDetails ? "Returned to the UK." : null,
             IsEu = isEu,
             IsOecd = isOecd,
             Selected = false,
@@ -93,14 +97,14 @@ public class ChangeRequestRulesTests
     }
 
     [Fact]
-    public void LockedFields_AreTheFourTicketFieldsTheOrsAlreadyHolds()
+    public void LockedFields_AreTheTicketFieldsTheOrsAlreadyHolds()
     {
-        ChangeRequestRules.LockedFields(Site()).Should().BeEmpty();
+        ChangeRequestRules.LockedFields(Site(wasteDetails: false)).Should().BeEmpty();
         ChangeRequestRules
             .LockedFields(Site("India", "13.0827, 80.2707", ["R3"], false))
             .Should()
-            .Equal("country", "coordinates", "operationCodes", "conditionsOfExport");
-        ChangeRequestRules.LockedFields(Site(country: "  ")).Should().BeEmpty();
+            .Equal("country", "coordinates", "operationCodes", "baselCodes", "rejectedLoadsArrangements", "conditionsOfExport");
+        ChangeRequestRules.LockedFields(Site(country: "  ", wasteDetails: false)).Should().BeEmpty();
         ChangeRequestRules.LockedFields(null).Should().BeEmpty();
     }
 
@@ -324,7 +328,7 @@ public class ChangeRequestRulesTests
         ChangeRequestRules.LockedFields(withdrawn).Should().BeEmpty();
         withdrawn.Selected = true;
         ChangeRequestRules.IsWithdrawn(withdrawn).Should().BeFalse();
-        ChangeRequestRules.LockedFields(withdrawn).Should().HaveCount(4);
+        ChangeRequestRules.LockedFields(withdrawn).Should().HaveCount(6);
     }
 
     [Fact]

@@ -38,6 +38,24 @@ public class PatchChangeRequestSiteRequestValidator
             .When(r => r.OperationCodes is not null)
             .OverridePropertyName(ChangeRequestRules.OperationCodes);
 
+        // RA-667: the application journey's Basel/OECD code and rejected-loads rules (OverseasSiteRequestValidatorBase):
+        // one to three approved codes without duplicates, and the arrangements given.
+        RuleFor(r => r.BaselCodes)
+            .NotEmpty()
+            .WithMessage("Enter at least one Basel Convention or OECD code.")
+            .Must(codes => codes!.Count <= ChangeRequestRules.MaxBaselCodes)
+            .WithMessage($"Enter no more than {ChangeRequestRules.MaxBaselCodes} Basel Convention or OECD codes.")
+            .Must(codes => codes!.All(c => c is not null && BaselOecdCodes.ApprovedCodes.Contains(c.Trim())))
+            .WithMessage("Each code must be a valid Basel Convention or OECD code (e.g. A1181 or GC030).")
+            .Must(codes => codes!.Select(c => c?.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == codes!.Count)
+            .WithMessage("The Basel Convention and OECD codes must not contain duplicate codes.")
+            .When(r => r.BaselCodes is not null)
+            .OverridePropertyName(ChangeRequestRules.BaselCodes);
+        RuleFor(r => r.RejectedLoadsArrangements)
+            .OverseasSiteRepatriatedLoads()
+            .When(r => r.RejectedLoadsArrangements is not null)
+            .OverridePropertyName(ChangeRequestRules.RejectedLoadsArrangements);
+
         // RA-682: an update's editable details, with the ORS journey's rules (OverseasSiteFieldRules). Each is checked
         // only when sent; absent means unchanged.
         RuleFor(r => r.SiteName).OverseasSiteName().When(r => r.SiteName is not null);

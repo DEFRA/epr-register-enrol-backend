@@ -397,6 +397,11 @@ public class HttpCaseWorkingApiAdapter(
             Country = effective.Country,
             Coordinates = effective.Coordinates,
             OperationCodes = effective.OperationCodes,
+            // RA-667: the Basel/OECD codes and rejected-loads arrangements, the ORS's own or supplied on the request.
+            Code1 = effective.BaselCodes?.ElementAtOrDefault(0),
+            Code2 = effective.BaselCodes?.ElementAtOrDefault(1),
+            Code3 = effective.BaselCodes?.ElementAtOrDefault(2),
+            RepatriatedLoads = effective.RejectedLoadsArrangements,
             ConditionsOfExport = effective.ConditionsOfExport,
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),

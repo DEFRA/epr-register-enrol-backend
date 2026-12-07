@@ -45,6 +45,10 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
     private static readonly string[] R3 = ["R3"];
 
+    // RA-667: 901911 (India) holds no Basel/OECD code or rejected-loads arrangements, which RA-492 asks for.
+    private static readonly string[] B3011 = ["B3011"];
+    private const string Loads = "Rejected loads are returned to the UK exporter.";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly AccreditationChangeTestFactory _factory;
@@ -128,7 +132,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         Strings(SiteIn(view, 901911).GetProperty("lockedFields")).Should().Equal("country");
         Strings(SiteIn(view, 901910).GetProperty("lockedFields"))
             .Should()
-            .Equal("country", "coordinates", "operationCodes", "conditionsOfExport");
+            .Equal("country", "coordinates", "operationCodes", "baselCodes", "rejectedLoadsArrangements", "conditionsOfExport");
         SiteIn(view, 901911).GetProperty("site").GetProperty("orsId").GetString().Should().Be("006");
         view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
         view.GetProperty("pendingOrsIds").GetArrayLength().Should().Be(0);
@@ -367,7 +371,14 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
         Strings(SiteIn(draft, 901911).GetProperty("missingFields"))
             .Should()
-            .Equal("coordinates", "operationCodes", "conditionsOfExport", "besEvidence");
+            .Equal(
+                "coordinates",
+                "operationCodes",
+                "baselCodes",
+                "rejectedLoadsArrangements",
+                "conditionsOfExport",
+                "besEvidence"
+            );
         Strings(SiteIn(draft, 901912).GetProperty("missingFields"))
             .Should()
             .Equal("operationCodes", "conditionsOfExport");
@@ -430,6 +441,97 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         (await Patch(901912, new { conditionsOfExport = true })).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // ---------------------------------------------------------------- RA-667 Basel/OECD codes and rejected loads
+
+    private static readonly string[] TwoBaselCodes = ["A1181", "gc030"];
+
+    [Fact]
+    public async Task PatchSite_SuppliesBaselCodesAndRejectedLoads_TheyAreNoLongerMissing()
+    {
+        await AddSite(901911);
+
+        var response = await Patch(
+            901911,
+            new { baselCodes = TwoBaselCodes, rejectedLoadsArrangements = "  Returned to the UK exporter.  " }
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var site = SiteIn(await ReadJson(response), 901911);
+        Strings(site.GetProperty("answers").GetProperty("baselCodes")).Should().Equal("A1181", "GC030");
+        Strings(site.GetProperty("effective").GetProperty("baselCodes")).Should().Equal("A1181", "GC030");
+        site.GetProperty("effective").GetProperty("rejectedLoadsArrangements").GetString()
+            .Should().Be("Returned to the UK exporter.");
+        Strings(site.GetProperty("missingFields"))
+            .Should()
+            .Equal("coordinates", "operationCodes", "conditionsOfExport", "besEvidence");
+    }
+
+    [Fact]
+    public async Task Draft_OrsHoldingBaselCodesAndRejectedLoads_ShowsThemAndNeedsNeither()
+    {
+        await AddSite(901912);
+
+        var site = SiteIn((await Get()).GetProperty("activeRequest"), 901912);
+
+        Strings(site.GetProperty("effective").GetProperty("baselCodes")).Should().Equal("B3011");
+        site.GetProperty("effective").GetProperty("rejectedLoadsArrangements").GetString().Should().Be(Loads);
+        Strings(site.GetProperty("missingFields")).Should().Equal("operationCodes", "conditionsOfExport");
+    }
+
+    [Theory]
+    [InlineData("baselCodes")]
+    [InlineData("rejectedLoadsArrangements")]
+    public async Task PatchSite_BaselCodesOrRejectedLoadsTheOrsHolds_Returns400AndChangesNothing(string field)
+    {
+        await AddSite(901912);
+
+        var response = await Patch(
+            901912,
+            field == "baselCodes" ? new { baselCodes = TwoBaselCodes } : new { rejectedLoadsArrangements = "Other." }
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReadJson(response)).GetProperty("errors").TryGetProperty(field, out _).Should().BeTrue();
+        var answers = _factory.FakeChangeRequests.All.Single().Sites.Single().Answers;
+        answers.BaselCodes.Should().BeNull();
+        answers.RejectedLoadsArrangements.Should().BeNull();
+    }
+
+    // The application journey's rules: one to three approved codes, no duplicates; the arrangements given.
+    [Theory]
+    [InlineData("{\"baselCodes\":[]}", "baselCodes")]
+    [InlineData("{\"baselCodes\":[\"XYZ\"]}", "baselCodes")]
+    [InlineData("{\"baselCodes\":[\"A1181\",\"a1181\"]}", "baselCodes")]
+    [InlineData("{\"baselCodes\":[\"A1181\",\"B3011\",\"GC030\",\"A1010\"]}", "baselCodes")]
+    [InlineData("{\"rejectedLoadsArrangements\":\" \"}", "rejectedLoadsArrangements")]
+    public async Task PatchSite_InvalidBaselCodesOrRejectedLoads_Returns400(string body, string field)
+    {
+        await AddSite(901911);
+
+        var response = await _client.PatchAsync(
+            $"{Sites}/901911",
+            new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReadJson(response)).GetProperty("errors").TryGetProperty(field, out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Submit_WithoutBaselCodesOrRejectedLoads_Returns422NamingThem()
+    {
+        await AddSite(901911);
+        await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = true });
+
+        var response = await _client.PostAsJsonAsync(SubmitUrl, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ReadJson(response)).GetProperty("errors").EnumerateObject().Select(p => p.Name)
+            .Should()
+            .BeEquivalentTo("sites[901911].baselCodes", "sites[901911].rejectedLoadsArrangements");
+    }
+
     // ---------------------------------------------------------------- RA-667 conditions of export: steel/aluminium only
 
     private void SeedPlastic(Action<AccreditationApplicationModel>? change = null) =>
@@ -450,7 +552,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
 
         Strings(SiteIn(draft, 901911).GetProperty("missingFields"))
             .Should()
-            .Equal("coordinates", "operationCodes", "besEvidence");
+            .Equal("coordinates", "operationCodes", "baselCodes", "rejectedLoadsArrangements", "besEvidence");
         Strings(SiteIn(draft, 901912).GetProperty("missingFields")).Should().Equal("operationCodes");
     }
 
@@ -479,7 +581,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         SeedPlastic(accreditation => FindSite(accreditation, 901911).ConditionsOfExport = true);
         await AddSite(901911);
 
-        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3 });
+        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, baselCodes = B3011, rejectedLoadsArrangements = Loads });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var site = SiteIn(await ReadJson(response), 901911);
@@ -686,7 +788,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     public async Task BesEvidence_CleanUploadSatisfiesTheRequirementAndRemovingItRestoresIt()
     {
         await AddSite(901911);
-        await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = false });
+        await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = false, baselCodes = B3011, rejectedLoadsArrangements = Loads });
         var fileUploadId = await SeedCleanUpload("file-1", "bes.pdf");
 
         var added = await _client.PostAsJsonAsync(
@@ -714,7 +816,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     {
         await AddSite(901911);
 
-        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = true });
+        var response = await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = true, baselCodes = B3011, rejectedLoadsArrangements = Loads });
 
         var site = SiteIn(await ReadJson(response), 901911);
         site.GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
@@ -1001,7 +1103,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     {
         SeedAccreditationWith(accreditationChange);
         await AddSite(901911);
-        await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = false });
+        await Patch(901911, new { coordinates = "13.0827, 80.2707", operationCodes = R3, conditionsOfExport = false, baselCodes = B3011, rejectedLoadsArrangements = Loads });
         var draft = _factory.FakeChangeRequests.All.Single();
         draft.Sites.Single().BesEvidence = new BesEvidenceModel { BesEvidenceUploads = requested };
         (await _factory.FakeChangeRequests.UpdateAsync(draft, Ct)).Should().BeTrue();
@@ -1429,6 +1531,10 @@ public sealed class AccreditationChangeCaseManagementHandOffTests : IDisposable
 
     private static readonly string[] R3 = ["R3"];
 
+    // RA-667: 901911 (India) holds no Basel/OECD code or rejected-loads arrangements, which RA-492 asks for.
+    private static readonly string[] B3011 = ["B3011"];
+    private const string Loads = "Rejected loads are returned to the UK exporter.";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly AccreditationChangeTestFactory _factory = new();
@@ -1771,6 +1877,11 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
     private static readonly string Base = $"/api/v1/accreditation-changes/{Org}/{AppId}";
     private static readonly string[] R3 = ["R3"];
 
+    // RA-667: 901911 (India) holds no Basel/OECD code or rejected-loads arrangements, which RA-492 asks for.
+    private static readonly string[] BaselCodes = ["A1181", "GC030"];
+    private static readonly string[] B3011 = ["B3011"];
+    private const string Loads = "Rejected loads are returned to the UK exporter.";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly FakeManagementBe _managementBe = new();
@@ -1803,7 +1914,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
                 .StatusCode.Should().Be(HttpStatusCode.Created);
         await _client.PatchAsJsonAsync(
             $"{Base}/requests/current/sites/901911",
-            new { coordinates = "28.6139, 77.2090", operationCodes = R3, conditionsOfExport = true },
+            new { coordinates = "28.6139, 77.2090", operationCodes = R3, conditionsOfExport = true, baselCodes = B3011, rejectedLoadsArrangements = Loads },
             Ct
         );
         await _client.PatchAsJsonAsync(
@@ -2037,7 +2148,7 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
             .StatusCode.Should().Be(HttpStatusCode.Created);
         (await _client.PatchAsJsonAsync(
                 $"{Base}/requests/current/sites/901911",
-                new { coordinates = "28.6139, 77.2090", operationCodes = R3, conditionsOfExport = false },
+                new { coordinates = "28.6139, 77.2090", operationCodes = R3, conditionsOfExport = false, baselCodes = BaselCodes, rejectedLoadsArrangements = Loads },
                 Ct
             ))
             .StatusCode.Should()
@@ -2059,10 +2170,22 @@ public sealed class AccreditationChangeCaseManagementHttpTests : IDisposable
         site["coordinates"]!.GetValue<string>().Should().Be("28.6139, 77.2090");
         site["operationCodes"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal("R3");
         site["conditionsOfExport"]!.GetValue<bool>().Should().BeFalse();
+        site["code1"]!.GetValue<string>().Should().Be("A1181");
+        site["code2"]!.GetValue<string>().Should().Be("GC030");
+        site["code3"].Should().BeNull();
+        site["repatriatedLoads"]!.GetValue<string>().Should().Be(Loads);
         site["isEu"]!.GetValue<bool>().Should().BeFalse();
         site["isOecd"]!.GetValue<bool>().Should().BeFalse();
         site["suppliedFields"]!.AsArray().Select(f => f!.GetValue<string>())
-            .Should().Equal("coordinates", "operationCodes", "conditionsOfExport", "besEvidence");
+            .Should()
+            .Equal(
+                "coordinates",
+                "operationCodes",
+                "baselCodes",
+                "rejectedLoadsArrangements",
+                "conditionsOfExport",
+                "besEvidence"
+            );
         site["chargePence"]!.GetValue<int>().Should().Be(32800);
         var file = site["besEvidence"]!["files"]!.AsArray().Should().ContainSingle().Subject!;
         file["fileId"]!.GetValue<string>().Should().Be("file-1");

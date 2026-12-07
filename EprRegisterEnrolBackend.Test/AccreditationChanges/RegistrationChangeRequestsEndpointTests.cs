@@ -255,7 +255,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         interim.GetProperty("country").GetString().Should().Be("Spain");
         interim.GetProperty("contactName").GetString().Should().Be("Ana Ruiz");
         interim.GetProperty("operationCodes")[0].GetString().Should().Be("R13");
-        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(4);
+        // RA-667: with its Basel/OECD codes and rejected-loads arrangements.
+        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(6);
         view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
         view.GetProperty("requests").GetArrayLength().Should().Be(0);
         view.GetProperty("pendingOrsIds").GetArrayLength().Should().Be(0);

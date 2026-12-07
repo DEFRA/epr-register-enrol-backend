@@ -534,6 +534,12 @@ public class ChangeRequestSiteAnswers
     public List<string>? OperationCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
 
+    /// <summary>
+    /// RA-667: the Basel Convention/OECD codes (one to three) for an ORS that holds none. Locked, like the four above,
+    /// once the ORS holds one; granted as its Code1-3.
+    /// </summary>
+    public List<string>? BaselCodes { get; set; }
+
     // RA-698: the values an operator changes while answering a query. Unlike the four above these override the ORS's
     // own values, which are not locked.
     public string? SiteName { get; set; }
@@ -545,6 +551,8 @@ public class ChangeRequestSiteAnswers
     public string? ContactName { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
+
+    // RA-667: also an add's answer for an ORS that holds no arrangements, locked once it holds some.
     public string? RejectedLoadsArrangements { get; set; }
 
     /// <summary>RA-698: the queried ORS's interim sites the operator changed, keyed by the interim site's SiteId.</summary>
@@ -730,6 +738,11 @@ public class PatchChangeRequestSiteRequest : IOverseasSiteDetailsFields
     public string? Coordinates { get; set; }
     public List<string>? OperationCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
+
+    // RA-667: an add's Basel/OECD codes and rejected-loads arrangements, for an ORS that holds none. An update's
+    // arrangements are its RepatriatedLoads detail below.
+    public List<string>? BaselCodes { get; set; }
+    public string? RejectedLoadsArrangements { get; set; }
 
     // RA-682: an update item's editable details. Absent means unchanged.
     public string? SiteName { get; set; }

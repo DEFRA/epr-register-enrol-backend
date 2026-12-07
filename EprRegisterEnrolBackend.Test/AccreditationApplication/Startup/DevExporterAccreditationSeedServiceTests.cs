@@ -380,7 +380,9 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         // Added by the operator and deselected: never registered, so on neither tab.
         sites.Where(s => s.IsNewSite).Select(s => s.SiteId).Should().Equal(901913);
         sites[0].ValidFrom.Should().Be("2026-01-01T00:00:00Z");
-        sites.Should().OnlyContain(s => s.ContactName != null && s.Code1 != null);
+        sites.Should().OnlyContain(s => s.ContactName != null);
+        // RA-667: India has no Basel/OECD code or rejected-loads arrangements, which RA-492 asks for.
+        sites.Where(s => s.Code1 is null && s.RepatriatedLoads is null).Select(s => s.SiteId).Should().Equal(901911);
         // RA-739: Rotterdam has one interim site, so Case Management's Application summary shows the section.
         sites.Where(s => s.InterimSites.Count > 0).Select(s => s.SiteId).Should().Equal(901914);
         var rotterdam = sites.Single(s => s.SiteId == 901914);

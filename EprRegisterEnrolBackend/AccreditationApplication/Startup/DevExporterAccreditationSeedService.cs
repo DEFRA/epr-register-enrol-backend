@@ -528,7 +528,7 @@ public class DevExporterAccreditationSeedService(
     // and four registered only: two complete (France and, RA-739, the Netherlands with an interim
     // site: EU and OECD, so no BES evidence), listed first so both can be added and submitted
     // together; country only (India: outside the EU and OECD, so BES evidence unless the conditions
-    // of export are met); and coordinates only (Turkey: OECD, so no BES evidence). Plus one never
+    // of export are met; RA-667: and no Basel/OECD code or rejected-loads arrangements); and coordinates only (Turkey: OECD, so no BES evidence). Plus one never
     // registered (see NeverRegisteredOrs), which neither tab lists and which cannot be added to a
     // change request. The Registered tab lists them in this order.
     private static List<OverseasSiteModel> InYearChangeOverseasSites(int year)
@@ -570,7 +570,8 @@ public class DevExporterAccreditationSeedService(
             InYearChangeOrs(
                 Ors(901911, "006", "Delhi Polymers Pvt", "901911 Industrial Estate", "India", null, []),
                 isEu: false,
-                isOecd: false
+                isOecd: false,
+                wasteDetails: false
             ),
             InYearChangeOrs(
                 Ors(901912, "007", "Izmir Recycling AS", "901912 Industrial Estate", "Turkey", null, []),
@@ -767,14 +768,16 @@ public class DevExporterAccreditationSeedService(
     }
 
     // The contact and waste details a registration holds, and only the given coordinates, R codes
-    // and conditions of export.
+    // and conditions of export. RA-667: without wasteDetails, no Basel/OECD code or rejected-loads
+    // arrangements either, which RA-492 then asks for.
     private static OverseasSiteModel InYearChangeOrs(
         OverseasSiteModel site,
         bool isEu,
         bool isOecd,
         string? coordinates = null,
         List<string>? operationCodes = null,
-        bool? conditionsOfExport = null
+        bool? conditionsOfExport = null,
+        bool wasteDetails = true
     )
     {
         site.IsEu = isEu;
@@ -785,8 +788,11 @@ public class DevExporterAccreditationSeedService(
         site.ContactName = "Site Manager";
         site.ContactEmail = $"site{site.SiteId}@example.com";
         site.ContactPhone = "+44 1234 567890";
-        site.Code1 = "B3011";
-        site.RepatriatedLoads = "Rejected loads are returned to the UK exporter.";
+        if (wasteDetails)
+        {
+            site.Code1 = "B3011";
+            site.RepatriatedLoads = "Rejected loads are returned to the UK exporter.";
+        }
         return site;
     }
 
