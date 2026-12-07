@@ -767,6 +767,7 @@ public class HttpCaseWorkingApiAdapter(
             {
                 siteId = s.SiteId,
                 siteNumber = s.SiteNumber,
+                changeId = s.ChangeId,
                 changes = s.Changes,
             }),
             NewBesEvidenceFiles = response.NewBesFiles.Select(f => new

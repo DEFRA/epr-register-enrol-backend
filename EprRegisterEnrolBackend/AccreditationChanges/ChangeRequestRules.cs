@@ -349,22 +349,30 @@ public static class ChangeRequestRules
         var interimSites = open
             ? QueriedItemRules
                 .ActiveInterimSites(site)
-                .Select(interim =>
-                {
-                    var answers = item.Answers.InterimSites.Find(a => a.SiteId == interim.SiteId);
-                    string? Pick(QueriedItemRules.Field<ChangeRequestInterimSiteAnswers, InterimSiteModel> field) =>
-                        (answers is null ? null : field.Get(answers)) ?? field.Base(interim);
-                    var values = QueriedItemRules.InterimFields.ToDictionary(f => f.Key, Pick);
-                    return new InterimSiteEditView(
-                        interim.SiteId,
-                        interim.SiteNumber,
-                        interim.Country,
-                        interim.OperationCodes,
-                        values,
-                        QueriedItemRules.EditableInterimFields,
-                        QueriedItemRules.LockedInterimFields
-                    );
-                })
+                .Select(interim => new InterimSiteEditView(
+                    interim.SiteId,
+                    interim.SiteNumber,
+                    interim.Country,
+                    interim.OperationCodes,
+                    InterimValues(interim, item.Answers.InterimSites.Find(a => a.SiteId == interim.SiteId)),
+                    QueriedItemRules.EditableInterimFields,
+                    QueriedItemRules.LockedInterimFields
+                ))
+                // RA-667: then the interim sites the item adds, answered the same way.
+                .Concat(
+                    QueriedItemRules
+                        .AddedInterimSites(item)
+                        .Select(addition => new InterimSiteEditView(
+                            null,
+                            null,
+                            addition.Proposed!.Country,
+                            addition.Proposed.OperationCodes,
+                            InterimValues(addition.Proposed, QueriedItemRules.AnswersFor(item.Answers, addition)),
+                            QueriedItemRules.EditableInterimFields,
+                            QueriedItemRules.LockedInterimFields,
+                            addition.ChangeId
+                        ))
+                )
                 .ToList()
             : [];
         return new QueryDetailsView(
@@ -377,6 +385,16 @@ public static class ChangeRequestRules
             interimSites
         );
     }
+
+    // An interim site's editable values: the operator's answer over its own (or its proposed) value.
+    private static Dictionary<string, string?> InterimValues(
+        IInterimSiteFields interim,
+        ChangeRequestInterimSiteAnswers? answers
+    ) =>
+        QueriedItemRules.InterimFields.ToDictionary(
+            f => f.Key,
+            f => (answers is null ? null : f.Get(answers)) ?? f.Base(interim)
+        );
 
     /// <summary>
     /// RA-659: whether the item's ORS is approved (selected) or only registered, which its RA-681 label follows: a new
@@ -492,15 +510,19 @@ public sealed record QueryDetailsView(
     List<InterimSiteEditView> InterimSites
 );
 
-/// <summary>RA-698: an interim site of a queried ORS: its effective values by field, and what may be changed.</summary>
+/// <summary>
+/// RA-698: an interim site of a queried ORS: its effective values by field, and what may be changed. RA-667: one the
+/// item adds has no <see cref="SiteId"/> or <see cref="SiteNumber"/> yet, only the <see cref="ChangeId"/> of its add.
+/// </summary>
 public sealed record InterimSiteEditView(
-    int SiteId,
-    string SiteNumber,
+    int? SiteId,
+    string? SiteNumber,
     string Country,
     List<string> OperationCodes,
     Dictionary<string, string?> Values,
     IReadOnlyList<string> EditableFields,
-    IReadOnlyList<string> LockedFields
+    IReadOnlyList<string> LockedFields,
+    Guid? ChangeId = null
 );
 
 /// <summary>

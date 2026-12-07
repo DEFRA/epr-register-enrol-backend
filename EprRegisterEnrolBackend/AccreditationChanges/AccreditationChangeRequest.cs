@@ -559,10 +559,18 @@ public class ChangeRequestSiteAnswers
     public List<ChangeRequestInterimSiteAnswers> InterimSites { get; set; } = [];
 }
 
-/// <summary>RA-698: what the operator changed on one interim site of the queried ORS. Null means unchanged.</summary>
+/// <summary>
+/// RA-698: what the operator changed on one interim site of the queried ORS. Null means unchanged.
+/// RA-667: either an existing interim site, by its <see cref="SiteId"/>, or one the request adds, by the
+/// <see cref="ChangeId"/> of its add change, whose proposed details these override (folded in at the grant).
+/// </summary>
 public class ChangeRequestInterimSiteAnswers
 {
-    public required int SiteId { get; set; }
+    public int? SiteId { get; set; }
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid? ChangeId { get; set; }
+
     public string? SiteName { get; set; }
     public string? AddressLine1 { get; set; }
     public string? AddressLine2 { get; set; }

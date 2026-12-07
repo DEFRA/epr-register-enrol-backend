@@ -1411,6 +1411,45 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Single(after.OverseasSites!.Sites.Single(s => s.SiteId == 2).InterimSites, i => i.SiteName == "Marseille Hub");
     }
 
+    // RA-667: an answer to a query on the interim site the add adds is how that site is created.
+    [Fact]
+    public async Task ApprovedAdd_CreatesAnAddedInterimSiteWithItsQueryAnswers()
+    {
+        var application = await SubmittedAddWithInterimChangesAsync();
+        var request = (await Requests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct))!;
+        var item = request.Sites.Single();
+        var addition = item.InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add);
+        item.Answers.InterimSites =
+        [
+            new ChangeRequestInterimSiteAnswers
+            {
+                ChangeId = addition.ChangeId,
+                SiteName = "Marseille Hub Corrected",
+                ContactEmail = "corrected@example.com",
+            },
+        ];
+        Assert.True(await Requests.UpdateAsync(request, Ct));
+        await MigrateAsync(application);
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 2);
+        var added = Assert.Single(site.InterimSites, i => i.SiteNumber == "003");
+        Assert.Equal("Marseille Hub Corrected", added.SiteName);
+        Assert.Equal("corrected@example.com", added.ContactEmail);
+        Assert.Equal("France", added.Country);
+        Assert.Equal(["R3", "R13"], added.OperationCodes);
+        Assert.DoesNotContain(site.InterimSites, i => i.SiteName == "Marseille Hub");
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal("Marseille Hub Corrected", ModelInterim(ors, "003").SiteName);
+        Assert.Equal(
+            "Marseille Hub Corrected",
+            (await ItemAsync()).InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add).Proposed!.SiteName
+        );
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
     // An interim site change that no longer fits the ORS refuses the whole grant before anything is written.
     [Fact]
     public async Task ApprovedAdd_InterimSiteGoneSinceSubmit_IsRefusedAndWritesNothing()

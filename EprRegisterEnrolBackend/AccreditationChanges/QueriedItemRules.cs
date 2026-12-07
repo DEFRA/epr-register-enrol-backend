@@ -54,7 +54,8 @@ public static class QueriedItemRules
         ),
     ];
 
-    internal static readonly IReadOnlyList<Field<ChangeRequestInterimSiteAnswers, InterimSiteModel>> InterimFields =
+    // Read against IInterimSiteFields: an existing interim site's own values, or an added one's proposed details.
+    internal static readonly IReadOnlyList<Field<ChangeRequestInterimSiteAnswers, IInterimSiteFields>> InterimFields =
     [
         new(SiteName, b => b.SiteName, a => a.SiteName, (a, v) => a.SiteName = v, s => s.SiteName, true),
         new(AddressLine1, b => b.AddressLine1, a => a.AddressLine1, (a, v) => a.AddressLine1 = v, s => s.AddressLine1, true),
@@ -103,6 +104,46 @@ public static class QueriedItemRules
     }
 
     /// <summary>
+    /// RA-667: the interim sites the item adds that can be answered: every add change with details that the grant has
+    /// not yet created. The rule is the item's, not its kind's, so it covers any queried item that adds interim sites.
+    /// </summary>
+    public static IEnumerable<InterimSiteChange> AddedInterimSites(ChangeRequestSite item) =>
+        item.InterimSiteChanges.Where(c =>
+            c.Action == InterimSiteChangeAction.Add && c.Proposed is not null && c.InterimSiteId is null
+        );
+
+    /// <summary>RA-667: the answers to the interim site an add change adds, or null when it has none.</summary>
+    public static ChangeRequestInterimSiteAnswers? AnswersFor(ChangeRequestSiteAnswers answers, InterimSiteChange addition) =>
+        answers.InterimSites.Find(a => a.ChangeId == addition.ChangeId);
+
+    /// <summary>RA-667: an added interim site's proposed details with the operator's answers to a query over them.</summary>
+    public static InterimSiteDetails Effective(InterimSiteDetails proposed, ChangeRequestInterimSiteAnswers? answers) =>
+        answers is null
+            ? proposed
+            : proposed with
+            {
+                SiteName = answers.SiteName ?? proposed.SiteName,
+                AddressLine1 = answers.AddressLine1 ?? proposed.AddressLine1,
+                AddressLine2 = answers.AddressLine2 ?? proposed.AddressLine2,
+                TownOrCity = answers.TownOrCity ?? proposed.TownOrCity,
+                StateOrRegion = answers.StateOrRegion ?? proposed.StateOrRegion,
+                Postcode = answers.Postcode ?? proposed.Postcode,
+                ContactName = answers.ContactName ?? proposed.ContactName,
+                ContactEmail = answers.ContactEmail ?? proposed.ContactEmail,
+                ContactPhone = answers.ContactPhone ?? proposed.ContactPhone,
+            };
+
+    /// <summary>
+    /// RA-667: the grant's first step for an item that adds interim sites: each addition's answers to a query are
+    /// written into its proposed details, so the site is created as the operator corrected it. Idempotent.
+    /// </summary>
+    public static void FoldAddedInterimAnswers(ChangeRequestSite item)
+    {
+        foreach (var addition in AddedInterimSites(item))
+            addition.Proposed = Effective(addition.Proposed!, AnswersFor(item.Answers, addition));
+    }
+
+    /// <summary>
     /// Applies the body's non-null values to the ORS's answers. A value equal to the ORS's own is a revert, so the answer
     /// is dropped rather than kept as a "change" that changes nothing.
     /// </summary>
@@ -112,7 +153,7 @@ public static class QueriedItemRules
     internal static void Apply(
         ChangeRequestInterimSiteAnswers answers,
         PatchQueriedSiteRequest body,
-        InterimSiteModel site
+        IInterimSiteFields site
     ) => ApplyFields(InterimFields, answers, body, site);
 
     private static void ApplyFields<TAnswers, TBase>(
@@ -168,13 +209,19 @@ public static class QueriedItemRules
             foreach (var field in InterimFields)
             {
                 if (field.Get(interim) is { } value)
-                    values[InterimKey(interim.SiteId, field.Key)] = value;
+                    values[InterimKey(interim, field.Key)] = value;
             }
         }
         return values;
     }
 
     public static string InterimKey(int siteId, string field) => $"interimSites[{siteId}].{field}";
+
+    /// <summary>RA-667: an added interim site's field key, by its add change's id.</summary>
+    public static string InterimKey(Guid changeId, string field) => $"interimSites[{changeId}].{field}";
+
+    private static string InterimKey(ChangeRequestInterimSiteAnswers answers, string field) =>
+        answers.ChangeId is { } changeId ? InterimKey(changeId, field) : InterimKey(answers.SiteId ?? 0, field);
 
     /// <summary>
     /// The fields whose answer differs from the answers when the query was raised. An answer undone since (back at the

@@ -2023,6 +2023,36 @@ public class HttpCaseWorkingApiAdapterTests
         root.TryGetProperty("removedBesFileIds", out _).Should().BeFalse();
     }
 
+    // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id alone.
+    [Fact]
+    public async Task ResumeChangeRequestItemFromQueryAsync_SendsAnAddedInterimSiteByItsChangeId()
+    {
+        var (adapter, handler) = CreateAdapter();
+        var changeId = Guid.NewGuid();
+
+        await adapter.ResumeChangeRequestItemFromQueryAsync(
+            QueriedItem(Guid.NewGuid()),
+            QueryContact(),
+            QueryResponse() with
+            {
+                InterimSites =
+                [
+                    new InterimSiteResponse(5, "003", new Dictionary<string, string?> { ["townOrCity"] = "Nice" }),
+                    new InterimSiteResponse(null, null, new Dictionary<string, string?> { ["siteName"] = "Added" }, changeId),
+                ],
+            },
+            TestContext.Current.CancellationToken
+        );
+
+        var interims = JsonDocument.Parse(handler.CapturedRequestBody!).RootElement.GetProperty("interimSites");
+        interims[0].TryGetProperty("changeId", out _).Should().BeFalse();
+        var added = interims[1];
+        added.GetProperty("changeId").GetGuid().Should().Be(changeId);
+        added.TryGetProperty("siteId", out _).Should().BeFalse();
+        added.TryGetProperty("siteNumber", out _).Should().BeFalse();
+        added.GetProperty("changes").GetProperty("siteName").GetString().Should().Be("Added");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

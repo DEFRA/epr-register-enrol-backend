@@ -74,6 +74,9 @@ internal static class ChangeRequestUpdateGrant
         if (changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no accreditation to grant it on.");
 
+        // RA-667: an interim site the item adds is created as the operator corrected it in answer to a query.
+        QueriedItemRules.FoldAddedInterimAnswers(item);
+
         // Mongo keeps dates to the millisecond: an interim site added at a finer time would never match it again once
         // read back (AddedBefore). The valid-from date is a UK date at midnight, so this only normalises its kind.
         validFrom = ToMilliseconds(validFrom);

@@ -32,6 +32,8 @@ public static class QueriedItemEndpoints
     {
         group.MapPatch("items/{itemId:guid}/answers", PatchAnswers);
         group.MapPatch("items/{itemId:guid}/interim-sites/{interimSiteId:int}/answers", PatchInterimSiteAnswers);
+        // RA-667: an interim site the item adds, by its add change's id.
+        group.MapPatch("items/{itemId:guid}/interim-sites/{changeId:guid}/answers", PatchAddedInterimSiteAnswers);
         group.MapPost("items/{itemId:guid}/bes-evidence/initiate", InitiateBesEvidenceUpload);
         group.MapPost("items/{itemId:guid}/bes-evidence/files", AddBesEvidenceFile);
         group.MapDelete("items/{itemId:guid}/bes-evidence/files/{fileId}", DeleteBesEvidenceFile);
@@ -105,7 +107,7 @@ public static class QueriedItemEndpoints
         return await AccreditationChangeEndpoints.SaveAndViewAsync(request!, accreditation!, services);
     }
 
-    private static async Task<IResult> PatchInterimSiteAnswers(
+    private static Task<IResult> PatchInterimSiteAnswers(
         string organisationId,
         string applicationId,
         Guid itemId,
@@ -113,6 +115,55 @@ public static class QueriedItemEndpoints
         PatchQueriedSiteRequest body,
         IValidator<PatchQueriedSiteRequest> validator,
         [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        PatchInterimAsync(
+            (organisationId, applicationId, itemId),
+            body,
+            validator,
+            services,
+            (item, site) =>
+                QueriedItemRules.ActiveInterimSites(site).FirstOrDefault(s => s.SiteId == interimSiteId) is { } interim
+                    ? (interim, a => a.SiteId == interimSiteId, () => new() { SiteId = interimSiteId })
+                    : null
+        );
+
+    /// <summary>
+    /// RA-667: an answer to an interim site the queried item adds: its name, address and contact, over the details it
+    /// was submitted with. Its country and recycling operations stay locked, as an existing interim site's do.
+    /// </summary>
+    private static Task<IResult> PatchAddedInterimSiteAnswers(
+        string organisationId,
+        string applicationId,
+        Guid itemId,
+        Guid changeId,
+        PatchQueriedSiteRequest body,
+        IValidator<PatchQueriedSiteRequest> validator,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) =>
+        PatchInterimAsync(
+            (organisationId, applicationId, itemId),
+            body,
+            validator,
+            services,
+            (item, _) =>
+                QueriedItemRules.AddedInterimSites(item).FirstOrDefault(c => c.ChangeId == changeId) is { } addition
+                    ? (addition.Proposed!, a => a.ChangeId == changeId, () => new() { ChangeId = changeId })
+                    : null
+        );
+
+    // The interim site an answer is for: its values before any answer, which answers are its, and a new empty one.
+    private delegate (
+        IInterimSiteFields Base,
+        Predicate<ChangeRequestInterimSiteAnswers> IsFor,
+        Func<ChangeRequestInterimSiteAnswers> Create
+    )? InterimTarget(ChangeRequestSite item, OverseasSiteModel site);
+
+    private static async Task<IResult> PatchInterimAsync(
+        (string OrganisationId, string ApplicationId, Guid ItemId) ids,
+        PatchQueriedSiteRequest body,
+        IValidator<PatchQueriedSiteRequest> validator,
+        AccreditationChangeEndpoints.ChangeServices services,
+        InterimTarget target
     )
     {
         var locked = QueriedItemRules.LockedViolations(body, interim: true);
@@ -130,34 +181,36 @@ public static class QueriedItemEndpoints
             return Results.ValidationProblem(validation.ToDictionary());
 
         var (error, accreditation, request, item, site) = await LoadQueriedAsync(
-            organisationId,
-            applicationId,
-            itemId,
+            ids.OrganisationId,
+            ids.ApplicationId,
+            ids.ItemId,
             services
         );
         if (error is not null)
             return error;
 
-        // No adding or removing interim sites: only an active one of this ORS can be answered.
-        var interim = QueriedItemRules.ActiveInterimSites(site).FirstOrDefault(s => s.SiteId == interimSiteId);
-        if (interim is null)
+        // No adding or removing interim sites: only an active one of this ORS, or one the item adds, can be answered.
+        if (target(item!, site!) is not var (interimBase, isFor, create))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
-                    ["interimSiteId"] = ["This is not an active interim site of the queried overseas site."],
+                    ["interimSiteId"] =
+                    [
+                        "This is not an active interim site of the queried overseas site or one the request adds.",
+                    ],
                 },
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
 
-        var answers = item!.Answers.InterimSites.Find(a => a.SiteId == interimSiteId);
+        var answers = item!.Answers.InterimSites.Find(isFor);
         if (answers is null)
         {
-            answers = new ChangeRequestInterimSiteAnswers { SiteId = interimSiteId };
+            answers = create();
             item.Answers.InterimSites.Add(answers);
         }
-        QueriedItemRules.Apply(answers, body, interim);
+        QueriedItemRules.Apply(answers, body, interimBase);
         // An interim site back at its own values holds no answers.
-        item.Answers.InterimSites.RemoveAll(a => a.SiteId == interimSiteId && !HasAnswer(a));
+        item.Answers.InterimSites.RemoveAll(a => isFor(a) && !HasAnswer(a));
         return await AccreditationChangeEndpoints.SaveAndViewAsync(request!, accreditation!, services);
     }
 
@@ -474,13 +527,34 @@ public static class QueriedItemEndpoints
             .ToDictionary(f => f.Key, f => (string?)(f.Get(item.Answers) ?? f.Base(site) ?? string.Empty));
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
+        // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id.
         var interimSites = QueriedItemRules
             .ActiveInterimSites(site)
             .Select(interimSite => new InterimSiteResponse(
                 interimSite.SiteId,
                 interimSite.SiteNumber,
-                BuildInterimChanges(item, interimSite, changed)
+                BuildInterimChanges(
+                    item.Answers.InterimSites.Find(a => a.SiteId == interimSite.SiteId),
+                    interimSite,
+                    key => QueriedItemRules.InterimKey(interimSite.SiteId, key),
+                    changed
+                )
             ))
+            .Concat(
+                QueriedItemRules
+                    .AddedInterimSites(item)
+                    .Select(addition => new InterimSiteResponse(
+                        null,
+                        null,
+                        BuildInterimChanges(
+                            QueriedItemRules.AnswersFor(item.Answers, addition),
+                            addition.Proposed!,
+                            key => QueriedItemRules.InterimKey(addition.ChangeId, key),
+                            changed
+                        ),
+                        addition.ChangeId
+                    ))
+            )
             .Where(s => s.Changes.Count > 0)
             .ToList();
 
@@ -490,19 +564,18 @@ public static class QueriedItemEndpoints
     }
 
     private static Dictionary<string, string?> BuildInterimChanges(
-        ChangeRequestSite item,
-        InterimSiteModel interimSite,
+        ChangeRequestInterimSiteAnswers? answer,
+        IInterimSiteFields interimSite,
+        Func<string, string> keyOf,
         IReadOnlyCollection<string> changed
-    )
-    {
-        var answer = item.Answers.InterimSites.Find(a => a.SiteId == interimSite.SiteId);
-        return QueriedItemRules
-            .InterimFields.Where(f => changed.Contains(QueriedItemRules.InterimKey(interimSite.SiteId, f.Key)))
+    ) =>
+        QueriedItemRules
+            .InterimFields.Where(f => changed.Contains(keyOf(f.Key)))
             .ToDictionary(
                 f => f.Key,
                 f => (string?)((answer is null ? null : f.Get(answer)) ?? f.Base(interimSite) ?? string.Empty)
             );
-    }
+
     private static async Task<IResult> QueryFromCaseManagement(
         Guid workItemId,
         QueryFromCaseManagementRequest body,
