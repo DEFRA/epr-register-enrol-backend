@@ -14,14 +14,9 @@ public static class ApplicationFields
     public const string ReservedAccreditationNumber = "details.reservedAccreditationNumber";
     public const string AccreditationId = "details.accreditationId";
 
-    /// <summary>
-    /// Accreditation applications only (the other types share the collection), as a raw filter document for reads
-    /// that are not typed. <see cref="Accreditations"/> is this same match.
-    /// </summary>
-    public static BsonDocument AccreditationsDocument =>
-        new(ApplicationType, nameof(Entities.ApplicationType.Accreditation));
-
     /// <summary>Accreditation applications only (the other types share the collection).</summary>
     public static FilterDefinition<ApplicationEntity> Accreditations =>
-        new BsonDocumentFilterDefinition<ApplicationEntity>(AccreditationsDocument);
+        new BsonDocumentFilterDefinition<ApplicationEntity>(
+            new BsonDocument(ApplicationType, nameof(Entities.ApplicationType.Accreditation))
+        );
 }

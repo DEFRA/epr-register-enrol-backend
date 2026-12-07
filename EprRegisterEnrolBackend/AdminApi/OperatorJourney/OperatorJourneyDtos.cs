@@ -24,12 +24,17 @@ public sealed record OperatorJourneyAccreditationDto(
     DateTime UpdatedAt
 );
 
+/// <summary>
+/// RA-824: an application of any type. <c>AccreditationNumber</c> and <c>Year</c> are an accreditation application's
+/// own, so they are null for every other type.
+/// </summary>
 public sealed record OperatorJourneyApplicationDto(
     string Id,
+    ApplicationType ApplicationType,
     string? ApplicationReference,
     string? AccreditationNumber,
     ApplicationStatus Status,
-    int Year,
+    int? Year,
     string? RegistrationId,
     string? RegistrationNumber,
     MaterialType? Material,

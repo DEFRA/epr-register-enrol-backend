@@ -17,7 +17,7 @@ public static class OperatorJourneyRecordTypes
     public static IReadOnlyList<IOperatorJourneyRecordType> All { get; } =
     [
         new AccreditationRecordType(),
-        new AccreditationApplicationRecordType(),
+        new ApplicationRecordType(),
         new RegistrationRecordType(),
         new OrganisationRecordType(),
         new OverseasSiteRecordType(),
@@ -202,14 +202,21 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
     }
 }
 
-internal sealed class AccreditationApplicationRecordType : VersionedRecordType<ApplicationEntity>
+/// <summary>
+/// RA-753, RA-824: the applications of every <see cref="ApplicationType"/> in <c>applicationVersions</c>, narrowed by the
+/// <c>applicationType</c> filter. The accreditation year is an accreditation application's own, so <c>year</c> is taken
+/// only with exactly <c>applicationType=Accreditation</c>: with any other type the search would drop those records for
+/// a filter that does not apply to them, so it is refused instead (RA-824 AC03).
+/// </summary>
+internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEntity>
 {
     private const string ApplicationReference = "applicationReference";
     private const string CaseManagementWorkItemId = "caseManagementWorkItemId";
+    private const string ApplicationTypeFilter = "applicationType";
     private const string DetailsYear = "details.year";
 
-    public override string Path => "accreditation-applications";
-    public override string EndpointName => "SearchOperatorJourneyAccreditationApplications";
+    public override string Path => "applications";
+    public override string EndpointName => "SearchOperatorJourneyApplications";
 
     public override IReadOnlyList<string> SearchFields { get; } =
     [
@@ -223,6 +230,7 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
 
     public override IReadOnlyList<SearchFilter> Filters { get; } =
     [
+        SearchFilter.EnumNames<ApplicationType>(ApplicationTypeFilter, "invalid_application_type"),
         SearchFilter.EnumNames<ApplicationStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.Year(),
         OperatorJourneyRecordTypes.MaterialFilter,
@@ -234,10 +242,14 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
 
     public override string CollectionName => DomainModelCollections.ApplicationVersions;
 
-    // applicationVersions holds every application type; this record type is the accreditation applications.
-    protected override FilterDefinition<ApplicationEntity> Scope => base.Scope & ApplicationFields.Accreditations;
-
-    public override BsonDocument? TypeRestriction => ApplicationFields.AccreditationsDocument;
+    public override SearchProblem? CheckCombination(OperatorJourneySearch search) =>
+        search.Values(OperatorJourneyRecordTypes.Year).Count > 0
+        && !search.Values<ApplicationType>(ApplicationTypeFilter).SequenceEqual([ApplicationType.Accreditation])
+            ? new SearchProblem(
+                "year_needs_accreditation_only",
+                "year is the accreditation year, which only accreditation applications have. Send it with applicationType=Accreditation and no other applicationType, or leave year out."
+            )
+            : null;
 
     protected override async Task<FilterDefinition<ApplicationEntity>> MatchAsync(
         OperatorJourneySearch search,
@@ -247,6 +259,8 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
     {
         var filter = search.Text is { } text ? await TextMatchAsync(text, search, store, cancellationToken) : Filter.Empty;
 
+        if (search.Values<ApplicationType>(ApplicationTypeFilter) is { Count: > 0 } types)
+            filter &= Filter.In(a => a.ApplicationType, types);
         if (search.Values<ApplicationStatus>(OperatorJourneyRecordTypes.Status) is { Count: > 0 } statuses)
             filter &= Filter.In(a => a.Status, statuses);
         if (search.WholeNumbers(OperatorJourneyRecordTypes.Year) is { Count: > 0 } years)
@@ -337,14 +351,15 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
                 (application, i) =>
                 {
                     var registration = registrations[i];
-                    var details = (AccreditationDetails)application.Details;
+                    var (accreditationNumber, year) = AccreditationNumberAndYear(application);
                     return (object)
                         new OperatorJourneyApplicationDto(
                             application.EntityId.ToString(),
+                            application.ApplicationType,
                             application.ApplicationReference,
-                            details.ReservedAccreditationNumber,
+                            accreditationNumber,
                             application.Status,
-                            details.Year,
+                            year,
                             registration?.EntityId.ToString(),
                             registration?.RegistrationNumber,
                             registration?.Material,
@@ -356,6 +371,19 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
             )
             .ToList();
     }
+
+    // The reserved accreditation number and the accreditation year are an accreditation application's own; the other
+    // types have neither, so they are null. A details type not listed here fails the search rather than show a row
+    // that guesses: a new application type must be added here, and to the row's documentation, when it is added.
+    internal static (string? AccreditationNumber, int? Year) AccreditationNumberAndYear(ApplicationEntity application) =>
+        application.Details switch
+        {
+            AccreditationDetails accreditation => (accreditation.ReservedAccreditationNumber, accreditation.Year),
+            OrsChangeDetails or TonnageChangeDetails or NewRegistrationDetails or AnnualChargeDetails => (null, null),
+            _ => throw new InvalidOperationException(
+                $"Application {application.EntityId} has details of type {application.Details.GetType().Name}, which the Operator journey search does not show."
+            ),
+        };
 }
 
 internal sealed class RegistrationRecordType : VersionedRecordType<RegistrationEntity>
