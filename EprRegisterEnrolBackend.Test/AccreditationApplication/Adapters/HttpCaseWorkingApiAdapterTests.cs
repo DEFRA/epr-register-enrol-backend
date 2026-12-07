@@ -2726,6 +2726,68 @@ public class HttpCaseWorkingApiAdapterTests
         site["operationCodes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("R3", "R13");
     }
 
+    // RA-667: a new ORS added to the accreditation ("New approved ORS") is sent selected, with its accreditation
+    // application id, its accreditation answers in re-accreditation's shape, its BES evidence and its own charge; the
+    // request carries the charge and payment reference. A new registered ORS beside it stays free and answer-less.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewApprovedOrs_SendsItsAccreditationAnswersAndCharge()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(-1, "IYC-ORS-2026-00001"), WorkItem(-2, "IYC-ORS-2026-00002"))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, accreditation) = CreateChangeRequest();
+        var approved = NewOrs(-1, "016");
+        approved.Selected = true;
+        approved.AccreditationApplicationId = accreditation.ApplicationId;
+        approved.Answers.Country = "India";
+        approved.Answers.BaselCodes = ["B3011", "B3020"];
+        approved.Answers.RejectedLoadsArrangements = "Returned to the UK.";
+        approved.Answers.ConditionsOfExport = false;
+        approved.BesEvidence = new BesEvidenceModel
+        {
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel { FileId = "f1", Filename = "bes.pdf", ScanStatus = "Clean", S3Key = "k1" },
+            ],
+        };
+        var registered = NewOrs(-2, "017");
+        request.Sites = [registered, approved];
+        request.SetCharge(ChangeRequestRules.Charge(1));
+        request.PaymentReference = "PR/IYC/0001";
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var body = JsonNode.Parse(handler.CapturedRequestBody!)!;
+        body["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        var payload = body["payload"]!.AsObject();
+        payload["chargePence"]!.GetValue<int>().Should().Be(32800);
+        payload["paymentReference"]!.GetValue<string>().Should().Be("PR/IYC/0001");
+        payload["accreditationReference"]!.GetValue<string>().Should().Be(accreditation.AccreditationReference);
+        var sites = payload["sites"]!.AsArray().Select(s => s!.AsObject()).ToList();
+        // The charged site is sent first.
+        var site = sites[0];
+        site["orsId"]!.GetValue<string>().Should().Be("016");
+        site["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        site["selected"]!.GetValue<bool>().Should().BeTrue();
+        site["accreditationApplicationId"]!.GetValue<string>().Should().Be(accreditation.ApplicationId);
+        site["chargePence"]!.GetValue<int>().Should().Be(32800);
+        site["code1"]!.GetValue<string>().Should().Be("B3011");
+        site["code2"]!.GetValue<string>().Should().Be("B3020");
+        site["repatriatedLoads"]!.GetValue<string>().Should().Be("Returned to the UK.");
+        site["conditionsOfExport"]!.GetValue<bool>().Should().BeFalse();
+        site["besEvidence"]!["files"]!.AsArray().Single()!["filename"]!.GetValue<string>()
+            .Should().Be("bes.pdf");
+        var free = sites[1];
+        free["orsId"]!.GetValue<string>().Should().Be("017");
+        free["selected"]!.GetValue<bool>().Should().BeFalse();
+        free["chargePence"]!.GetValue<int>().Should().Be(0);
+        free["accreditationApplicationId"].Should().BeNull();
+        free.ContainsKey("code1").Should().BeFalse();
+        free.ContainsKey("repatriatedLoads").Should().BeFalse();
+    }
+
     // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and
     // the new ORS with an explicit null, since Case Management reads a missing key as the request's own. The request's
     // id is still sent at the top, for a Case Management that reads only that. The request holds a charged add, so it

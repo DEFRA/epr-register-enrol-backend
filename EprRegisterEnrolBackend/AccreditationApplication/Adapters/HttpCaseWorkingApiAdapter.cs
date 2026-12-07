@@ -412,15 +412,18 @@ public class HttpCaseWorkingApiAdapter(
     }
 
     // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
-    // registered (not selected) and free. It has no BES evidence or interim sites.
+    // registered (not selected) and free. RA-667: one the operator adds to the accreditation ("New approved ORS") is
+    // sent selected, with its accreditation answers in re-accreditation's shape, its BES evidence and its own charge.
+    // Interim sites follow in task 012.
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;
+        var selected = NewOverseasSiteRules.IsSelected(site);
         return new CaseManagementSite
         {
             TypeId = site.ChangeType,
             SiteId = site.SiteId,
-            Selected = false,
+            Selected = selected,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
             SiteAddress = OverseasSiteAddress.Format(answers.AddressLine1, answers.TownOrCity, answers.Country),
@@ -435,8 +438,13 @@ public class HttpCaseWorkingApiAdapter(
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = answers.OperationCodes,
+            Code1 = selected ? answers.BaselCodes?.ElementAtOrDefault(0) : null,
+            Code2 = selected ? answers.BaselCodes?.ElementAtOrDefault(1) : null,
+            Code3 = selected ? answers.BaselCodes?.ElementAtOrDefault(2) : null,
+            RepatriatedLoads = selected ? answers.RejectedLoadsArrangements : null,
+            ConditionsOfExport = selected ? answers.ConditionsOfExport : null,
             InterimSites = [],
-            BesEvidence = BesEvidenceFiles(null),
+            BesEvidence = BesEvidenceFiles(selected ? site.BesEvidence : null),
             ChargePence = site.ChargePence ?? 0,
         };
     }

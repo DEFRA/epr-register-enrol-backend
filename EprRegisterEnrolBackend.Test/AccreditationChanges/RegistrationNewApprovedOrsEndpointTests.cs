@@ -427,4 +427,128 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 
         (await client.DeleteAsync($"{BesFilesPath(itemId)}/nope", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
+
+    // ------------------------------------------------------------------ RA-667 task 010: accreditation, charge, submit
+
+    // A complete new approved ORS (Portugal, plastic: no conditions or BES) beside a complete new registered one.
+    private static async Task<(string Approved, string Registered)> MixedNewSites(HttpClient client)
+    {
+        var approved = await CompleteNewSite(client);
+        (await client.PatchAsJsonAsync(
+            NewSitePath(approved),
+            new { selected = true, baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned." },
+            Ct
+        )).StatusCode.Should().Be(HttpStatusCode.OK);
+        var registered = await CompleteNewSite(client);
+        (await client.PatchAsJsonAsync(NewSitePath(registered), new { selected = false }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        return (approved, registered);
+    }
+
+    // Selecting a new ORS puts it, and the draft, on the accreditation it joins; answering No takes them off again.
+    [Fact]
+    public async Task PatchNewSite_Selected_HoldsTheAccreditation_AndNoReleasesIt()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var accreditation = await SeedApprovedAccreditation(factory);
+        var itemId = await CompleteNewSite(client);
+
+        var selected = await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = true }, Ct);
+
+        selected.StatusCode.Should().Be(HttpStatusCode.OK);
+        ItemIn(await Json(selected), itemId).GetProperty("accreditationApplicationId").GetString()
+            .Should().Be(accreditation.ApplicationId);
+        var held = (await StoredDraft(factory))!;
+        held.ApplicationId.Should().Be(accreditation.ApplicationId);
+        held.AccreditationReference.Should().Be("A26EX0500030001PL");
+        held.Sites.Single().AccreditationApplicationId.Should().Be(accreditation.ApplicationId);
+
+        (await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = false }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var released = (await StoredDraft(factory))!;
+        released.ApplicationId.Should().BeNull();
+        released.AccreditationReference.Should().BeNull();
+        released.Sites.Single().AccreditationApplicationId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RemoveNewSite_TheLastApprovedOne_ReleasesTheAccreditation()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        var (approved, _) = await MixedNewSites(client);
+
+        (await client.DeleteAsync(NewSitePath(approved), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await StoredDraft(factory))!.ApplicationId.Should().BeNull();
+    }
+
+    // Only the new approved ORS is charged: £328.00, and the draft's total is that.
+    [Fact]
+    public async Task Draft_MixedNewOrss_ChargesOnlyTheApprovedOne()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        await MixedNewSites(client);
+
+        var charge = (await GetView(client, $"{Path}/requests/current")).GetProperty("charge");
+
+        charge.GetProperty("chargeableSites").GetInt32().Should().Be(1);
+        charge.GetProperty("chargePerSitePence").GetInt32().Should().Be(32800);
+        charge.GetProperty("totalPence").GetInt32().Should().Be(32800);
+    }
+
+    [Fact]
+    public async Task Submit_NewApprovedOrsWithoutAPaymentReference_Returns400AndSendsNothing()
+    {
+        using var baseFactory = Factory();
+        var (factory, sent) = SubmittingFactory(baseFactory);
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        await MixedNewSites(client);
+
+        var response = await client.PostAsJsonAsync(SubmitPath, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(response)).GetProperty("errors").TryGetProperty("PaymentReference", out _).Should().BeTrue();
+        sent.Calls.Should().BeEmpty();
+    }
+
+    // Submitted with the payment reference, the charge is snapshotted (the approved ORS's £328.00, the registered
+    // one's 0), each new ORS gets its ORS id, and Case Management is sent the approved one with its accreditation.
+    [Fact]
+    public async Task Submit_MixedNewOrss_TakesThePaymentAndSnapshotsTheCharge()
+    {
+        using var baseFactory = Factory();
+        var (factory, sent) = SubmittingFactory(baseFactory);
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var accreditation = await SeedApprovedAccreditation(factory);
+        await MixedNewSites(client);
+
+        var response = await client.PostAsJsonAsync(
+            SubmitPath,
+            new { fullName = "Jane Smith", jobTitle = "Director", paymentReference = "PR/IYC/0001" },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = (await factory.Services.GetRequiredService<IChangeRequestPersistence>()
+            .ListForRegistrationAsync(Org, RegistrationId, MaterialType.Plastic, Ct)).Single();
+        stored.Status.Should().Be(ChangeRequestStatus.Submitted);
+        stored.PaymentReference.Should().Be("PR/IYC/0001");
+        stored.ChargePence.Should().Be(32800);
+        stored.Sites.Select(s => (s.Selected, s.ChargePence)).Should().Equal((true, 32800), (false, 0));
+        stored.Sites.Should().OnlyContain(s => s.OrsId != null && s.CaseManagementReference != null);
+        sent.Calls.Should().ContainSingle().Which.Select(c => c.AccreditationApplicationId)
+            .Should().Equal(accreditation.ApplicationId, null);
+    }
 }

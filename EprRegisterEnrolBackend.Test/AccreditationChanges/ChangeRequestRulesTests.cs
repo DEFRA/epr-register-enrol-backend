@@ -297,6 +297,32 @@ public class ChangeRequestRulesTests
         ChangeRequestRules.SitesChangeType(RequestOf(items).Sites).Should().Be(expected);
     }
 
+    // RA-667: a new ORS added to the accreditation (selected, "New approved ORS") is charged as an add; a new
+    // registered one is free.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(null, false)]
+    public void IsChargeable_ANewOrsOnlyWhenSelected(bool? selected, bool chargeable)
+    {
+        var item = Item(NewSite);
+        item.Selected = selected;
+
+        ChangeRequestRules.IsChargeable(item).Should().Be(chargeable);
+    }
+
+    // RA-667: a request of new ORSs stays a new-ORS submission when one is approved; each site names its own type and
+    // charge. Only a registered ORS's add makes it an add-ORS submission.
+    [Fact]
+    public void SitesChangeType_NewOrssWithAnApprovedOne_IsANewOrsSubmission()
+    {
+        var request = RequestOf(NewSite, NewSite);
+        request.Sites[0].Selected = true;
+
+        ChangeRequestRules.SitesChangeType(request.Sites).Should().Be(NewSite);
+        ChangeRequestRules.ChargeableSites(request).Should().Be(1);
+    }
+
     [Fact]
     public void IsChargeable_AWithdrawalIsFree()
     {

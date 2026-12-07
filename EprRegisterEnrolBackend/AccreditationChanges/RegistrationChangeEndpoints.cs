@@ -401,15 +401,32 @@ public static class RegistrationChangeEndpoints
 
         // RA-667: a new ORS can only join the registration's current-year approved accreditation (the one its grant
         // would add it to), and only a site joining it takes accreditation answers.
-        if (
-            body.Selected == true
-            && await CurrentAccreditationAsync(draft, registrations, services, configuration) is null
-        )
-            return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+        // RA-667: a selected new ORS belongs to that accreditation, as an add does: the item carries its id (what Case
+        // Management is sent) and the draft holds it, so the request is sent with the accreditation as its applicant.
+        if (body.Selected == true)
+        {
+            var accreditation = await CurrentAccreditationAsync(draft, registrations, services, configuration);
+            if (accreditation is null)
+                return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+            if (
+                !draft.TryHoldAccreditation(
+                    accreditation.ApplicationId!,
+                    accreditation.AccreditationReference,
+                    accreditation.Year
+                )
+            )
+                return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+            item!.AccreditationApplicationId = accreditation.ApplicationId;
+        }
         if (body.HasAccreditationAnswers && (body.Selected ?? item!.Selected) != true)
             return Results.UnprocessableEntity(NewOverseasSiteRules.NotSelectedMessage);
 
         NewOverseasSiteRules.Apply(item!, body);
+        if (!NewOverseasSiteRules.IsSelected(item!))
+        {
+            item!.AccreditationApplicationId = null;
+            draft.ReleaseAccreditationIfUnused();
+        }
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
@@ -571,6 +588,8 @@ public static class RegistrationChangeEndpoints
                 ? Results.NoContent()
                 : Results.Conflict(ConcurrentEditMessage);
 
+        // RA-667: a removed new approved ORS may have been the last item of the draft's accreditation.
+        draft.ReleaseAccreditationIfUnused();
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         // RA-659: emptied but kept for its retired ORS ids, it reads as no draft, as if it had been deleted.

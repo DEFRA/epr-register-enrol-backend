@@ -238,24 +238,26 @@ public static class ChangeRequestRules
     }
 
     /// <summary>
-    /// RA-682 AC05: whether an item is charged. Only adding an ORS is; the charge, the payment reference and what Case
-    /// Management is sent all follow this one rule.
+    /// RA-682 AC05: whether an item is charged. Only adding an ORS to the accreditation is: a registered ORS (RA-492)
+    /// or, RA-667, a new ORS the operator adds to it (selected, a "New approved ORS"). A new registered ORS is free.
+    /// The charge, the payment reference and what Case Management is sent all follow this one rule.
     /// </summary>
     public static bool IsChargeable(ChangeRequestItem item) =>
-        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType;
+        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType
+        || item is ChangeRequestSite { IsNewSite: true, Selected: true };
 
     /// <summary>RA-682 AC05: how many of the request's items are charged.</summary>
     public static int ChargeableSites(AccreditationChangeRequest request) => request.Sites.Count(IsChargeable);
 
     /// <summary>
-    /// RA-767: the type of a submission holding these sites. Any add to the accreditation makes it an add-ORS
-    /// submission, the only charged one. Otherwise, RA-659: only new ORSs is a new-ORS submission; RA-676: only
-    /// withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is an update. None of those is
-    /// charged.
+    /// RA-767: the type of a submission holding these sites. Any add of a registered ORS to the accreditation makes it
+    /// an add-ORS submission. Otherwise, RA-659: only new ORSs is a new-ORS submission, RA-667: whether or not any is
+    /// to be approved; RA-676: only withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is
+    /// an update. Each site names its own type and carries its own charge, so the submission's type decides neither.
     /// </summary>
     public static string SitesChangeType(IReadOnlyCollection<ChangeRequestSite> sites)
     {
-        if (sites.Any(IsChargeable))
+        if (sites.Any(s => s.Kind == SiteChangeKind.AddToAccreditation))
             return AccreditationChangeRequest.AddOverseasSiteChangeType;
         if (sites.Count > 0 && sites.All(s => s.IsNewSite))
             return AccreditationChangeRequest.AddNewOverseasSiteChangeType;
