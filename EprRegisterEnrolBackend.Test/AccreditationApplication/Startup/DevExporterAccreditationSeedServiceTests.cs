@@ -198,6 +198,29 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         registration!.Status.Should().Be(RegistrationStatus.Approved);
     }
 
+    // RA-812: org 50050, whose ORS 001 is seeded as its granted withdrawal left it and whose ORS 002's withdrawal
+    // was refused.
+    [Fact]
+    public async Task SeedAsync_SeedsTheWithdrawnOrsExporterWithOneOrsWithdrawnAndOneAccredited()
+    {
+        var seeded = await SeedOnce(organisationId: "50050");
+
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.RegistrationId.Should().Be("aaa000000000000000050050");
+        seeded.OrganisationName.Should().Be("Withdrawn Sites Exports Ltd");
+        var withdrawn = Ors(seeded, "001");
+        withdrawn.Selected.Should().BeFalse();
+        withdrawn.ValidFrom.Should().NotBeNull();
+        withdrawn.ValidTo.Should().Be(SiteApprovalDate.Format(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc)));
+        withdrawn.BesEvidence.Should().BeNull();
+        var interim = withdrawn.InterimSites.Should().ContainSingle().Subject;
+        interim.RemovedAt.Should().Be(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc));
+        withdrawn.WithdrawnInterimSiteIds.Should().Equal(interim.SiteId);
+        var accredited = Ors(seeded, "002");
+        accredited.Selected.Should().BeTrue();
+        accredited.ValidTo.Should().BeNull();
+    }
+
     // RA-495: the registered ORS already holds Clean BES evidence, which the add-ORS journey lists read-only.
     [Fact]
     public async Task SeedAsync_GivesTheNoChangeRequestsExportersRegisteredOrsBesEvidence()
