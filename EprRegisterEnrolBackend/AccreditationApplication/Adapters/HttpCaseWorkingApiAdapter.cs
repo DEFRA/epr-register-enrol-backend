@@ -414,7 +414,7 @@ public class HttpCaseWorkingApiAdapter(
     // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
     // registered (not selected) and free. RA-667: one the operator adds to the accreditation ("New approved ORS") is
     // sent selected, with its accreditation answers in re-accreditation's shape, its BES evidence and its own charge.
-    // Interim sites follow in task 012.
+    // Task 012: and its interim site changes (adds only), as an add sends them. Null when none.
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;
@@ -445,6 +445,7 @@ public class HttpCaseWorkingApiAdapter(
             ConditionsOfExport = selected ? answers.ConditionsOfExport : null,
             InterimSites = [],
             BesEvidence = BesEvidenceFiles(selected ? site.BesEvidence : null),
+            InterimSiteChanges = selected && site.InterimSiteChanges.Count > 0 ? site.InterimSiteChanges : null,
             ChargePence = site.ChargePence ?? 0,
         };
     }

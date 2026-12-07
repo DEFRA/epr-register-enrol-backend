@@ -32,6 +32,9 @@ public static class NewOverseasSiteRules
     public const string NotSelectedMessage =
         "Only an overseas reprocessing site being added to the accreditation takes accreditation answers.";
 
+    public const string NotSelectedInterimMessage =
+        "Only an overseas reprocessing site being added to the accreditation takes interim sites.";
+
     public const string NoAccreditationMessage =
         "The registration has no current approved accreditation to add the overseas reprocessing site to.";
 
@@ -118,7 +121,7 @@ public static class NewOverseasSiteRules
         answers.OperationCodes = body.OperationCodes is null ? answers.OperationCodes : [.. body.OperationCodes];
 
         // RA-667: the answer to "add it to the accreditation?", then the accreditation answers. Answering No drops
-        // them, so a registered-only ORS carries none.
+        // them, and its interim sites (task 012), so a registered-only ORS carries none.
         if (body.Selected is { } selected)
             item.Selected = selected;
         if (!IsSelected(item))
@@ -127,6 +130,7 @@ public static class NewOverseasSiteRules
             answers.RejectedLoadsArrangements = null;
             answers.ConditionsOfExport = null;
             item.BesEvidence = null;
+            item.InterimSiteChanges.Clear();
             return;
         }
         answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : [.. body.BaselCodes.Select(c => c.Trim())];

@@ -46,6 +46,17 @@ public static class RegistrationChangeEndpoints
             "requests/current/new-sites/{itemId:guid}/bes-evidence/files/{fileId}",
             DeleteNewSiteBesFile
         );
+        // RA-667: a new approved ORS's interim sites, keyed by its item. It has none of its own yet, so it only takes
+        // adds: added, edited and removed (the draft entry goes). The ORS-keyed routes never find it.
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/interim-sites", AddNewSiteInterim);
+        registration.MapPatch(
+            "requests/current/new-sites/{itemId:guid}/interim-site-changes/{changeId:guid}",
+            EditNewSiteInterim
+        );
+        registration.MapDelete(
+            "requests/current/new-sites/{itemId:guid}/interim-site-changes/{changeId:guid}",
+            RemoveNewSiteInterim
+        );
     }
 
     internal sealed record RegistrationServices(
@@ -557,6 +568,102 @@ public static class RegistrationChangeEndpoints
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+    }
+
+    // RA-667: the draft's new approved ORS for an interim site change, or why its interim sites can't be changed: only a
+    // site joining the accreditation has interim sites.
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteForInterimAsync(
+        RegistrationRouteKeys route,
+        Guid itemId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return (error, null, null);
+        if (loaded!.Draft.IsFixed(item!))
+            return (Results.Conflict(ItemFixedMessage), null, null);
+        if (!NewOverseasSiteRules.IsSelected(item!))
+            return (Results.UnprocessableEntity(NewOverseasSiteRules.NotSelectedInterimMessage), null, null);
+        return (null, loaded, item);
+    }
+
+    private static async Task<IResult> SaveNewSiteAsync(RegistrationDraft loaded, ChangeServices services) =>
+        await services.Requests.UpdateAsync(loaded.Draft, services.CancellationToken)
+            ? Results.Ok(ChangeRequestRules.ToView(loaded.Draft, loaded.Sites))
+            : Results.Conflict(ConcurrentEditMessage);
+
+    private static async Task<IResult> AddNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+
+        item!.InterimSiteChanges.Add(
+            new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = InterimSiteDetails.From(body) }
+        );
+        return await SaveNewSiteAsync(loaded!, services);
+    }
+
+    private static async Task<IResult> EditNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+        var addition = item!.InterimSiteChanges.Find(c =>
+            c.ChangeId == changeId && c.Action == InterimSiteChangeAction.Add
+        );
+        if (addition is null)
+            return Results.NotFound();
+
+        addition.Proposed = InterimSiteDetails.From(body);
+        return await SaveNewSiteAsync(loaded!, services);
+    }
+
+    // A removed interim site was never approved, so its draft entry goes.
+    private static async Task<IResult> RemoveNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+        if (item!.InterimSiteChanges.RemoveAll(c => c.ChangeId == changeId && c.Action == InterimSiteChangeAction.Add) == 0)
+            return Results.NotFound();
+        return await SaveNewSiteAsync(loaded!, services);
     }
 
     private static async Task<IResult> RemoveNewSite(

@@ -2788,6 +2788,53 @@ public class HttpCaseWorkingApiAdapterTests
         free.ContainsKey("repatriatedLoads").Should().BeFalse();
     }
 
+    // RA-667 task 012: a new approved ORS's interim sites go with it, as an add's do; a new registered ORS has none.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewApprovedOrs_SendsItsInterimSiteChanges()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(-1, "IYC-ORS-2026-00001"), WorkItem(-2, "IYC-ORS-2026-00002"))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, accreditation) = CreateChangeRequest();
+        var approved = NewOrs(-1, "016");
+        approved.Selected = true;
+        approved.AccreditationApplicationId = accreditation.ApplicationId;
+        approved.InterimSiteChanges =
+        [
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = new InterimSiteDetails
+                {
+                    SiteName = "Vigo Depot",
+                    AddressLine1 = "1 Calle Mayor",
+                    TownOrCity = "Vigo",
+                    Country = "Spain",
+                    ContactName = "Luis",
+                    ContactEmail = "luis@example.com",
+                    ContactPhone = "0123",
+                    OperationCodes = ["R3"],
+                },
+            },
+        ];
+        var registered = NewOrs(-2, "017");
+        request.Sites = [approved, registered];
+        request.SetCharge(ChangeRequestRules.Charge(1));
+        request.PaymentReference = "PR/IYC/0001";
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var sites = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!["sites"]!.AsArray()
+            .Select(s => s!.AsObject()).ToList();
+        var change = sites.Single(s => s["orsId"]!.GetValue<string>() == "016")["interimSiteChanges"]!.AsArray().Single()!;
+        change["action"]!.GetValue<string>().Should().Be("add");
+        change["proposed"]!["siteName"]!.GetValue<string>().Should().Be("Vigo Depot");
+        sites.Single(s => s["orsId"]!.GetValue<string>() == "017").ContainsKey("interimSiteChanges")
+            .Should().BeFalse();
+    }
+
     // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and
     // the new ORS with an explicit null, since Case Management reads a missing key as the request's own. The request's
     // id is still sent at the top, for a Case Management that reads only that. The request holds a charged add, so it

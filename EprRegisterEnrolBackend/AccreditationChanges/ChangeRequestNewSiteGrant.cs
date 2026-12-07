@@ -25,6 +25,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// item's own), from the Valid from date the regulator entered: selected on the legacy site, with the item's
 /// accreditation answers and BES evidence, and given an entry on the model's Accreditation, as an add-ORS grant
 /// (<see cref="ChangeRequestGrant"/>) approves a registered one. Its Valid to stays empty: it means "withdrawn on".
+/// Its interim sites (task 012) are then numbered and created on it, as an add-ORS grant creates an add's.
 /// It runs in the dual-write unit of work with the item's own write, so they commit or roll back together.
 /// </summary>
 /// <remarks>
@@ -141,6 +142,15 @@ internal static class ChangeRequestNewSiteGrant
             return Results.Conflict(
                 $"The accreditation already has an ORS {item.OrsId}, so the new ORS cannot be granted."
             );
+        // RA-667 task 012: its interim sites are numbered below, after the ORS is written, so the registration must
+        // have the numbers first.
+        if (
+            approved
+            && held is null
+            && await ChangeRequestUpdateGrant.RefuseNewSiteInterimsAsync(item, accreditation!, applications, services, session)
+                is { } full
+        )
+            return full;
 
         var ors = model?.Ors;
         if (model is { Ors: null })
@@ -177,6 +187,25 @@ internal static class ChangeRequestNewSiteGrant
                 session!,
                 cancellationToken
             );
+
+        // RA-667 task 012: then its interim sites, numbered from the registration-wide allocation and created Active on
+        // the ORS from the Valid from date, in legacy and the model, as an add-ORS grant creates an add's. The capacity
+        // was checked above; a refusal now (a concurrent writer took the last numbers) throws, so the writes above roll
+        // back with it.
+        if (approved && item.InterimSiteChanges.Count > 0)
+        {
+            var refused = await ChangeRequestUpdateGrant.ApplyInterimChangesAsync(
+                changeRequest,
+                item,
+                validFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+            if (refused is not null)
+                throw new ChangeRequestWriteConflictException();
+        }
 
         return null;
     }

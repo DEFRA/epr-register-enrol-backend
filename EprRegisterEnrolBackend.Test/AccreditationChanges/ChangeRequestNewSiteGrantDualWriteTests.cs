@@ -166,7 +166,8 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
     // and BES evidence, and charged.
     private async Task SubmittedNewSiteAsync(
         string orsId = NewOrsId,
-        AccreditationApplicationModel? approvedOn = null
+        AccreditationApplicationModel? approvedOn = null,
+        params string[] interimSiteNames
     )
     {
         var approved = approvedOn is not null;
@@ -193,6 +194,24 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                         AccreditationApplicationId = approvedOn?.Id.ToString(),
                         ChargePence = approved ? 32800 : 0,
                         BesEvidence = approved ? NewApprovedOrsBesEvidence() : null,
+                        InterimSiteChanges =
+                        [
+                            .. interimSiteNames.Select(name => new InterimSiteChange
+                            {
+                                Action = InterimSiteChangeAction.Add,
+                                Proposed = new InterimSiteDetails
+                                {
+                                    Country = "Spain",
+                                    SiteName = name,
+                                    AddressLine1 = "1 Calle Mayor",
+                                    TownOrCity = "Vigo",
+                                    ContactName = "Luis Perez",
+                                    ContactEmail = "luis@example.com",
+                                    ContactPhone = "0123456789",
+                                    OperationCodes = ["R3", "R13"],
+                                },
+                            }),
+                        ],
                         Status = ChangeItemStatus.DulyMade,
                         CaseManagementWorkItemId = _workItemId,
                         CaseManagementStatusUpdatedAt = Watermark,
@@ -615,6 +634,51 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(granted.Version, Assert.Single(await OrssAsync(NewOrsId)).Version);
         Assert.Equal(accreditation.Version, (await AccreditationEntityAsync(application)).Version);
         Assert.Single(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
+    }
+
+    // RA-667 task 012: the grant numbers and creates the new approved ORS's interim sites, from the registration-wide
+    // allocation, Active on the new ORS from the Valid from date, in legacy and the model alike. Each add records the
+    // interim site it created.
+    [Fact]
+    public async Task Approved_NewApprovedOrsWithInterimSites_NumbersAndCreatesThem()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application, interimSiteNames: ["Vigo Depot", "Porto Depot"]);
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sites = await LegacySitesAsync(application);
+        var site = sites.Single(s => s.OrsId == NewOrsId);
+        Assert.True(site.Selected);
+        Assert.Equal(["Vigo Depot", "Porto Depot"], site.InterimSites.Select(i => i.SiteName));
+        Assert.All(site.InterimSites, i =>
+        {
+            Assert.Matches("^[0-9]{3}$", i.SiteNumber);
+            Assert.Null(i.RemovedAt);
+            Assert.Equal(["R3", "R13"], i.OperationCodes);
+        });
+        Assert.Equal(2, site.InterimSites.Select(i => i.SiteNumber).Distinct().Count());
+        var siteIds = sites.Select(s => s.SiteId).ToHashSet();
+        Assert.All(site.InterimSites, i => Assert.DoesNotContain(i.SiteId, siteIds));
+
+        var item = await ItemAsync();
+        Assert.Equal(
+            site.InterimSites.Select(i => (int?)i.SiteId),
+            item.InterimSiteChanges.Select(c => c.InterimSiteId)
+        );
+
+        var ors = Assert.Single(await OrssAsync(NewOrsId));
+        Assert.Equal(
+            site.InterimSites.Select(i => i.SiteNumber).Order(),
+            ors.InterimSites.Select(i => i.SiteNumber).Order()
+        );
+        Assert.All(ors.InterimSites, i =>
+        {
+            Assert.Equal(InterimSiteStatus.Active, i.Status);
+            Assert.Null(i.RemovedAt);
+        });
+        Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
     // AC: a refusal adds nothing, neither the registration nor the accreditation.

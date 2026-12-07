@@ -60,6 +60,30 @@ internal static class ChangeRequestUpdateGrant
         CancellationToken cancellationToken
     ) => ApplyAsync(changeRequest, item, validFrom, applications, services, session, interimOnly: true, cancellationToken);
 
+    /// <summary>
+    /// RA-667: a 422 when the registration has fewer interim site numbers left than a new approved ORS has interim sites
+    /// to add, so its grant can refuse before writing the ORS. Null when there is room, or nothing to add.
+    /// </summary>
+    public static async Task<IResult?> RefuseNewSiteInterimsAsync(
+        ChangeRequestSite item,
+        AccreditationApplicationModel application,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session
+    )
+    {
+        var needed = item.InterimSiteChanges.Count(c => c.Action == InterimSiteChangeAction.Add);
+        if (needed == 0)
+            return null;
+        var scope = await SiteIdAllocation.InterimSiteNumberScopeAsync(
+            applications,
+            application,
+            services.GetRequiredService<IModelInterimSiteNumbers>(),
+            session
+        );
+        return OrsIdGenerator.HasRoomFor(scope, needed) ? null : SiteIdAllocation.CapacityReached(InterimSitesNoun);
+    }
+
     private static async Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
@@ -152,7 +176,9 @@ internal static class ChangeRequestUpdateGrant
         ChangeRequestSite item
     ) =>
         application.OverseasSites?.Sites.Find(s =>
-            s.SiteId == item.SiteId
+            // RA-667: a new approved ORS's site id is draft-local; its grant has just put it on the accreditation under
+            // its ORS id, selected.
+            (s.SiteId == item.SiteId || item.IsNewSite)
             && s.OrsId == item.OrsId
             // RA-667: an add's interim site changes are granted on its ORS just before the add accredits it.
             && (s.Selected || item.Kind == SiteChangeKind.AddToAccreditation)
