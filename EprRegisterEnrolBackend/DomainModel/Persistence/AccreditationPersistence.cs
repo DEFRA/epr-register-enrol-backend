@@ -51,6 +51,13 @@ public class AccreditationPersistence(
                 Builders<AccreditationEntity>.Filter.Type(x => x.ApplicationId, BsonType.ObjectId)
             )
         );
+        // RA-755: the accreditations that list an overseas site, for the Admin API's overseasSiteId filter.
+        indexes.Add(
+            VersionedIndexes.Current(
+                "accreditationOverseasSites.overseasSiteId_current",
+                builder.Ascending("accreditationOverseasSites.overseasSiteId")
+            )
+        );
         // Globally unique across organisations.
         indexes.Add(
             VersionedIndexes.CurrentUnique(
