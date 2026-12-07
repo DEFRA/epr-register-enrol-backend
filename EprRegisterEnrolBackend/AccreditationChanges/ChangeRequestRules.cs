@@ -377,8 +377,7 @@ public static class ChangeRequestRules
                     !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
-                    Selected(requestSite, site),
-                    requestSite.WithdrawnInterimSiteIds
+                    Selected(requestSite, site)
                 );
             })
             .ToList();
@@ -428,9 +427,7 @@ public sealed record ChangeRequestSiteView(
     // RA-659: the accreditation application the item belongs to; null for a registration-only item.
     string? AccreditationApplicationId = null,
     // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
-    bool Selected = false,
-    // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
-    List<int>? WithdrawnInterimSiteIds = null
+    bool Selected = false
 );
 
 /// <summary>

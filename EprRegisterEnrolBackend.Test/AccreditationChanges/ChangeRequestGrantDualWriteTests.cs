@@ -971,7 +971,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task ApprovedWithdrawal_WithdrawsTheOrsAndItsInterimSitesInLegacyAndTheModel()
+    public async Task ApprovedWithdrawal_WithdrawsTheOrsAndLeavesItsInterimSitesInLegacyAndTheModel()
     {
         var application = await SubmittedWithdrawalAsync();
         await MigrateAsync(application);
@@ -985,8 +985,6 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var item = await ItemAsync();
         Assert.Equal(ChangeItemStatus.Approved, item.Status);
         Assert.Equal(AccreditedFrom, item.ValidFrom);
-        // The item records the interim sites it took, which the detail page lists.
-        Assert.Equal([11, 12], item.WithdrawnInterimSiteIds);
 
         // Legacy: no longer selected, ended on the date the caseworker entered; answers and ids are kept, BES evidence is not (asked for again on a re-add).
         var site = await LegacySiteAsync(application, 1);
@@ -996,15 +994,17 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(["R4"], site.OperationCodes);
         Assert.Null(site.BesEvidence);
         Assert.Equal(UpdatedOrsId, site.OrsId);
+        // RA-667: its interim sites are left alone: the ORS's withdrawn state makes them inactive for the accreditation,
+        // and only an operator's Remove sets RemovedAt.
         Assert.Equal([11, 12], site.InterimSites.Select(i => i.SiteId));
         Assert.All(site.InterimSites, i =>
         {
-            Assert.Equal(AccreditedFrom, i.RemovedAt);
-            Assert.Equal(InterimSiteStatusHistory.Withdrawn, i.StatusHistory[^1].Status);
+            Assert.Null(i.RemovedAt);
+            Assert.NotEqual(InterimSiteStatusHistory.Withdrawn, i.StatusHistory.LastOrDefault()?.Status);
         });
 
-        // Model: the Accreditation is a new version without the ORS; the ORS stays Active on the registration, with
-        // its interim sites withdrawn in one new version.
+        // Model: the Accreditation is a new version without the ORS; the ORS stays Active on the registration, as it
+        // was, with its interim sites still active.
         var accreditation = await AccreditationEntityAsync(application);
         Assert.Equal(accreditationBefore.Version + 1, accreditation.Version);
         Assert.DoesNotContain(accreditation.AccreditationOverseasSites, e => e.OrsId == UpdatedOrsId);
@@ -1012,11 +1012,11 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         var ors = await OrsAsync(UpdatedOrsId);
         Assert.Equal(OverseasSiteStatus.Active, ors.Status);
         Assert.Equal(orsBefore.EntityId, ors.EntityId);
-        Assert.Equal(orsBefore.Version + 1, ors.Version);
+        Assert.Equal(orsBefore.Version, ors.Version);
         Assert.All(ors.InterimSites, i =>
         {
-            Assert.Equal(InterimSiteStatus.Withdrawn, i.Status);
-            Assert.Equal(AccreditedFrom, i.RemovedAt);
+            Assert.Equal(InterimSiteStatus.Active, i.Status);
+            Assert.Null(i.RemovedAt);
         });
         var modelEntry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
@@ -1099,7 +1099,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt.AddMinutes(1))).StatusCode);
 
         Assert.False((await LegacySiteAsync(application, 1)).Selected);
-        Assert.Equal(orsBefore.Version + 1, (await OrsAsync(UpdatedOrsId)).Version);
+        Assert.Equal(orsBefore.Version, (await OrsAsync(UpdatedOrsId)).Version);
         Assert.Equal(accreditationBefore.Version + 1, (await AccreditationEntityAsync(application)).Version);
     }
 
@@ -1194,14 +1194,13 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         return workItemId;
     }
 
-    // RA-676 AC05/AC07: an ORS approved by an in-year add, then withdrawn, keeps the date it was accredited from in
-    // the model as in legacy; added again, it gets back the interim sites the withdrawal took, under their own
-    // numbers, while one an update withdrew, even on the day the ORS was withdrawn, stays withdrawn.
+    // RA-676 AC07: an ORS approved by an in-year add, then withdrawn, keeps the date it was accredited from in the
+    // model as in legacy. RA-667: the withdrawal leaves its interim sites alone, so added again they are exactly as
+    // they were: the active ones active, and one the operator removed before the withdrawal still removed.
     [Fact]
-    public async Task AddWithdrawAndAddAgain_KeepsTheValidFromAndRestoresTheWithdrawnInterimSites()
+    public async Task AddWithdrawAndAddAgain_KeepsTheValidFromAndLeavesTheInterimSitesAsTheyWere()
     {
-        // The same day the ORS is withdrawn on: an update withdrew 003 at that date too, so a restore by date would
-        // bring it back (RA-676 review).
+        // Removed by the operator on the day the ORS is withdrawn on.
         var earlier = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
         var registered = Site(2, GrantedOrsId, selected: false);
         var gone = Interim(23, "003", "Old Hub");
@@ -1236,7 +1235,12 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
         Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), entry.ValidFrom);
-        Assert.All(ors.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
+        Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        Assert.All(site.InterimSites.Where(i => i.SiteId != 23), i => Assert.Null(i.RemovedAt));
+        Assert.Equal(earlier, site.InterimSites.Single(i => i.SiteId == 23).RemovedAt);
+        var orsWithdrawn = ors;
         Assert.Empty(await ReconciliationDifferencesAsync());
 
         var again = await SubmittedItemForSite2Async(application, AccreditationChangeRequest.AddOverseasSiteChangeType);
@@ -1245,7 +1249,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             (await PushAsync("approved", DecidedAt, effectiveDate: addedAgainOn, workItemId: again)).StatusCode
         );
 
-        // Added again: the two interim sites the withdrawal took are back, under their own numbers; 003 is not.
+        // Added again: the two active interim sites are still active and unchanged; 003 is still removed.
         var addedAt = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc);
         site = await LegacySiteAsync(application, 2);
         Assert.True(site.Selected);
@@ -1257,7 +1261,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             i =>
             {
                 Assert.Null(i.RemovedAt);
-                Assert.Equal(InterimSiteStatusHistory.Approved, i.StatusHistory[^1].Status);
+                Assert.NotEqual(InterimSiteStatusHistory.Withdrawn, i.StatusHistory.LastOrDefault()?.Status);
             }
         );
         Assert.Equal(earlier, site.InterimSites.Single(i => i.SiteId == 23).RemovedAt);
@@ -1266,19 +1270,15 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
         Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        Assert.Equal(
+            orsWithdrawn.InterimSites.Select(i => (i.SiteNumber, i.Status, i.RemovedAt)),
+            ors.InterimSites.Select(i => (i.SiteNumber, i.Status, i.RemovedAt))
+        );
         entry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
         Assert.Null(entry.ValidFrom);
-        // RA-781: the model does not hold an interim site's status history yet, so a withdrawal followed by a restore
-        // is reported as that known gap, and nothing else differs.
-        Assert.Equal(
-            [
-                "overseasSites.sites[].interimSite.statusHistory",
-                "overseasSites.sites[].interimSites[].statusHistory",
-            ],
-            (await ReconciliationDifferencesAsync()).Keys.Order()
-        );
+        Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
     // --- switchable stand-ins -------------------------------------------------------------------------------------
