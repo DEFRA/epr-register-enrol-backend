@@ -547,6 +547,43 @@ public class AccreditationApplicationEndpointsInterimSitesTests
         (await StoredSiteAsync(app)).InterimSites[0].RemovedAt.Should().Be(withdrawnAt);
     }
 
+    // RA-667: an interim site added in this application was never approved, so Remove deletes it.
+    [Fact]
+    public async Task Remove_NeverApprovedSite_DeletesItAndLeavesTheOthers()
+    {
+        Reset();
+        var added = Interim(2, "Added");
+        added.IsNewSite = true;
+        var app = Seed(interimSites: [added, Interim(3, "Carried")]);
+
+        var response = await _client.DeleteAsync(
+            Item(app, 2),
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var site = await StoredSiteAsync(app);
+        var survivor = site.InterimSites.Should().ContainSingle().Subject;
+        survivor.SiteId.Should().Be(3);
+        survivor.RemovedAt.Should().BeNull();
+        site.InterimSite!.SiteId.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Remove_TheOnlyNeverApprovedSite_LeavesNoInterimSites()
+    {
+        Reset();
+        var added = Interim(2);
+        added.IsNewSite = true;
+        var app = Seed(legacyMirror: added, interimSites: [added]);
+
+        await _client.DeleteAsync(Item(app, 2), TestContext.Current.CancellationToken);
+
+        var site = await StoredSiteAsync(app);
+        site.InterimSites.Should().BeEmpty();
+        site.InterimSite.Should().BeNull();
+    }
+
     [Fact]
     public async Task Withdraw_UnknownInterimSite_Returns404()
     {
