@@ -598,6 +598,115 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         item.InterimSiteChanges.Single().Proposed.Should().Be(AddedDetails with { SiteName = "Antwerp Hub BV", Postcode = "2000" });
     }
 
+    // ---------------------------------------------------------------- existing interim sites the item changes or removes
+
+    private InterimSiteDetails ChangedDetails =>
+        InterimSiteDetails.From(InterimSite) with { SiteName = "Requested Name", ContactName = "Requested Contact" };
+
+    private async Task SeedQueriedWithAnInterimChange(InterimSiteChangeAction action)
+    {
+        SeedRequest(
+            interimChanges:
+            [
+                new InterimSiteChange
+                {
+                    Action = action,
+                    InterimSiteId = InterimSite.SiteId,
+                    Previous = InterimSiteDetails.From(InterimSite),
+                    Proposed = action == InterimSiteChangeAction.Change ? ChangedDetails : null,
+                },
+            ]
+        );
+        (await RaiseQuery()).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task<List<JsonElement>> QueriedInterimSites()
+    {
+        var view = await GetView();
+        var item = view.GetProperty("requests")[0].GetProperty("sites").EnumerateArray()
+            .Single(s => s.GetProperty("siteId").GetInt32() == QueriedSiteId);
+        return [.. item.GetProperty("query").GetProperty("interimSites").EnumerateArray()];
+    }
+
+    private static bool IsSite(JsonElement interim, int siteId) =>
+        interim.GetProperty("siteId").ValueKind == JsonValueKind.Number && interim.GetProperty("siteId").GetInt32() == siteId;
+
+    [Fact]
+    public async Task Get_ForAQueriedItemThatChangesAnInterimSite_ExposesItAtItsRequestedValues()
+    {
+        await SeedQueriedWithAnInterimChange(InterimSiteChangeAction.Change);
+
+        var changed = (await QueriedInterimSites()).Single(i => IsSite(i, InterimSite.SiteId));
+
+        changed.GetProperty("values").GetProperty("siteName").GetString().Should().Be("Requested Name");
+        changed.GetProperty("values").GetProperty("contactName").GetString().Should().Be("Requested Contact");
+        changed.GetProperty("values").GetProperty("contactEmail").GetString().Should().Be(InterimSite.ContactEmail);
+    }
+
+    [Fact]
+    public async Task Get_ForAQueriedItemThatRemovesAnInterimSite_DoesNotOfferIt()
+    {
+        await SeedQueriedWithAnInterimChange(InterimSiteChangeAction.Remove);
+
+        (await QueriedInterimSites()).Should().NotContain(i => IsSite(i, InterimSite.SiteId));
+    }
+
+    [Fact]
+    public async Task PatchInterimSite_ThatTheItemRemoves_Is422()
+    {
+        await SeedQueriedWithAnInterimChange(InterimSiteChangeAction.Remove);
+
+        var response = await _client.PatchAsJsonAsync(
+            ItemUrl($"interim-sites/{InterimSite.SiteId}/answers"),
+            new { siteName = "Nope" },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        Item().Answers.InterimSites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PatchInterimSite_ThatTheItemChanges_IsAnsweredOverItsRequestedValues()
+    {
+        await SeedQueriedWithAnInterimChange(InterimSiteChangeAction.Change);
+        var url = ItemUrl($"interim-sites/{InterimSite.SiteId}/answers");
+
+        // Back at the requested name: no answer. The ORS's own name differs from it, so it is an answer.
+        (await _client.PatchAsJsonAsync(url, new { siteName = "Requested Name" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Answers.InterimSites.Should().BeEmpty();
+        (await _client.PatchAsJsonAsync(url, new { siteName = InterimSite.SiteName }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().Answers.InterimSites.Single().SiteName.Should().Be(InterimSite.SiteName);
+    }
+
+    [Fact]
+    public async Task Resubmit_AnAnswerUndoneOnAnInterimSiteTheItemChanges_IsSentAsItsRequestedValue()
+    {
+        await SeedQueriedWithAnInterimChange(InterimSiteChangeAction.Change);
+        var url = ItemUrl($"interim-sites/{InterimSite.SiteId}/answers");
+        await _client.PatchAsJsonAsync(url, new { contactName = "Answered Contact" }, Ct);
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await RaiseQuery("Again.")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await _client.PatchAsJsonAsync(url, new { contactName = "Requested Contact" }, Ct);
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await _factory
+            .MockCaseWorkingAdapter.Received(1)
+            .ResumeChangeRequestItemFromQueryAsync(
+                Arg.Any<ChangeRequestSite>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Is<ChangeRequestQueryResponse>(r =>
+                    r.InterimSites.Count == 1
+                    && r.InterimSites[0].SiteId == InterimSite.SiteId
+                    && r.InterimSites[0].Changes["contactName"] == "Requested Contact"
+                ),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
     // ---------------------------------------------------------------- resubmit (AC06, AC07, AC08, AC10)
 
     [Fact]

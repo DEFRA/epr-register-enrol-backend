@@ -350,13 +350,16 @@ public static class ChangeRequestRules
         var open = item.Status == ChangeItemStatus.Queried;
         var interimSites = open
             ? QueriedItemRules
-                .ActiveInterimSites(site)
-                .Select(interim => new InterimSiteEditView(
-                    interim.SiteId,
-                    interim.SiteNumber,
-                    interim.Country,
-                    interim.OperationCodes,
-                    InterimValues(interim, item.Answers.InterimSites.Find(a => a.SiteId == interim.SiteId)),
+                .AnswerableInterimSites(item, site)
+                .Select(answerable => new InterimSiteEditView(
+                    answerable.Site.SiteId,
+                    answerable.Site.SiteNumber,
+                    answerable.Base.Country,
+                    answerable.Base.OperationCodes,
+                    InterimValues(
+                        answerable.Base,
+                        item.Answers.InterimSites.Find(a => a.SiteId == answerable.Site.SiteId)
+                    ),
                     QueriedItemRules.EditableInterimFields,
                     QueriedItemRules.LockedInterimFields
                 ))

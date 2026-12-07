@@ -104,6 +104,28 @@ public static class QueriedItemRules
     }
 
     /// <summary>
+    /// RA-667: the ORS's interim sites a queried item can answer, each with the details its answers are over: the active
+    /// ones the item does not remove, at the details the item proposes for one it changes (which the grant applies
+    /// before the answers), otherwise at their own.
+    /// </summary>
+    public static IEnumerable<(InterimSiteModel Site, IInterimSiteFields Base)> AnswerableInterimSites(
+        ChangeRequestSite item,
+        OverseasSiteModel? site
+    ) =>
+        ActiveInterimSites(site)
+            .Where(interim => !item.InterimSiteChanges.Any(c =>
+                c.Action == InterimSiteChangeAction.Remove && c.InterimSiteId == interim.SiteId
+            ))
+            .Select(interim =>
+                (
+                    interim,
+                    item.InterimSiteChanges.FirstOrDefault(c =>
+                        c.Action == InterimSiteChangeAction.Change && c.InterimSiteId == interim.SiteId
+                    )?.Proposed as IInterimSiteFields ?? interim
+                )
+            );
+
+    /// <summary>
     /// RA-667: the interim sites the item adds that can be answered: every add change with details that the grant has
     /// not yet created. The rule is the item's, not its kind's, so it covers any queried item that adds interim sites.
     /// </summary>

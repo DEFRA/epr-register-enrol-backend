@@ -224,9 +224,14 @@ public static class QueriedItemEndpoints
             body,
             validator,
             services,
+            // RA-667: not one the item removes; one it changes is answered over the details it proposes.
             (item, site) =>
-                QueriedItemRules.ActiveInterimSites(site).FirstOrDefault(s => s.SiteId == interimSiteId) is { } interim
-                    ? (interim, a => a.SiteId == interimSiteId, () => new() { SiteId = interimSiteId })
+                QueriedItemRules
+                    .AnswerableInterimSites(item, site)
+                    .Where(s => s.Site.SiteId == interimSiteId)
+                    .Select(s => s.Base)
+                    .FirstOrDefault() is { } interimBase
+                    ? (interimBase, a => a.SiteId == interimSiteId, () => new() { SiteId = interimSiteId })
                     : null
         );
 
@@ -312,7 +317,8 @@ public static class QueriedItemEndpoints
             return error;
         var item = queried!.Item;
 
-        // No adding or removing interim sites: only an active one of this ORS, or one the item adds, can be answered.
+        // No adding or removing interim sites: only an active one of this ORS that the item does not remove, or one the
+        // item adds, can be answered.
         if (target(item, queried.Site) is not var (interimBase, isFor, create))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
@@ -727,15 +733,16 @@ public static class QueriedItemEndpoints
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
         // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id.
+        // RA-667: nor is an answer to one the item removes; one the item changes is undone to the details it proposes.
         var interimSites = QueriedItemRules
-            .ActiveInterimSites(site)
-            .Select(interimSite => new InterimSiteResponse(
-                interimSite.SiteId,
-                interimSite.SiteNumber,
+            .AnswerableInterimSites(item, site)
+            .Select(answerable => new InterimSiteResponse(
+                answerable.Site.SiteId,
+                answerable.Site.SiteNumber,
                 BuildInterimChanges(
-                    item.Answers.InterimSites.Find(a => a.SiteId == interimSite.SiteId),
-                    interimSite,
-                    key => QueriedItemRules.InterimKey(interimSite.SiteId, key),
+                    item.Answers.InterimSites.Find(a => a.SiteId == answerable.Site.SiteId),
+                    answerable.Base,
+                    key => QueriedItemRules.InterimKey(answerable.Site.SiteId, key),
                     changed
                 )
             ))
