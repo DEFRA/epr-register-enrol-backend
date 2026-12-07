@@ -1107,6 +1107,15 @@ db.accreditationVersions.find({ entityId: id }).sort({ version: 1 })
   `partialFilterExpression: {isCurrent: true}` (`validFrom_entityId_current`), the order the admin Operator journey
   search pages through current versions in. `organisations` gets `{updatedAt: -1, _id: -1}` (`updatedAt_id`) for the
   same search's organisation results. Without them every search would sort all its matches in memory.
+- **Accredited site lookup (RA-755).** `accreditationVersions` gets `{"accreditationOverseasSites.overseasSiteId": 1}`
+  with `partialFilterExpression: {isCurrent: true}` (`accreditationOverseasSites.overseasSiteId_current`), for the
+  admin search's `overseasSiteId` filter, which lists the accreditations an overseas site is accredited on.
+  `overseasSiteVersions` gets `{proposedByApplicationId: 1}` with the same partial filter
+  (`proposedByApplicationId_current`), for the `proposedByApplicationId` filter, which lists the sites an
+  application proposed, and `{"interimSites.proposedByApplicationId": 1}` with the same partial filter
+  (`interimSites.proposedByApplicationId_current`), for the `interimSiteProposedByApplicationId` filter, which lists
+  the sites with an interim site an application proposed. The search's other link filters (`registrationId`, `applicationId`, `organisationId`,
+  `reExOrganisationId`, `caseManagementWorkItemId`) use the indexes above.
 
 #### Validator on `applicationVersions` (v6.9)
 

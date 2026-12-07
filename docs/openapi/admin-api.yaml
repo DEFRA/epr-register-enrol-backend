@@ -37,6 +37,10 @@ info:
       `/admin/accreditation-applications/{reference}` returns a Legacy one: the raw Mongo document
       in relaxed extended JSON. A record that does not exist is `404` `record_not_found`, so the
       caller can tell it from a failure.
+    * **Links between Operator journey records (RA-755).** The searches also take exact id
+      filters that find the records linking to one (for example `registrationId` on
+      `/admin/operator-journey/accreditations`), so the Admin UI can list a record's links back
+      as well as the ones its document holds. An id nothing links to is an empty page.
 
     Assumptions are marked `ASSUMPTION`:
 
@@ -286,7 +290,8 @@ paths:
       description: |
         Searches `accreditationVersions`. `q` matches, ignoring case, when the accreditation
         number, the registration's number, or the organisation's name or number (as text)
-        contains it, or when it is exactly the accreditation's `id`.
+        contains it, or when it is exactly the accreditation's `id`. `registrationId`,
+        `applicationId` and `overseasSiteId` match the accreditation's links exactly (RA-755).
 
         Only the current version of each record is searched (`isCurrent: true`).
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
@@ -300,6 +305,9 @@ paths:
         - $ref: '#/components/parameters/AccreditationStatusFilter'
         - $ref: '#/components/parameters/YearFilter'
         - $ref: '#/components/parameters/TonnageBandFilter'
+        - $ref: '#/components/parameters/RegistrationIdFilter'
+        - $ref: '#/components/parameters/AccreditationApplicationIdFilter'
+        - $ref: '#/components/parameters/OverseasSiteIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -338,6 +346,8 @@ paths:
         organisation is the one the application names (`reExOrganisationId`), so an application
         with no registration yet is still found by it. `material` and `nation` are the linked
         registration's, so an application with no registration never matches either.
+        `registrationId`, `reExOrganisationId` and `caseManagementWorkItemId` match the
+        application's stored links exactly (RA-755).
 
         Only the current version of each record is searched (`isCurrent: true`).
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
@@ -352,6 +362,9 @@ paths:
         - $ref: '#/components/parameters/YearFilter'
         - $ref: '#/components/parameters/MaterialFilter'
         - $ref: '#/components/parameters/NationFilter'
+        - $ref: '#/components/parameters/RegistrationIdFilter'
+        - $ref: '#/components/parameters/ReExOrganisationIdFilter'
+        - $ref: '#/components/parameters/CaseManagementWorkItemIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -384,7 +397,8 @@ paths:
       description: |
         Searches `registrationVersions`. `q` matches, ignoring case, when the registration number
         or the organisation's name or number (as text) contains it, or when it is exactly the
-        registration's `id`.
+        registration's `id`. `organisationId` matches the registration's organisation exactly
+        (RA-755).
 
         Only the current version of each record is searched (`isCurrent: true`).
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
@@ -398,6 +412,7 @@ paths:
         - $ref: '#/components/parameters/RegistrationStatusFilter'
         - $ref: '#/components/parameters/MaterialFilter'
         - $ref: '#/components/parameters/NationFilter'
+        - $ref: '#/components/parameters/OrganisationIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -432,7 +447,8 @@ paths:
         matches, ignoring case, when the organisation's name or number (as text) contains it, or
         when it is exactly the organisation's `id`. `nation` matches an organisation with at
         least one current registration in that nation (a registration's nation is its
-        regulator's; ReEx's organisation-level regulator is not used, RA-526).
+        regulator's; ReEx's organisation-level regulator is not used, RA-526). `reExOrganisationId`
+        matches the organisation's ReEx id exactly (RA-755).
 
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
         repeated filter combine with OR; different filters and `q` combine with AND. A parameter
@@ -443,6 +459,7 @@ paths:
         - $ref: '#/components/parameters/OrganisationSearchFields'
         - $ref: '#/components/parameters/OrganisationNationFilter'
         - $ref: '#/components/parameters/HasRegistrationFilter'
+        - $ref: '#/components/parameters/ReExOrganisationIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -474,7 +491,9 @@ paths:
       description: |
         Searches `overseasSiteVersions`. `q` matches, ignoring case, when the ORS id (`orsId`), the
         registration's number, or the organisation's name or number (as text) contains it, or
-        when it is exactly the site's `id`.
+        when it is exactly the site's `id`. `registrationId`, `proposedByApplicationId` (the
+        site's own proposer) and `interimSiteProposedByApplicationId` (any of its interim sites'
+        proposers) match the site's links exactly (RA-755).
 
         Only the current version of each record is searched (`isCurrent: true`).
         Most recently changed first: `updatedAt` descending, then `id` descending. The values of a
@@ -487,6 +506,9 @@ paths:
         - $ref: '#/components/parameters/OverseasSiteSearchFields'
         - $ref: '#/components/parameters/OverseasSiteStatusFilter'
         - $ref: '#/components/parameters/CountryFilter'
+        - $ref: '#/components/parameters/RegistrationIdFilter'
+        - $ref: '#/components/parameters/ProposedByApplicationIdFilter'
+        - $ref: '#/components/parameters/InterimSiteProposedByApplicationIdFilter'
         - $ref: '#/components/parameters/PageNumber'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -1206,6 +1228,131 @@ components:
         type: array
         items: { type: string, minLength: 1, maxLength: 100 }
 
+    RegistrationIdFilter:
+      name: registrationId
+      in: query
+      description: |
+        Only records that link to one of these registrations, by the registration's `id`
+        (its `entityId`), as a search row's `registrationId` gives it (RA-755).
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid (`invalid_registration_id`)
+        unless each is exactly 24 hexadecimal characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    AccreditationApplicationIdFilter:
+      name: applicationId
+      in: query
+      description: |
+        Only accreditations approved from one of these applications: the accreditation's
+        `applicationId`, the application's `id` (its `entityId`) (RA-755).
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid (`invalid_application_id`)
+        unless each is exactly 24 hexadecimal characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    OverseasSiteIdFilter:
+      name: overseasSiteId
+      in: query
+      description: |
+        Only accreditations that list one of these overseas sites in
+        `accreditationOverseasSites[].overseasSiteId`, by the site's `id` (its `entityId`) (RA-755).
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid (`invalid_overseas_site_id`)
+        unless each is exactly 24 hexadecimal characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    OrganisationIdFilter:
+      name: organisationId
+      in: query
+      description: |
+        Only registrations of one of these organisations, by the organisation's `id` (its
+        `_id` in `organisations`) (RA-755).
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid (`invalid_organisation_id`)
+        unless each is exactly 24 hexadecimal characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    ProposedByApplicationIdFilter:
+      name: proposedByApplicationId
+      in: query
+      description: |
+        Only overseas sites proposed by one of these applications: the site's
+        `proposedByApplicationId`, the application's `id` (its `entityId`) (RA-755).
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid
+        (`invalid_proposed_by_application_id`) unless each is exactly 24 hexadecimal
+        characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    InterimSiteProposedByApplicationIdFilter:
+      name: interimSiteProposedByApplicationId
+      in: query
+      description: |
+        Only overseas sites with an interim site proposed by one of these applications: any
+        `interimSites[].proposedByApplicationId`, the application's `id` (its `entityId`)
+        (RA-755). The site's own proposer is `proposedByApplicationId`, not this.
+        Matched exactly, current versions only. Repeat the parameter for more than one; the
+        values combine with OR. An id nothing links to matches nothing. Invalid
+        (`invalid_interim_site_proposed_by_application_id`) unless each is exactly 24
+        hexadecimal characters, with no padding.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+    ReExOrganisationIdFilter:
+      name: reExOrganisationId
+      in: query
+      description: |
+        Only records with one of these ReEx organisation ids (`reExOrganisationId`), which is the
+        Legacy application's `organisationId` and a Case Management work item's
+        `payload.operatorOrganisationId` (RA-755). Matched exactly and case-sensitive against
+        the stored text, never as "contains" or a pattern; it is text, not always an ObjectId.
+        Repeat the parameter for more than one; the values combine with OR. An id nothing holds
+        matches nothing. Invalid (`invalid_re_ex_organisation_id`) unless each is 1 to 100
+        characters, not all spaces, with no control characters.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, minLength: 1, maxLength: 100 }
+
+    CaseManagementWorkItemIdFilter:
+      name: caseManagementWorkItemId
+      in: query
+      description: |
+        Only applications linked to one of these Case Management work items, by the stored
+        `caseManagementWorkItemId` (RA-755). Matched as a GUID, so upper and lower case hex are
+        the same. Current versions only. Repeat the parameter for more than one; the values
+        combine with OR. Invalid (`invalid_case_management_work_item_id`) unless each is a GUID
+        in 8-4-4-4-12 form (no braces, no padding).
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, format: uuid }
+
   responses:
     BadRequest:
       description: Invalid query parameter (`code` says which, for example `invalid_q`, `invalid_search_fields` or `invalid_status`).
@@ -1250,7 +1397,9 @@ components:
       description: |
         Invalid query parameter (`code` says which: `invalid_q`, `invalid_search_fields`,
         `invalid_page_number`, `invalid_limit`, `unknown_parameter`, or the filter's own code,
-        such as `invalid_status` or `invalid_country`).
+        such as `invalid_status`, `invalid_country` or `invalid_registration_id`). A refused
+        filter value is logged at Warning with the filter's code and the length of each value
+        sent, never the value.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
