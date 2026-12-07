@@ -108,6 +108,25 @@ internal static class ChangeRequestGrant
         if (site.Selected && site.ValidFrom != validFrom)
             return Results.Conflict("The overseas site is already accredited on the accreditation, so it cannot be granted.");
 
+        // RA-667: the add's interim site changes go onto the ORS first, as an update's are granted (each refused
+        // before anything is written), then the add is applied to the application as that left it.
+        if (item.InterimSiteChanges.Count > 0)
+        {
+            var refused = await ChangeRequestUpdateGrant.ApplyInterimChangesAsync(
+                changeRequest,
+                item,
+                accreditedFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+            if (refused is not null)
+                return refused;
+            application = await applications.GetByIdAsync(changeRequest.OrganisationId, applicationId, session);
+            site = application!.OverseasSites!.Sites.Find(s => s.SiteId == item.SiteId && s.OrsId == item.OrsId)!;
+        }
+
         if (!site.Selected)
         {
             site.Selected = true;

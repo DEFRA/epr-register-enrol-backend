@@ -406,6 +406,8 @@ public class HttpCaseWorkingApiAdapter(
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),
             ChargePence = site.ChargePence,
+            // RA-667: what the add does to the ORS's interim sites, as an update sends it. Null when nothing.
+            InterimSiteChanges = site.InterimSiteChanges.Count > 0 ? site.InterimSiteChanges : null,
         };
     }
 

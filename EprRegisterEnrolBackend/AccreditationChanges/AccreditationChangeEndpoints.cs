@@ -54,7 +54,8 @@ public static class AccreditationChangeEndpoints
             DeleteBesEvidenceFile
         );
         group.MapPost("requests/current/submit", Submit);
-        // RA-682 AC04: an ORS update's interim site changes. Each needs the ORS's update item in the draft.
+        // RA-682 AC04: an ORS update's interim site changes. Each needs the ORS's update item in the draft, or
+        // (RA-667) its add item.
         group.MapPost("requests/current/sites/{siteId:int}/interim-sites", AddInterimSiteChange);
         group.MapPatch("requests/current/sites/{siteId:int}/interim-sites/{interimSiteId:int}", ChangeInterimSite);
         group.MapDelete("requests/current/sites/{siteId:int}/interim-sites/{interimSiteId:int}", RemoveInterimSite);
@@ -579,9 +580,12 @@ public static class AccreditationChangeEndpoints
         var site = ChangeRequestRules.FindSite(accreditation!, siteId);
         if (item is null || site is null)
             return (Results.NotFound(), null);
-        if (!item.IsUpdate)
+        // RA-667: adding a registered ORS to the accreditation (RA-492) manages its interim sites as an update does.
+        if (item.Kind is not (SiteChangeKind.Update or SiteChangeKind.AddToAccreditation))
             return (
-                Results.Conflict("Interim sites can only be changed as part of a change to an approved overseas site."),
+                Results.Conflict(
+                    "Interim sites can only be changed when adding an overseas site to the accreditation or changing an approved one."
+                ),
                 null
             );
         if (draft.IsFixed(item))

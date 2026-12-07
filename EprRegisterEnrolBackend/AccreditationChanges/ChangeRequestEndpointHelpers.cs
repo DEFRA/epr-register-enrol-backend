@@ -173,6 +173,12 @@ internal static class ChangeRequestEndpointHelpers
             if (ChangeRequestRules.FindSite(accreditation, update.SiteId) is { } current)
                 UpdateOverseasSiteRules.RebaseOnCurrent(update, current);
         }
+        // RA-667: an add's interim site changes are rebased the same way. It has no details of its own to rebase.
+        foreach (var add in draft.Sites.Where(s => s.Kind == SiteChangeKind.AddToAccreditation && !draft.IsFixed(s)))
+        {
+            if (ChangeRequestRules.FindSite(accreditation, add.SiteId) is { } current)
+                UpdateOverseasSiteRules.RebaseInterimChanges(add, current);
+        }
     }
 
     // AC02: nothing is submitted while any site is missing required information. A site Case Management may

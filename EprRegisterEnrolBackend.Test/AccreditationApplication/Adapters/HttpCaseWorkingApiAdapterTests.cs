@@ -2543,6 +2543,39 @@ public class HttpCaseWorkingApiAdapterTests
             .Should().Equal("operationCodes", "conditionsOfExport");
     }
 
+    // RA-667: an add's interim site changes go to Case Management with it, as an update's do.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_SendsAnAddsInterimSiteChanges()
+    {
+        var (adapter, handler) = ChangeRequestAdapter();
+        var (request, accreditation) = CreateChangeRequest();
+        request.Sites[0].InterimSiteChanges =
+        [
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = new InterimSiteDetails
+                {
+                    SiteName = "Izmir Depot",
+                    AddressLine1 = "1 Quay",
+                    TownOrCity = "Izmir",
+                    Country = "Turkey",
+                    ContactName = "Alex",
+                    ContactEmail = "alex@example.com",
+                    ContactPhone = "0123",
+                    OperationCodes = ["R3"],
+                },
+            },
+        ];
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var site = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!["sites"]![0]!;
+        var change = site["interimSiteChanges"]!.AsArray().Single()!;
+        change["action"]!.GetValue<string>().Should().Be("add");
+        change["proposed"]!["siteName"]!.GetValue<string>().Should().Be("Izmir Depot");
+    }
+
     // RA-659: a request holding no accreditation is sent with its registration as the applicant, and a site that
     // belongs to no accreditation is sent without an accreditation application id, as are its ORS details it has none
     // of. The request-level accreditation application id is gone: each site carries its own.

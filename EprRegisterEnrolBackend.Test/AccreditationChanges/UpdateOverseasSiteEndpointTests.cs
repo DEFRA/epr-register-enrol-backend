@@ -233,11 +233,14 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task Interim_sites_can_only_be_changed_on_an_update_item()
+    public async Task Interim_sites_can_only_be_changed_on_an_update_or_add_item()
     {
-        await Add(902504);
+        // RA-667: an add manages its ORS's interim sites too (AddOverseasSiteInterimEndpointTests); a withdrawal can't.
+        (await _client.PostAsJsonAsync(Sites, new { siteId = 902502, changeType = "withdraw-overseas-site" }, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created);
 
-        (await _client.PostAsJsonAsync($"{Sites}/902504/interim-sites", Interim("Depot"), Ct))
+        (await _client.PostAsJsonAsync($"{Sites}/902502/interim-sites", Interim("Depot"), Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);
     }

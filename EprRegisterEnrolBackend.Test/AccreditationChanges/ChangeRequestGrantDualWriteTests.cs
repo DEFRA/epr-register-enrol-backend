@@ -1320,6 +1320,116 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // --- RA-667: an add's interim site changes ------------------------------------------------------------------
+
+    // Registered ORS 002 with interim sites 001 and 002, added to the accreditation by a request that renames 001,
+    // removes 002 and adds a new one.
+    private async Task<AccreditationApplicationModel> SubmittedAddWithInterimChangesAsync()
+    {
+        var registered = Site(2, GrantedOrsId, selected: false);
+        registered.InterimSites = [Interim(21, "001", "Lyon Hub"), Interim(22, "002", "Lille Hub")];
+        InterimSiteSync.SyncMirror(registered);
+        var application = await AccreditationAsync(registeredSite: registered);
+        await SubmittedRequestAsync(application);
+        var request = (await Requests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct))!;
+        request.Sites.Single().InterimSiteChanges =
+        [
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Change,
+                InterimSiteId = 21,
+                Previous = InterimSiteDetails.From(registered.InterimSites[0]),
+                Proposed = InterimSiteDetails.From(registered.InterimSites[0]) with { SiteName = "Lyon Hub Renamed" },
+            },
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Remove,
+                InterimSiteId = 22,
+                Previous = InterimSiteDetails.From(registered.InterimSites[1]),
+            },
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = InterimSiteDetails.From(Interim(0, "", "Marseille Hub")),
+            },
+        ];
+        Assert.True(await Requests.UpdateAsync(request, Ct));
+        return application;
+    }
+
+    [Fact]
+    public async Task ApprovedAdd_AppliesItsInterimSiteChangesToLegacyAndTheModel()
+    {
+        var application = await SubmittedAddWithInterimChangesAsync();
+        await MigrateAsync(application);
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await ItemAsync();
+        Assert.Equal(ChangeItemStatus.Approved, item.Status);
+
+        var site = await LegacySiteAsync(application, 2);
+        Assert.True(site.Selected);
+        Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), site.ValidFrom);
+        Assert.Equal("Lyon Hub Renamed", site.InterimSites.Single(i => i.SiteId == 21).SiteName);
+        Assert.Null(site.InterimSites.Single(i => i.SiteId == 21).RemovedAt);
+        Assert.Equal(AccreditedFrom, site.InterimSites.Single(i => i.SiteId == 22).RemovedAt);
+        var added = Assert.Single(site.InterimSites, i => i.SiteName == "Marseille Hub");
+        Assert.Equal("003", added.SiteNumber);
+        Assert.Null(added.RemovedAt);
+        Assert.Equal(added.SiteId, item.InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add).InterimSiteId);
+
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal("Lyon Hub Renamed", ModelInterim(ors, "001").SiteName);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
+        Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "002").Status);
+        Assert.Equal(AccreditedFrom, ModelInterim(ors, "002").RemovedAt);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "003").Status);
+        Assert.Equal("Marseille Hub", ModelInterim(ors, "003").SiteName);
+        Assert.Contains(
+            (await AccreditationEntityAsync(application)).AccreditationOverseasSites,
+            e => e.OrsId == GrantedOrsId
+        );
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    [Fact]
+    public async Task ApprovedAddWithInterimChangesAgain_WritesNothing()
+    {
+        var application = await SubmittedAddWithInterimChangesAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+        var ors = await OrsAsync(GrantedOrsId);
+        var legacy = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+
+        var response = await PushAsync("approved", DecidedAt.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ors.Version, (await OrsAsync(GrantedOrsId)).Version);
+        var after = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+        Assert.Equal(legacy!.Version, after!.Version);
+        Assert.Single(after.OverseasSites!.Sites.Single(s => s.SiteId == 2).InterimSites, i => i.SiteName == "Marseille Hub");
+    }
+
+    // An interim site change that no longer fits the ORS refuses the whole grant before anything is written.
+    [Fact]
+    public async Task ApprovedAdd_InterimSiteGoneSinceSubmit_IsRefusedAndWritesNothing()
+    {
+        var application = await SubmittedAddWithInterimChangesAsync();
+        var stored = (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!;
+        var registered = stored.OverseasSites!.Sites.Single(s => s.SiteId == 2);
+        InterimSiteStatusHistory.Withdraw(registered.InterimSites.Single(i => i.SiteId == 21), Watermark);
+        InterimSiteSync.SyncMirror(registered);
+        Assert.NotNull(await Applications.UpdateAsync(stored));
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var site = await LegacySiteAsync(application, 2);
+        Assert.False(site.Selected);
+        Assert.DoesNotContain(site.InterimSites, i => i.SiteName == "Marseille Hub");
+    }
+
     // --- switchable stand-ins -------------------------------------------------------------------------------------
 
     private sealed class Switches

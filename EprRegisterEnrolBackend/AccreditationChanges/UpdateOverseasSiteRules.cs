@@ -224,6 +224,15 @@ public static class UpdateOverseasSiteRules
             (details, field) => field.Set(details, Follow(field.Get(proposed), field.Get(before), field.Get(current)))
         );
         item.Previous = current;
+        RebaseInterimChanges(item, site);
+    }
+
+    /// <summary>
+    /// The item's changes to existing interim sites rebased on them as they are now: a detail the operator didn't
+    /// change follows the site, and a change that no longer changes anything is dropped. RA-667: an add's too.
+    /// </summary>
+    public static void RebaseInterimChanges(ChangeRequestSite item, OverseasSiteModel site)
+    {
         foreach (var change in item.InterimSiteChanges.Where(c => c.InterimSiteId is not null).ToList())
         {
             if (ActiveInterimSite(site, change.InterimSiteId!.Value) is { } interim && RebaseInterimChange(change, interim))
