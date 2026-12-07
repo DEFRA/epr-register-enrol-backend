@@ -990,12 +990,12 @@ paths:
       description: |
         Searches `migrationConflicts` (RA-823), which is not versioned, so every recorded conflict
         is listed; with no `q` and no `kind`, all of them (AC01). `q` names an ID and is matched
-        whole and exactly, case included (AC02: every conflict that names that ID): `id` is the
-        conflict's `_id`; `reExRegistrationId` and `orsId` are the stored text; `registrationId`
-        is the Registration's `entityId`; `applicationId` matches an application the conflict
-        lists in `applicationIds` or kept the values of (`winnerApplicationId`). `id`,
-        `registrationId` and `applicationId` only match a `q` of 24 hex characters. `kind`
-        matches any of the selected kinds (AC03).
+        whole, never in part (AC02: every conflict that names that ID). `reExRegistrationId` and
+        `orsId` match the stored text exactly, case included. `id` (the conflict's `_id`),
+        `registrationId` (the Registration's `entityId`) and `applicationId` (an application the
+        conflict lists in `applicationIds` or kept the values of, `winnerApplicationId`) are
+        ObjectIds: they match only a `q` of 24 hex characters, in upper or lower case, which is
+        the same id either way. `kind` matches any of the selected kinds (AC03).
 
         Most recently recorded first: `recordedAt` descending, then `id` descending (AC04). The
         values of `kind` combine with OR; `kind` and `q` combine with AND. A parameter the
@@ -1217,8 +1217,10 @@ components:
       name: searchFields
       in: query
       description: |
-        Which IDs `q` is matched against, each whole and exactly: `id`, `reExRegistrationId`,
-        `registrationId`, `applicationId` (listed or kept) or `orsId`. Repeat the parameter for
+        Which IDs `q` is matched against, each whole, never in part: `id`, `reExRegistrationId`,
+        `registrationId`, `applicationId` (listed or kept) or `orsId`. `reExRegistrationId` and
+        `orsId` match case included; `id`, `registrationId` and `applicationId` match 24 hex
+        characters in either case. Repeat the parameter for
         more than one. Leave it out to search them all. Has no effect without `q`. Invalid
         (`invalid_search_fields`) for a value not in the list.
       style: form

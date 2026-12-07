@@ -463,9 +463,10 @@ links to is an empty page. A malformed value is `400 invalid_<name>` (for exampl
 
 The migration's conflicts (RA-823) are one more record type: `GET
 /admin/operator-journey/migration-conflicts` searches `migrationConflicts`, every conflict when there
-is no `q` or `kind`, most recently recorded first. `q` is an ID matched whole and exactly: the
+is no `q` or `kind`, most recently recorded first. `q` is an ID matched whole, never in part: the
 conflict's `id`, `reExRegistrationId`, `registrationId`, `applicationId` (an application the conflict
-lists or kept the values of) or `orsId`. `kind` is repeatable (OR), with the `MigrationConflictKind`
+lists or kept the values of) or `orsId`. `reExRegistrationId` and `orsId` match case included; the
+three ObjectIds match 24 hex characters in either case. `kind` is repeatable (OR), with the `MigrationConflictKind`
 names; any other value is `400 invalid_kind`. Each row is the conflict's kind, its ids, ORS id and site
 number, the number of applications concerned (those listed plus the one kept, each once) and when it
 was recorded. A ReEx registration id is sent as stored, which is blank when the Legacy application held

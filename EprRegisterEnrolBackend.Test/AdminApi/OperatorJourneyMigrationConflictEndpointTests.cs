@@ -260,6 +260,24 @@ public class OperatorJourneyMigrationConflictEndpointTests
         page.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
+    // An ObjectId is the same id in upper or lower case hex; the text ids keep their case (above).
+    [Theory]
+    [InlineData("{ApplicationB2}", "NumberDiffers")]
+    [InlineData("{ApplicationA3}&searchFields=applicationId", "OrsDetails")]
+    [InlineData("{RegistrationB}&searchFields=registrationId", "Renumbered,NumberDiffers")]
+    [InlineData("{Renumbered}&searchFields=id", "Renumbered")]
+    public async Task AnObjectIdInUpperCase_FindsTheSameConflicts(string q, string expected)
+    {
+        var resolved = _world.Resolve(q);
+        var id = resolved.Split('&')[0];
+        var upper = id.ToUpperInvariant() + resolved[id.Length..];
+        upper.Should().NotBe(resolved);
+
+        var ids = await Ids($"?q={upper}");
+
+        ids.Should().Equal(expected.Split(',').Select(name => _world.Named(name).Id));
+    }
+
     [Fact]
     public async Task ATrimmedSearch_IsTheSameSearch()
     {

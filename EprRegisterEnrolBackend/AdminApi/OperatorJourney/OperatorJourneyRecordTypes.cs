@@ -663,7 +663,8 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
 /// <summary>
 /// RA-823: the conflicts the Operator journey migration recorded in <c>migrationConflicts</c> (design doc §6.1). One
 /// document per conflict, never versioned, and no organisation to look up: the row is the conflict's own ids. Every
-/// <c>q</c> field is matched whole and exactly (AC02: "every conflict that names that ID"), each by its own index.
+/// <c>q</c> field is matched whole (AC02: "every conflict that names that ID"), each by its own index: the ReEx
+/// registration and ORS ids as stored text, case included, and the three ObjectIds as 24 hex characters in either case.
 /// </summary>
 internal sealed class MigrationConflictRecordType : OperatorJourneyRecordType<MigrationConflict>
 {
