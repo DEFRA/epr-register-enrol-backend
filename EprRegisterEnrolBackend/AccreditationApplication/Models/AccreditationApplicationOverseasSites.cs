@@ -51,6 +51,10 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
     public string? AddressLine1 { get; set; }
     public string? AddressLine2 { get; set; }
     public string? TownOrCity { get; set; }
+
+    // RA-683: held on a registered ORS (from the domain model) so its details can be shown and changed.
+    public string? StateOrRegion { get; set; }
+    public string? Postcode { get; set; }
     public string? Country { get; set; }
     public string? Coordinates { get; set; }
     public string? ContactName { get; set; }
