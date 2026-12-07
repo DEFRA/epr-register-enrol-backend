@@ -64,6 +64,21 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
             workItems = items.Select(i => new { siteId = i.SiteId, id = Guid.NewGuid(), applicationReference = i.Reference }),
         };
 
+    // RA-683
+    [Fact]
+    public async Task A_registered_ors_update_with_no_previous_details_is_not_sent()
+    {
+        var handler = new QueuedHandler();
+        var broken = Update(902504, "004", "Renamed");
+        broken.Selected = false;
+        broken.Previous = null;
+
+        var submit = () => AdapterFor(handler).SubmitChangeRequestAsync(Request(broken), Accreditation, Ct);
+
+        await submit.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{broken.ItemId}*no previous details*");
+        handler.Bodies.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task A_mixed_request_is_sent_as_one_add_submission_with_each_sites_own_type()
     {
