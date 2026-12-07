@@ -62,7 +62,7 @@ internal static class ChangeRequestGrant
                 return await ChangeRequestUpdateGrant.ApplyAsync(
                     changeRequest,
                     item,
-                    decision.ValidFrom,
+                    decision.EffectiveDate,
                     applications,
                     services,
                     session,
@@ -84,7 +84,7 @@ internal static class ChangeRequestGrant
                 return await ChangeRequestWithdrawGrant.ApplyAsync(
                     changeRequest,
                     item,
-                    decision.ValidFrom,
+                    decision.EffectiveDate,
                     applications,
                     services,
                     session,
@@ -112,7 +112,7 @@ internal static class ChangeRequestGrant
         if (application is null || site is null)
             return Results.Conflict("The overseas site is no longer on the accreditation, so it cannot be granted.");
 
-        var accreditedFrom = decision.ValidFrom;
+        var accreditedFrom = decision.EffectiveDate;
         // A selected site is this grant's own earlier write only when it carries this grant's date; selected any other
         // way, it is already accredited and granting it would leave its date, answers and BES evidence half-applied.
         var validFrom = SiteApprovalDate.Format(accreditedFrom);
@@ -417,9 +417,10 @@ internal static class ChangeRequestGrant
 
 /// <summary>
 /// RA-782: what Case Management decided for an item: the date the granted change takes effect, and the push's
-/// <c>occurredAt</c>, which stamps what the grant writes.
+/// <c>occurredAt</c>, which stamps what the grant writes. RA-812: an add or an update is valid from the effective
+/// date; a withdrawal is valid to it.
 /// </summary>
-internal sealed record ChangeRequestDecision(DateTime ValidFrom, DateTime DecidedAt);
+internal sealed record ChangeRequestDecision(DateTime EffectiveDate, DateTime DecidedAt);
 
 /// <summary>
 /// RA-495: a change request or its accreditation application changed between read and write. In a transaction it
