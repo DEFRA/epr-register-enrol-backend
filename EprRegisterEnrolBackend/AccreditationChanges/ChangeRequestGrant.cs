@@ -47,6 +47,17 @@ internal static class ChangeRequestGrant
     {
         switch (item.Kind)
         {
+            // RA-683: an update of a registered ORS is granted on the registration, with no accreditation to find.
+            case SiteChangeKind.Update when item.IsRegisteredUpdate:
+                return await ChangeRequestRegisteredUpdateGrant.ApplyAsync(
+                    changeRequest,
+                    item,
+                    decision,
+                    applications,
+                    services,
+                    session,
+                    cancellationToken
+                );
             case SiteChangeKind.Update:
                 return await ChangeRequestUpdateGrant.ApplyAsync(
                     changeRequest,

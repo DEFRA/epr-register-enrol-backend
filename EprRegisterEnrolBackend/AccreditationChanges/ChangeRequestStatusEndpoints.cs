@@ -191,7 +191,7 @@ public static class ChangeRequestStatusEndpoints
             return "";
         if (known.AccreditationApplicationIdOf(pushed) is { } applicationId)
             return applicationId;
-        if (!pushed.IsNewSite || push.MappedStatus != ChangeItemStatus.Approved)
+        if (!(pushed.IsNewSite || pushed.IsRegisteredUpdate) || push.MappedStatus != ChangeItemStatus.Approved)
             return "";
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,

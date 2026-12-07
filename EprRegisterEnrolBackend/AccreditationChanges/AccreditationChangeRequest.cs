@@ -196,7 +196,9 @@ public class AccreditationChangeRequest
     /// </summary>
     public string? AccreditationApplicationIdOf(ChangeRequestItem item) =>
         item.AccreditationApplicationId
-        ?? (IsAccreditationChangeType(item.ChangeType) ? ApplicationId : null);
+        ?? (IsAccreditationChangeType(item.ChangeType) && item is not ChangeRequestSite { IsRegisteredUpdate: true }
+            ? ApplicationId
+            : null);
 
     /// <summary>
     /// RA-659: makes the request the accreditation's, when it holds none yet. False if it already holds another
@@ -336,6 +338,15 @@ public class ChangeRequestSite : ChangeRequestItem
     [JsonIgnore]
     public bool IsUpdate => Kind == SiteChangeKind.Update;
 
+    /// <summary>
+    /// RA-683: an update of a registered (not approved) ORS's details. It is on the registration draft, belongs to no
+    /// accreditation, and is never charged. Marked by <see cref="Selected"/> being false, which an accredited update
+    /// never has.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsRegisteredUpdate => IsUpdate && Selected == false;
+
     /// <summary>RA-659: an add-new-overseas-site item adds a brand-new ORS, whose details are all in <see cref="Answers"/>.</summary>
     [BsonIgnore]
     [JsonIgnore]
@@ -381,9 +392,10 @@ public class ChangeRequestSite : ChangeRequestItem
 }
 
 /// <summary>
-/// RA-682: the ORS details an operator may change in year. Country, coordinates, recycling operations, Basel
-/// codes, conditions of export and BES are locked (AC02), so they are not here. The ORS holds no state or
-/// postcode, so neither is here either.
+/// RA-682: the ORS details an operator may change in year. An accredited ORS's country, coordinates, recycling
+/// operations, Basel codes, conditions of export and BES are locked (AC02), so they are null here. RA-683: a
+/// registered ORS's update changes every one but the last three, so it holds the state or region, postcode,
+/// country, coordinates and recycling operations too.
 /// </summary>
 public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
 {
@@ -395,6 +407,40 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
     public string? ContactEmail { get; init; }
     public string? ContactPhone { get; init; }
     public string? RepatriatedLoads { get; init; }
+    public string? StateOrRegion { get; init; }
+    public string? Postcode { get; init; }
+    public string? Country { get; init; }
+    public string? Coordinates { get; init; }
+
+    /// <summary>RA-683: null for an accredited update, which cannot change them.</summary>
+    public List<string>? OperationCodes { get; init; }
+
+    // A record compares lists by reference; two sets of details are the same when their codes are, in any order.
+    public bool Equals(OverseasSiteDetails? other) =>
+        other is not null
+        && (SiteName, AddressLine1, AddressLine2, TownOrCity, ContactName, ContactEmail, ContactPhone, RepatriatedLoads)
+            == (other.SiteName, other.AddressLine1, other.AddressLine2, other.TownOrCity, other.ContactName, other.ContactEmail, other.ContactPhone, other.RepatriatedLoads)
+        && (StateOrRegion, Postcode, Country, Coordinates)
+            == (other.StateOrRegion, other.Postcode, other.Country, other.Coordinates)
+        && SameCodes(OperationCodes, other.OperationCodes);
+
+    public override int GetHashCode() => HashCode.Combine(SiteName, AddressLine1, TownOrCity, ContactEmail);
+
+    internal OverseasSiteDetails WithCodes(List<string>? codes) => this with { OperationCodes = codes };
+
+    internal static bool SameCodes(IEnumerable<string>? a, IEnumerable<string>? b) =>
+        a is null || b is null ? a is null && b is null : a.ToHashSet(StringComparer.Ordinal).SetEquals(b);
+
+    /// <summary>RA-683: every detail of a registered ORS, which an update of it can change.</summary>
+    public static OverseasSiteDetails FromRegistered(OverseasSiteModel site) =>
+        From(site) with
+        {
+            StateOrRegion = site.StateOrRegion,
+            Postcode = site.Postcode,
+            Country = site.Country,
+            Coordinates = site.Coordinates,
+            OperationCodes = [.. site.OperationCodes],
+        };
 
     /// <summary>The details as an ORS, a PATCH body or another set of details holds them.</summary>
     public static OverseasSiteDetails From(IOverseasSiteDetailsFields fields) =>
@@ -416,17 +462,23 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
     /// </summary>
     internal static IReadOnlyList<DetailField> Fields { get; } =
     [
-        new(d => d.SiteName, (d, v) => d with { SiteName = v }),
-        new(d => d.AddressLine1, (d, v) => d with { AddressLine1 = v }),
-        new(d => d.AddressLine2, (d, v) => d with { AddressLine2 = v }, Optional: true),
-        new(d => d.TownOrCity, (d, v) => d with { TownOrCity = v }),
-        new(d => d.ContactName, (d, v) => d with { ContactName = v }),
-        new(d => d.ContactEmail, (d, v) => d with { ContactEmail = v }),
-        new(d => d.ContactPhone, (d, v) => d with { ContactPhone = v }, Optional: true),
-        new(d => d.RepatriatedLoads, (d, v) => d with { RepatriatedLoads = v }),
+        new(nameof(OverseasSiteDetails.SiteName), d => d.SiteName, (d, v) => d with { SiteName = v }),
+        new(nameof(OverseasSiteDetails.AddressLine1), d => d.AddressLine1, (d, v) => d with { AddressLine1 = v }),
+        new(nameof(OverseasSiteDetails.AddressLine2), d => d.AddressLine2, (d, v) => d with { AddressLine2 = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.TownOrCity), d => d.TownOrCity, (d, v) => d with { TownOrCity = v }),
+        new(nameof(OverseasSiteDetails.ContactName), d => d.ContactName, (d, v) => d with { ContactName = v }),
+        new(nameof(OverseasSiteDetails.ContactEmail), d => d.ContactEmail, (d, v) => d with { ContactEmail = v }),
+        new(nameof(OverseasSiteDetails.ContactPhone), d => d.ContactPhone, (d, v) => d with { ContactPhone = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.RepatriatedLoads), d => d.RepatriatedLoads, (d, v) => d with { RepatriatedLoads = v }),
+        // RA-683: only a registered ORS's update holds these; an accredited one's are null, so they never change.
+        new(nameof(OverseasSiteDetails.StateOrRegion), d => d.StateOrRegion, (d, v) => d with { StateOrRegion = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.Postcode), d => d.Postcode, (d, v) => d with { Postcode = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.Country), d => d.Country, (d, v) => d with { Country = v }),
+        new(nameof(OverseasSiteDetails.Coordinates), d => d.Coordinates, (d, v) => d with { Coordinates = v }),
     ];
 
     internal sealed record DetailField(
+        string Name,
         Func<OverseasSiteDetails, string?> Get,
         Func<OverseasSiteDetails, string?, OverseasSiteDetails> Set,
         bool Optional = false

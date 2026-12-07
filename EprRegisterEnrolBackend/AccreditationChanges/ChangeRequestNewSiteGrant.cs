@@ -147,9 +147,9 @@ internal static class ChangeRequestNewSiteGrant
         return null;
     }
 
-    private sealed record ModelGrant(RegistrationEntity Registration, OverseasSiteEntity? Ors);
+    internal sealed record ModelGrant(RegistrationEntity Registration, OverseasSiteEntity? Ors);
 
-    private static async Task<ModelGrant> ReadModelAsync(
+    internal static async Task<ModelGrant> ReadModelAsync(
         IServiceProvider services,
         string reExRegistrationId,
         string orsId,
