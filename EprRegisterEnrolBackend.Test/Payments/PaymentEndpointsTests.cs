@@ -48,13 +48,18 @@ public sealed class PaymentEndpointsTests : IDisposable
         FakePaymentPersistence payments,
         FakeGovPayClient govPay,
         TimeProvider clock,
-        int cardLimitPence
+        int cardLimitPence,
+        bool nrwKeySet
     ) : AccreditationChangeTestFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
             builder.UseSetting("GovPay:FrontendBaseUrl", "http://frontend.test");
+            // RA-860: card payment is only offered for an agency whose GOV.UK Pay key is set.
+            builder.UseSetting("GOV_PAY:EA:API_KEY", "test-ea-key");
+            if (nrwKeySet)
+                builder.UseSetting("GOV_PAY:NRW:API_KEY", "test-nrw-key");
             builder.UseSetting("GovPay:CardLimitPence", cardLimitPence.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.ConfigureTestServices(services =>
             {
@@ -65,9 +70,9 @@ public sealed class PaymentEndpointsTests : IDisposable
         }
     }
 
-    private HttpClient Client(Nation nation = Nation.England, int cardLimitPence = 500_000)
+    private HttpClient Client(Nation nation = Nation.England, int cardLimitPence = 500_000, bool nrwKeySet = true)
     {
-        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence);
+        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence, nrwKeySet);
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.Nation = nation;
         _factory.FakePersistence.Seed(accreditation);
@@ -341,16 +346,44 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.CheckedIn.Should().Equal("EA");
     }
 
+    // RA-860: an agency part way through set-up, with no GOV.UK Pay key yet, is offered bank transfer only.
     [Fact]
-    public async Task Create_is_503_when_the_agencys_GOV_UK_Pay_key_is_not_set()
+    public async Task Card_is_not_offered_or_started_for_an_agency_whose_GOV_UK_Pay_key_is_not_set()
+    {
+        Client(Nation.Wales, nrwKeySet: false);
+        var request = Seed(Charged);
+
+        (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeFalse();
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.CardNotAvailableTitle);
+        _payments.All.Should().BeEmpty();
+        _govPay.CreatedIn.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Card_is_still_offered_for_the_other_agency_when_one_key_is_not_set()
+    {
+        Client(Nation.England, nrwKeySet: false);
+        var request = Seed(Charged);
+
+        (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeTrue();
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.CreatedIn.Should().Equal("EA");
+    }
+
+    [Fact]
+    public async Task Create_is_503_when_GOV_UK_Pay_says_the_agency_is_not_configured()
     {
         Client(Nation.Wales);
         var request = Seed(Charged);
-        _govPay.CreateThrows = new InvalidOperationException("GOV_PAY__NRW__API_KEY is not set.");
+        _govPay.CreateThrows = new GovPayNotConfiguredException("NRW");
 
         var response = await Create(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        _govPay.CreatedIn.Should().Equal("NRW");
         _payments.All.Single().Status.Should().Be(PaymentStatus.Error);
     }
 

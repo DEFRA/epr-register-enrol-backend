@@ -17,7 +17,7 @@ public static class PaymentServiceCollectionExtensions
             {
                 configuration.GetSection(GovPayConfig.SectionName).Bind(config);
                 config.ApiKeys = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var service in GovPayConfig.Services)
+                foreach (var service in PaymentRules.CardRegulatorCodes)
                     if (configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey(service)) is { } key
                         && !string.IsNullOrWhiteSpace(key))
                         config.ApiKeys[service] = key;

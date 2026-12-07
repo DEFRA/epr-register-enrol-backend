@@ -473,7 +473,7 @@ static WebApplication SetupApplication(WebApplication app)
             "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
         );
     // RA-860: one key per agency's GOV.UK Pay service; a service without one takes no card payments.
-    foreach (var service in EprRegisterEnrolBackend.Payments.GovPayConfig.Services)
+    foreach (var service in EprRegisterEnrolBackend.Payments.PaymentRules.CardRegulatorCodes)
         if (govPayCfg.ApiKeyFor(service) is null)
             startupLogger.LogWarning(
                 "{Secret} is not configured — {Service} card payments cannot be started or checked.",

@@ -9,12 +9,6 @@ public class GovPayConfig
     public const string SectionName = "GovPay";
 
     /// <summary>
-    /// RA-860: the GOV.UK Pay services, one per agency, by the regulator code a payment is recorded under
-    /// (<see cref="PaymentRules.RegulatorFor"/>).
-    /// </summary>
-    public static readonly IReadOnlyList<string> Services = ["EA", "NRW"];
-
-    /// <summary>
     /// RA-860: the service a payment made before services were recorded was taken by. There was one key then, the
     /// England service's, Welsh payments included.
     /// </summary>

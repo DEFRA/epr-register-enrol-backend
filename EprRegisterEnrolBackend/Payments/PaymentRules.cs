@@ -60,12 +60,20 @@ public static class PaymentRules
         return payments.Any(p => !p.Finished) ? "InProgress" : "Outstanding";
     }
 
+    // RA-718: the regulators GOV.UK Pay takes card payments for, by nation. RA-860: each has its own GOV.UK Pay
+    // service, named by the regulator's code.
+    private static readonly Dictionary<Nation, (string Code, string Nation)> CardRegulators = new()
+    {
+        [Nation.England] = ("EA", "GB-ENG"),
+        [Nation.Wales] = ("NRW", "GB-WLS"),
+    };
+
+    /// <summary>RA-860: the codes of the regulators GOV.UK Pay takes card payments for, one GOV.UK Pay service each.</summary>
+    public static readonly IReadOnlyList<string> CardRegulatorCodes = [.. CardRegulators.Values.Select(r => r.Code)];
+
     /// <summary>RA-718: the regulator GOV.UK Pay takes card payments for, or null where it takes none.</summary>
     public static PaymentRegulator? RegulatorFor(Nation? nation) =>
-        nation switch
-        {
-            Nation.England => new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
-            Nation.Wales => new PaymentRegulator { Code = "NRW", Nation = "GB-WLS" },
-            _ => null,
-        };
+        nation is { } n && CardRegulators.TryGetValue(n, out var regulator)
+            ? new PaymentRegulator { Code = regulator.Code, Nation = regulator.Nation }
+            : null;
 }

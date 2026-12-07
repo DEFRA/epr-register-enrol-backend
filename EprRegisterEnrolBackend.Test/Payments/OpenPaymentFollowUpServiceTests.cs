@@ -352,11 +352,12 @@ public class OpenPaymentFollowUpServiceTests
     {
         var welsh = Seed("govpay-nrw", TimeSpan.FromMinutes(20), service: "NRW");
         var english = Seed("govpay-ea", TimeSpan.FromMinutes(20), service: "EA");
-        _govPay.GetThrowsIn["NRW"] = new InvalidOperationException("GOV_PAY__NRW__API_KEY is not set.");
+        _govPay.GetThrowsIn["NRW"] = new GovPayNotConfiguredException("NRW");
         _govPay.States["govpay-ea"] = ("success", null, 32800);
 
         await Service().RunOnceAsync(Ct);
 
+        _govPay.CheckedIn.Should().BeEquivalentTo(["NRW", "EA"]);
         Stored(english).Paid.Should().BeTrue();
         Stored(welsh).Finished.Should().BeFalse();
         Stored(welsh).History.Should().BeEmpty();

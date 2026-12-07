@@ -51,7 +51,7 @@ public class GovPayClientTests
             """{"payment_id":"abc","amount":32800,"created_date":"2026-12-01T10:00:00.000Z","state":{"status":"created","finished":false},"_links":{"next_url":{"href":"https://card.example/next"}}}"""
         );
 
-        var response = await Client(handler).CreatePaymentAsync("EA", 32800, "PR/PK/EXP/1", "Charges", "https://return", "cy", Ct);
+        var response = await Client(handler).CreatePaymentAsync("EA", new NewGovPayPayment(32800, "PR/PK/EXP/1", "Charges", "https://return", "cy"), Ct);
 
         handler.Request!.Method.Should().Be(HttpMethod.Post);
         handler.Request.RequestUri!.ToString().Should().Be("https://pay.example/v1/payments");
@@ -119,7 +119,7 @@ public class GovPayClientTests
     {
         var handler = Ok();
 
-        await Client(handler).CreatePaymentAsync(service, 32800, "PR/1", "Charges", "https://return", "en", Ct);
+        await Client(handler).CreatePaymentAsync(service, new NewGovPayPayment(32800, "PR/1", "Charges", "https://return", "en"), Ct);
 
         handler.Request!.Headers.Authorization!.ToString().Should().Be(authorization);
     }
@@ -146,18 +146,9 @@ public class GovPayClientTests
 
         var act = () => client.GetPaymentAsync(service, "x", Ct);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{secret}*");
-        handler.Request.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Refuses_a_service_it_has_no_key_for_rather_than_send_another_agencys()
-    {
-        var handler = Ok();
-
-        var act = () => Client(handler).CreatePaymentAsync("SEPA", 100, "PR/1", "Charges", "https://return", "en", Ct);
-
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*GOV_PAY__SEPA__API_KEY*");
+        (await act.Should().ThrowAsync<GovPayNotConfiguredException>().WithMessage($"*{secret}*"))
+            .Which.Service.Should()
+            .Be(service);
         handler.Request.Should().BeNull();
     }
 }

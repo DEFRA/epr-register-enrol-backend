@@ -93,6 +93,11 @@ public class PaymentRulesTests
     public void Gov_uk_pay_is_not_offered_elsewhere(Nation? nation) =>
         PaymentRules.RegulatorFor(nation).Should().BeNull();
 
+    // RA-860: one GOV.UK Pay service, and one API key, per card regulator.
+    [Fact]
+    public void Each_card_regulator_has_a_gov_uk_pay_service() =>
+        PaymentRules.CardRegulatorCodes.Should().Equal("EA", "NRW");
+
     [Fact]
     public void Return_tokens_are_stored_only_as_a_hash()
     {

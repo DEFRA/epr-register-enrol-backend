@@ -37,8 +37,18 @@ public sealed class PaymentLifecycle(
         {
             response = await govPay.GetPaymentAsync(service, payment.GovUkPay!.PaymentId!, ct);
         }
-        // RA-860: a service with no API key set can't be asked either; the other service's payments still are.
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        // RA-860: a service with no API key set can't be asked; the other service's payments still are.
+        catch (GovPayNotConfiguredException ex)
+        {
+            logger.LogError(
+                "GOV.UK Pay ({GovUkPayService}) is not configured, so payment {PaymentId} could not be checked: {Reason}",
+                service,
+                payment.PaymentId,
+                ex.Message
+            );
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(
                 ex,
@@ -233,16 +243,16 @@ public sealed class PaymentLifecycle(
         return unknown;
     }
 
-    // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
-    // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied.
     /// <summary>
     /// RA-860: the GOV.UK Pay service that took the payment. One made before services were recorded was taken by the
     /// England service, Welsh payments included, so it is asked there.
     /// </summary>
-    internal static string ServiceOf(PaymentRecord payment) =>
+    private static string ServiceOf(PaymentRecord payment) =>
         payment.GovUkPay?.Service ?? GovPayConfig.ServiceBeforeRecorded;
 
-    // RA-860: each names the GOV.UK Pay service, which is where a refund is made.
+    // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
+    // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
+    // names the GOV.UK Pay service, which is where a refund is made.
     private void LogOutcome(PaymentRecord payment)
     {
         if (!payment.Finished)

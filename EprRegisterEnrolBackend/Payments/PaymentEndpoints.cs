@@ -25,6 +25,7 @@ public static class PaymentEndpoints
 {
     private const string NothingToPay = "This request has no charge to pay.";
     private const string NotAvailable = "Card payment through GOV.UK Pay is only available for the Environment Agency and Natural Resources Wales.";
+    private const string NotConfigured = "Card payment is not available right now, so it must be paid by bank transfer.";
     private const string OverLimit = "The total charge is over the card payment limit, so it must be paid by bank transfer.";
     private const string AlreadyPaid = "This request has already been paid.";
     private const string InProgress = "A payment for this request is already in progress.";
@@ -98,6 +99,16 @@ public static class PaymentEndpoints
 
         if (PaymentRules.RegulatorFor(accreditation!.Nation) is not { } regulator)
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
+        // RA-860: an agency whose GOV.UK Pay key isn't set takes no card payments; nothing is saved for the attempt.
+        if (config.ApiKeyFor(regulator.Code) is null)
+        {
+            logger.LogError(
+                "Card payment refused for {RegulatorCode}: {Secret} is not set",
+                regulator.Code,
+                GovPayConfig.ApiKeySecretName(regulator.Code)
+            );
+            return Problem(NotConfigured, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
+        }
 
         var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
@@ -123,7 +134,6 @@ public static class PaymentEndpoints
             payments.Clock.GetUtcNow().UtcDateTime
         );
         payment.Description = description;
-        // RA-860: the agency's own GOV.UK Pay service takes it.
         payment.GovUkPay = new GovUkPayDetails
         {
             Service = regulator.Code,
@@ -142,15 +152,11 @@ public static class PaymentEndpoints
         {
             response = await payments.GovPay.CreatePaymentAsync(
                 regulator.Code,
-                amount,
-                reference,
-                description,
-                returnUrl,
-                GovPayLanguage(language),
+                new NewGovPayPayment(amount, reference, description, returnUrl, GovPayLanguage(language)),
                 ct
             );
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or GovPayNotConfiguredException)
         {
             logger.LogError(
                 ex,
@@ -285,7 +291,7 @@ public static class PaymentEndpoints
         ).FirstOrDefault(r => r.RequestId == requestId && r.Status == ChangeRequestStatus.Submitted);
         if (request is null)
             return Results.NotFound();
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
         return Results.Ok(
             await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, verify == true, changes.CancellationToken)
         );
@@ -299,7 +305,7 @@ public static class PaymentEndpoints
     )
     {
         var requests = await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken);
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
         var views = new List<RequestPaymentView>();
         foreach (var request in requests.Where(r => r.Status == ChangeRequestStatus.Submitted))
             views.Add(
@@ -308,10 +314,13 @@ public static class PaymentEndpoints
         return Results.Ok(views);
     }
 
+    // RA-718: card payment is offered for a regulator GOV.UK Pay takes cards for; RA-860: only while its own GOV.UK Pay
+    // service's key is set, so an agency part way through set-up is offered bank transfer instead.
     private static async Task<bool> CardAvailableAsync(
         string organisationId,
         string applicationId,
-        AccreditationChangeEndpoints.ChangeServices changes
+        AccreditationChangeEndpoints.ChangeServices changes,
+        GovPayConfig config
     )
     {
         var (_, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
@@ -319,7 +328,8 @@ public static class PaymentEndpoints
             applicationId,
             changes
         );
-        return PaymentRules.RegulatorFor(accreditation?.Nation) is not null;
+        return PaymentRules.RegulatorFor(accreditation?.Nation) is { } regulator
+            && config.ApiKeyFor(regulator.Code) is not null;
     }
 
     private static IResult Problem(string detail, int status, string? title = null) =>

@@ -13,7 +13,7 @@ public sealed class FakeGovPayClient : IGovPayClient
     /// <summary>The page language each created payment asked for, in order.</summary>
     public List<string> Languages { get; } = [];
 
-    /// <summary>RA-860: the GOV.UK Pay service each payment was created in, in order.</summary>
+    /// <summary>RA-860: the GOV.UK Pay service each create asked, in order, including any that threw.</summary>
     public List<string> CreatedIn { get; } = [];
 
     /// <summary>RA-860: the GOV.UK Pay service each status check asked, in order.</summary>
@@ -38,20 +38,13 @@ public sealed class FakeGovPayClient : IGovPayClient
 
     private int _next;
 
-    public Task<GovPayResponse> CreatePaymentAsync(
-        string service,
-        int amountPence,
-        string reference,
-        string description,
-        string returnUrl,
-        string language,
-        CancellationToken ct
-    )
+    public Task<GovPayResponse> CreatePaymentAsync(string service, NewGovPayPayment payment, CancellationToken ct)
     {
+        CreatedIn.Add(service);
         if (CreateThrows is not null)
             throw CreateThrows;
+        var (amountPence, reference, description, returnUrl, language) = payment;
         Created.Add((amountPence, reference, description, returnUrl));
-        CreatedIn.Add(service);
         Languages.Add(language);
         if (CreateHttpStatus is { } status)
             return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = "P0900" }));
