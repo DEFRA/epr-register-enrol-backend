@@ -23,6 +23,9 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         [AccreditationChangeRequest.UpdateOverseasSiteChangeType] = "ORS",
         // RA-676: ORS withdrawals share it too. The real code is declared by ManagementBe's own work item type (RA-813).
         [AccreditationChangeRequest.WithdrawOverseasSiteChangeType] = "ORS",
+        // RA-659 / RA-667: a new ORS (New registered or New approved ORS) is ManagementBe's add-new-overseas-site
+        // type, an IYC-ORS reference too. Without it a sandbox stack (stub case working) can't submit one.
+        [AccreditationChangeRequest.AddNewOverseasSiteChangeType] = "ORS",
     };
 
     // Stub only: ManagementBe owns the real sequences, one per change code per year for the
