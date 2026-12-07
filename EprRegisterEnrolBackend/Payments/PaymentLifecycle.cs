@@ -41,10 +41,10 @@ public sealed class PaymentLifecycle(
         catch (GovPayNotConfiguredException ex)
         {
             logger.LogError(
-                "GOV.UK Pay ({GovUkPayService}) is not configured, so payment {PaymentId} could not be checked: {Reason}",
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) is not configured, so payment {PaymentId} could not be checked",
                 service,
-                payment.PaymentId,
-                ex.Message
+                payment.PaymentId
             );
             return null;
         }
