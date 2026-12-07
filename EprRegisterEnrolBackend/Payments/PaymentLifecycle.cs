@@ -244,11 +244,11 @@ public sealed class PaymentLifecycle(
     }
 
     /// <summary>
-    /// RA-860: the GOV.UK Pay service that took the payment. One made before services were recorded was taken by the
-    /// England service, Welsh payments included, so it is asked there.
+    /// RA-860: the GOV.UK Pay service the payment was sent to, or <see cref="GovPayConfig.ServiceWhenNotRecorded"/>
+    /// when it has none recorded.
     /// </summary>
     private static string ServiceOf(PaymentRecord payment) =>
-        payment.GovUkPay?.Service ?? GovPayConfig.ServiceBeforeRecorded;
+        payment.GovUkPay?.Service ?? GovPayConfig.ServiceWhenNotRecorded;
 
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
@@ -261,7 +261,8 @@ public sealed class PaymentLifecycle(
         var service = ServiceOf(payment);
         if (payment.Paid)
             logger.LogInformation(
-                "Card payment {PaymentId} succeeded in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} on attempt {Attempt}",
+                "Card payment {PaymentId} succeeded in GOV.UK Pay ({GovUkPayService}) "
+                    + "for submission {SubmissionReference} on attempt {Attempt}",
                 payment.PaymentId,
                 service,
                 payment.SubmissionReference,
@@ -269,7 +270,8 @@ public sealed class PaymentLifecycle(
             );
         else if (PaymentRecords.MoneyTaken(payment))
             logger.LogError(
-                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} took the money but wasn't applied ({Status}); it needs a refund",
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "took the money but wasn't applied ({Status}); it needs a refund",
                 payment.PaymentId,
                 service,
                 payment.SubmissionReference,
@@ -277,7 +279,8 @@ public sealed class PaymentLifecycle(
             );
         else
             logger.LogWarning(
-                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} ended {Status} on attempt {Attempt}: {GovUkPayCode} {GovUkPayMessage}",
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "ended {Status} on attempt {Attempt}: {GovUkPayCode} {GovUkPayMessage}",
                 payment.PaymentId,
                 service,
                 payment.SubmissionReference,

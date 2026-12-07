@@ -120,8 +120,8 @@ public class GovUkPayDetails
     public string? PaymentId { get; set; }
 
     /// <summary>
-    /// RA-860: the GOV.UK Pay service that took the payment, by agency (EA or NRW); its status is asked of the same
-    /// one. Null on payments made before it was recorded, which were all taken by the England service.
+    /// RA-860: the GOV.UK Pay service, by agency (EA or NRW), the attempt was sent to; its status is asked of the same
+    /// one. Null on payments made before it was recorded (see <see cref="GovPayConfig.ServiceWhenNotRecorded"/>).
     /// </summary>
     public string? Service { get; set; }
 

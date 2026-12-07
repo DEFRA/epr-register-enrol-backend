@@ -68,13 +68,16 @@ public class GovPayConfigTests
         config.ApiKeyFor("NRW").Should().Be("nrw-key");
     }
 
-    [Fact]
-    public void Leaves_an_agency_without_a_key_when_its_secret_is_unset_or_blank()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void Leaves_an_agency_without_a_key_when_its_secret_is_unset_or_blank(string? nrwSecret)
     {
-        var config = Resolve(null, secrets: new() { ["GOV_PAY:EA:API_KEY"] = "ea-key", ["GOV_PAY:NRW:API_KEY"] = " " });
+        var config = Resolve(null, secrets: new() { ["GOV_PAY:EA:API_KEY"] = "ea-key", ["GOV_PAY:NRW:API_KEY"] = nrwSecret });
 
         config.ApiKeyFor("EA").Should().Be("ea-key");
         config.ApiKeyFor("NRW").Should().BeNull();
+        config.TakesCardsFor(new PaymentRegulator { Code = "NRW", Nation = "GB-WLS" }).Should().BeFalse();
     }
 
     [Fact]

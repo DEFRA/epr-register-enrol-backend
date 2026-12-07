@@ -99,16 +99,6 @@ public static class PaymentEndpoints
 
         if (PaymentRules.RegulatorFor(accreditation!.Nation) is not { } regulator)
             return Problem(NotAvailable, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
-        // RA-860: an agency whose GOV.UK Pay key isn't set takes no card payments; nothing is saved for the attempt.
-        if (config.ApiKeyFor(regulator.Code) is null)
-        {
-            logger.LogError(
-                "Card payment refused for {RegulatorCode}: {Secret} is not set",
-                regulator.Code,
-                GovPayConfig.ApiKeySecretName(regulator.Code)
-            );
-            return Problem(NotConfigured, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
-        }
 
         var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
@@ -120,6 +110,8 @@ public static class PaymentEndpoints
         var amount = charged.Sum(s => s.ChargePence!.Value);
         if (amount > config.CardLimitPence)
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
+        if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
+            return notConfigured;
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
@@ -156,7 +148,7 @@ public static class PaymentEndpoints
                 ct
             );
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or GovPayNotConfiguredException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogError(
                 ex,
@@ -220,6 +212,20 @@ public static class PaymentEndpoints
         return previous.Exists(p => !p.Finished && p.GovUkPay?.PaymentId is not null)
             ? Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle)
             : null;
+    }
+
+    // RA-860: an agency whose GOV.UK Pay key isn't set takes no card payments: the rule CardAvailableAsync gives the
+    // frontend. Asked last, so a paid, in-progress or over-limit request gets that answer instead. Nothing is saved.
+    private static IResult? NotConfiguredRefusal(PaymentRegulator regulator, GovPayConfig config, ILogger logger)
+    {
+        if (config.TakesCardsFor(regulator))
+            return null;
+        logger.LogWarning(
+            "Card payment refused for {RegulatorCode}: {Secret} is not set",
+            regulator.Code,
+            GovPayConfig.ApiKeySecretName(regulator.Code)
+        );
+        return Problem(NotConfigured, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
     }
 
     // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
@@ -314,8 +320,7 @@ public static class PaymentEndpoints
         return Results.Ok(views);
     }
 
-    // RA-718: card payment is offered for a regulator GOV.UK Pay takes cards for; RA-860: only while its own GOV.UK Pay
-    // service's key is set, so an agency part way through set-up is offered bank transfer instead.
+    // RA-860: an agency part way through set-up, with no GOV.UK Pay key yet, is offered bank transfer instead.
     private static async Task<bool> CardAvailableAsync(
         string organisationId,
         string applicationId,
@@ -328,8 +333,7 @@ public static class PaymentEndpoints
             applicationId,
             changes
         );
-        return PaymentRules.RegulatorFor(accreditation?.Nation) is { } regulator
-            && config.ApiKeyFor(regulator.Code) is not null;
+        return config.TakesCardsFor(PaymentRules.RegulatorFor(accreditation?.Nation));
     }
 
     private static IResult Problem(string detail, int status, string? title = null) =>

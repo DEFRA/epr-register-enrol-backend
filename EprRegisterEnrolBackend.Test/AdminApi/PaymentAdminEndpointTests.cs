@@ -101,7 +101,7 @@ public class PaymentAdminEndpointTests : IDisposable
                 ? new GovUkPayDetails
                 {
                     // RA-860: the paid one records its service; the declined one predates services being recorded.
-                    Service = id == "card-paid" ? "NRW" : null,
+                    Service = id == "card-paid" ? "EA" : null,
                     Account = "test",
                     ReturnTokenHash = "sha256:" + id,
                     PaymentId = "gp-" + id,
@@ -166,7 +166,7 @@ public class PaymentAdminEndpointTests : IDisposable
             .ToDictionary(i => i.GetProperty("paymentId").GetString()!, i => i.GetProperty("govUkPayService").GetString());
 
         services.Should().Equal(
-            new Dictionary<string, string?> { ["card-paid"] = "NRW", ["card-declined"] = null, ["offline"] = null }
+            new Dictionary<string, string?> { ["card-paid"] = "EA", ["card-declined"] = null, ["offline"] = null }
         );
     }
 

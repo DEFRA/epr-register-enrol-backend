@@ -16,10 +16,11 @@ public static class PaymentServiceCollectionExtensions
             .Configure(config =>
             {
                 configuration.GetSection(GovPayConfig.SectionName).Bind(config);
-                config.ApiKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+                // Replaced, not added to: a GovPay:ApiKeys section Bind picked up (from cdp-app-config) is dropped,
+                // so keys only ever come from the secrets.
+                config.ApiKeys = [];
                 foreach (var service in PaymentRules.CardRegulatorCodes)
-                    if (configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey(service)) is { } key
-                        && !string.IsNullOrWhiteSpace(key))
+                    if (configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey(service)) is { } key)
                         config.ApiKeys[service] = key;
             })
             // RA-718 AC04: the card limit is set in config; one below a penny would refuse every card payment.

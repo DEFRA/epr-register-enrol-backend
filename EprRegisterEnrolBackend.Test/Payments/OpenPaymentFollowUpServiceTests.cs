@@ -64,7 +64,9 @@ public class OpenPaymentFollowUpServiceTests
             PaymentId = Guid.NewGuid().ToString(),
             OrganisationId = "50030",
             Purpose = "OrsChange",
-            Regulator = new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
+            Regulator = service == "NRW"
+                ? new PaymentRegulator { Code = "NRW", Nation = "GB-WLS" }
+                : new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
             Applications =
             [
                 new PaymentApplication
@@ -358,6 +360,7 @@ public class OpenPaymentFollowUpServiceTests
         await Service().RunOnceAsync(Ct);
 
         _govPay.CheckedIn.Should().BeEquivalentTo(["NRW", "EA"]);
+        Errors.Should().ContainSingle(e => e.Message.Contains("(NRW) is not configured"));
         Stored(english).Paid.Should().BeTrue();
         Stored(welsh).Finished.Should().BeFalse();
         Stored(welsh).History.Should().BeEmpty();

@@ -466,7 +466,7 @@ static WebApplication SetupApplication(WebApplication app)
             "CASE_MANAGEMENT_API_SHARED_SECRET is not configured — outbound case working API calls will be unsigned."
         );
     var govPayCfg = app
-        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EprRegisterEnrolBackend.Payments.GovPayConfig>>()
+        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GovPayConfig>>()
         .Value;
     if (string.IsNullOrWhiteSpace(govPayCfg.FrontendBaseUrl))
         startupLogger.LogWarning(

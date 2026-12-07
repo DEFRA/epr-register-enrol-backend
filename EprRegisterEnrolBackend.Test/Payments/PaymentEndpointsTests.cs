@@ -373,18 +373,15 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.CreatedIn.Should().Equal("EA");
     }
 
+    // RA-860: a missing key is asked about last, so an already-paid request still says so.
     [Fact]
-    public async Task Create_is_503_when_GOV_UK_Pay_says_the_agency_is_not_configured()
+    public async Task Create_says_already_paid_before_card_is_not_available()
     {
-        Client(Nation.Wales);
+        Client(Nation.Wales, nrwKeySet: false);
         var request = Seed(Charged);
-        _govPay.CreateThrows = new GovPayNotConfiguredException("NRW");
+        SeedPayment(request, PaymentMethod.Offline, PaymentStatus.Received, finished: true, govUkPayId: null);
 
-        var response = await Create(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        _govPay.CreatedIn.Should().Equal("NRW");
-        _payments.All.Single().Status.Should().Be(PaymentStatus.Error);
+        (await ProblemTitle(await Create(request))).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
     }
 
     [Fact]

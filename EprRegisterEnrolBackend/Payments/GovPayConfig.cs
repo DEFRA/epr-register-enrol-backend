@@ -9,10 +9,10 @@ public class GovPayConfig
     public const string SectionName = "GovPay";
 
     /// <summary>
-    /// RA-860: the service a payment made before services were recorded was taken by. There was one key then, the
-    /// England service's, Welsh payments included.
+    /// RA-860: the service of a payment with none recorded: one made before services were recorded. There was one key
+    /// then, the England service's, so every payment then was taken by it, Welsh payments included.
     /// </summary>
-    public const string ServiceBeforeRecorded = "EA";
+    public const string ServiceWhenNotRecorded = "EA";
 
     /// <summary>The CDP secret holding a service's API key.</summary>
     public static string ApiKeySecretName(string service) => $"GOV_PAY__{service}__API_KEY";
@@ -35,12 +35,19 @@ public class GovPayConfig
     /// <summary>Recorded on each payment: test or live.</summary>
     public string Account { get; set; } = "test";
 
-    /// <summary>RA-860: each service's API key, by service. A service with no key set has no entry.</summary>
-    public Dictionary<string, string> ApiKeys { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>RA-860: each service's API key, by service, read through <see cref="ApiKeyFor"/>.</summary>
+    public Dictionary<string, string> ApiKeys { get; set; } = [];
 
-    /// <summary>The service's API key, or null when it has none.</summary>
+    /// <summary>The service's API key, or null when it has none or it is blank.</summary>
     public string? ApiKeyFor(string service) =>
         ApiKeys.TryGetValue(service, out var key) && !string.IsNullOrWhiteSpace(key) ? key : null;
+
+    /// <summary>
+    /// RA-718, RA-860: whether card payment is offered for a regulator: one GOV.UK Pay takes cards for (see
+    /// <see cref="PaymentRules.RegulatorFor"/>) whose own service's key is set.
+    /// </summary>
+    public bool TakesCardsFor(PaymentRegulator? regulator) =>
+        regulator is not null && ApiKeyFor(regulator.Code) is not null;
 
     /// <summary>
     /// RA-720 (F29): how often <see cref="OpenPaymentFollowUpService"/> follows up payments the operator didn't come

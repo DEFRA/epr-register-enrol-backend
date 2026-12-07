@@ -146,9 +146,7 @@ public class GovPayClientTests
 
         var act = () => client.GetPaymentAsync(service, "x", Ct);
 
-        (await act.Should().ThrowAsync<GovPayNotConfiguredException>().WithMessage($"*{secret}*"))
-            .Which.Service.Should()
-            .Be(service);
+        await act.Should().ThrowAsync<GovPayNotConfiguredException>().WithMessage($"*{secret}*");
         handler.Request.Should().BeNull();
     }
 }
