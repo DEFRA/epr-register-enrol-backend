@@ -6,12 +6,19 @@ using Microsoft.Extensions.Options;
 
 namespace EprRegisterEnrolBackend.Test.Payments;
 
-/// <summary>RA-718 AC04: the card limit is set in config, and the frontend uses the same one.</summary>
+/// <summary>
+/// RA-718 AC04: the card limit is set in config, and the frontend uses the same one. RA-860: each agency's API key
+/// comes from its own secret.
+/// </summary>
 public class GovPayConfigTests
 {
-    private static GovPayConfig Resolve(string? cardLimitPence, string? followUpBatchSize = null)
+    private static GovPayConfig Resolve(
+        string? cardLimitPence,
+        string? followUpBatchSize = null,
+        Dictionary<string, string?>? secrets = null
+    )
     {
-        var settings = new Dictionary<string, string?>();
+        var settings = new Dictionary<string, string?>(secrets ?? []);
         if (cardLimitPence is not null)
             settings["GovPay:CardLimitPence"] = cardLimitPence;
         if (followUpBatchSize is not null)
@@ -46,5 +53,35 @@ public class GovPayConfigTests
         var act = () => Resolve(null, followUpBatchSize);
 
         act.Should().Throw<OptionsValidationException>().WithMessage("*FollowUpBatchSize*");
+    }
+
+    // RA-860: the secrets GOV_PAY__EA__API_KEY and GOV_PAY__NRW__API_KEY, as .NET reads them.
+    [Fact]
+    public void Takes_each_agencys_key_from_its_own_secret()
+    {
+        var config = Resolve(
+            null,
+            secrets: new() { ["GOV_PAY:EA:API_KEY"] = "ea-key", ["GOV_PAY:NRW:API_KEY"] = "nrw-key" }
+        );
+
+        config.ApiKeyFor("EA").Should().Be("ea-key");
+        config.ApiKeyFor("NRW").Should().Be("nrw-key");
+    }
+
+    [Fact]
+    public void Leaves_an_agency_without_a_key_when_its_secret_is_unset_or_blank()
+    {
+        var config = Resolve(null, secrets: new() { ["GOV_PAY:EA:API_KEY"] = "ea-key", ["GOV_PAY:NRW:API_KEY"] = " " });
+
+        config.ApiKeyFor("EA").Should().Be("ea-key");
+        config.ApiKeyFor("NRW").Should().BeNull();
+    }
+
+    [Fact]
+    public void No_longer_reads_the_single_key_from_before_RA_860()
+    {
+        var config = Resolve(null, secrets: new() { ["GOV_PAY:API_KEY"] = "old-key" });
+
+        config.ApiKeys.Should().BeEmpty();
     }
 }

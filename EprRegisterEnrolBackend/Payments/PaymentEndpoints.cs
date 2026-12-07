@@ -123,7 +123,13 @@ public static class PaymentEndpoints
             payments.Clock.GetUtcNow().UtcDateTime
         );
         payment.Description = description;
-        payment.GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) };
+        // RA-860: the agency's own GOV.UK Pay service takes it.
+        payment.GovUkPay = new GovUkPayDetails
+        {
+            Service = regulator.Code,
+            Account = config.Account,
+            ReturnTokenHash = Hash(token),
+        };
 
         // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
         if (!await payments.Payments.InsertAsync(payment, ct))
@@ -135,6 +141,7 @@ public static class PaymentEndpoints
         try
         {
             response = await payments.GovPay.CreatePaymentAsync(
+                regulator.Code,
                 amount,
                 reference,
                 description,
@@ -145,7 +152,12 @@ public static class PaymentEndpoints
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
-            logger.LogError(ex, "GOV.UK Pay could not be reached to create payment {PaymentId}", payment.PaymentId);
+            logger.LogError(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) could not be reached to create payment {PaymentId}",
+                regulator.Code,
+                payment.PaymentId
+            );
             await payments.Lifecycle.FailAsync(payment, null);
             return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
         }
@@ -153,7 +165,8 @@ public static class PaymentEndpoints
         if (!response.IsSuccess || response.PaymentId is null || response.NextUrl is null)
         {
             logger.LogError(
-                "GOV.UK Pay refused payment {PaymentId}: HTTP {Status}",
+                "GOV.UK Pay ({GovUkPayService}) refused payment {PaymentId}: HTTP {Status}",
+                regulator.Code,
                 payment.PaymentId,
                 response.HttpStatus
             );

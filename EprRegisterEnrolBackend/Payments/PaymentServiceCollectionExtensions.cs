@@ -6,8 +6,8 @@ namespace EprRegisterEnrolBackend.Payments;
 public static class PaymentServiceCollectionExtensions
 {
     /// <summary>
-    /// RA-600: the payments collection and the GOV.UK Pay client. The API key comes from the flat CDP secret
-    /// GOV_PAY__API_KEY (config key GOV_PAY:API_KEY), never from cdp-app-config.
+    /// RA-600: the payments collection and the GOV.UK Pay client. RA-860: each service's API key comes from its flat
+    /// CDP secret, GOV_PAY__{service}__API_KEY (config key GOV_PAY:{service}:API_KEY), never from cdp-app-config.
     /// </summary>
     public static IServiceCollection AddPayments(this IServiceCollection services, IConfiguration configuration)
     {
@@ -16,7 +16,11 @@ public static class PaymentServiceCollectionExtensions
             .Configure(config =>
             {
                 configuration.GetSection(GovPayConfig.SectionName).Bind(config);
-                config.ApiKey = configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey) ?? string.Empty;
+                config.ApiKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var service in GovPayConfig.Services)
+                    if (configuration.GetValue<string>(GovPayConfig.ApiKeyConfigKey(service)) is { } key
+                        && !string.IsNullOrWhiteSpace(key))
+                        config.ApiKeys[service] = key;
             })
             // RA-718 AC04: the card limit is set in config; one below a penny would refuse every card payment.
             .Validate(config => config.CardLimitPence >= 1, "GovPay:CardLimitPence must be at least 1")

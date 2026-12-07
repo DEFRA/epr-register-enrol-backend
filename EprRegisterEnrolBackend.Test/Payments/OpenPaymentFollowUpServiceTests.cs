@@ -54,7 +54,8 @@ public class OpenPaymentFollowUpServiceTests
         TimeSpan age,
         bool paid = false,
         DateTime? notified = null,
-        DateTime? rejected = null
+        DateTime? rejected = null,
+        string? service = null
     )
     {
         var at = _clock.GetUtcNow().UtcDateTime - age;
@@ -86,6 +87,7 @@ public class OpenPaymentFollowUpServiceTests
             GovUkPay = new GovUkPayDetails
             {
                 PaymentId = govUkPayId,
+                Service = service,
                 Account = "test",
                 ReturnTokenHash = Guid.NewGuid().ToString(),
             },
@@ -341,6 +343,34 @@ public class OpenPaymentFollowUpServiceTests
         }
         await service.StopAsync(Ct);
 
+        Stored(payment).Paid.Should().BeTrue();
+    }
+
+    // RA-860: a service with no API key set can't be asked; the other service's payments are still followed up.
+    [Fact]
+    public async Task A_service_with_no_key_does_not_stop_the_other_services_payments_being_followed_up()
+    {
+        var welsh = Seed("govpay-nrw", TimeSpan.FromMinutes(20), service: "NRW");
+        var english = Seed("govpay-ea", TimeSpan.FromMinutes(20), service: "EA");
+        _govPay.GetThrowsIn["NRW"] = new InvalidOperationException("GOV_PAY__NRW__API_KEY is not set.");
+        _govPay.States["govpay-ea"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        Stored(english).Paid.Should().BeTrue();
+        Stored(welsh).Finished.Should().BeFalse();
+        Stored(welsh).History.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_payment_made_before_services_were_recorded_is_followed_up_in_the_England_service()
+    {
+        var payment = Seed("govpay-old", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-old"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        _govPay.CheckedIn.Should().Equal("EA");
         Stored(payment).Paid.Should().BeTrue();
     }
 }

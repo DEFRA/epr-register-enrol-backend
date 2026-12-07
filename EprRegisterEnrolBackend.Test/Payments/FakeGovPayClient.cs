@@ -13,6 +13,15 @@ public sealed class FakeGovPayClient : IGovPayClient
     /// <summary>The page language each created payment asked for, in order.</summary>
     public List<string> Languages { get; } = [];
 
+    /// <summary>RA-860: the GOV.UK Pay service each payment was created in, in order.</summary>
+    public List<string> CreatedIn { get; } = [];
+
+    /// <summary>RA-860: the GOV.UK Pay service each status check asked, in order.</summary>
+    public List<string> CheckedIn { get; } = [];
+
+    /// <summary>RA-860: what a status check throws for one service only, as a service with no API key set does.</summary>
+    public Dictionary<string, Exception> GetThrowsIn { get; } = [];
+
     // The state GET /v1/payments/{id} answers with, by GOV.UK Pay payment id; "created" when not set.
     public Dictionary<string, (string Status, string? Code, int? Amount)> States { get; } = [];
 
@@ -30,6 +39,7 @@ public sealed class FakeGovPayClient : IGovPayClient
     private int _next;
 
     public Task<GovPayResponse> CreatePaymentAsync(
+        string service,
         int amountPence,
         string reference,
         string description,
@@ -41,6 +51,7 @@ public sealed class FakeGovPayClient : IGovPayClient
         if (CreateThrows is not null)
             throw CreateThrows;
         Created.Add((amountPence, reference, description, returnUrl));
+        CreatedIn.Add(service);
         Languages.Add(language);
         if (CreateHttpStatus is { } status)
             return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = "P0900" }));
@@ -61,10 +72,13 @@ public sealed class FakeGovPayClient : IGovPayClient
         );
     }
 
-    public Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct)
+    public Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct)
     {
+        CheckedIn.Add(service);
         if (GetThrows is not null)
             throw GetThrows;
+        if (GetThrowsIn.TryGetValue(service, out var thrown))
+            throw thrown;
         if (GetHttpStatus is { } status || GetHttpStatuses.TryGetValue(paymentId, out status))
             return Task.FromResult(new GovPayResponse(status, new JsonObject()));
         var (state, code, amount) = States.GetValueOrDefault(paymentId, ("created", null, null));

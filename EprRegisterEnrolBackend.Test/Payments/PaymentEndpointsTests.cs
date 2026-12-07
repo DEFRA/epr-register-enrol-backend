@@ -136,7 +136,8 @@ public sealed class PaymentEndpointsTests : IDisposable
         bool finished,
         int itemCount = 1,
         string? govUkPayId = "govpay-seeded",
-        DateTime? createdAt = null
+        DateTime? createdAt = null,
+        string? govUkPayService = null
     )
     {
         var payment = new PaymentRecord
@@ -164,7 +165,13 @@ public sealed class PaymentEndpointsTests : IDisposable
             Paid = PaymentStatusRules.IsPaid(status),
             GovUkPay =
                 method == PaymentMethod.GovUkPay
-                    ? new GovUkPayDetails { Account = "test", ReturnTokenHash = $"sha256:{Guid.NewGuid()}", PaymentId = govUkPayId }
+                    ? new GovUkPayDetails
+                    {
+                        Service = govUkPayService,
+                        Account = "test",
+                        ReturnTokenHash = $"sha256:{Guid.NewGuid()}",
+                        PaymentId = govUkPayId,
+                    }
                     : null,
             CreatedAt = createdAt ?? DateTime.UtcNow.AddMinutes(-5),
             UpdatedAt = createdAt ?? DateTime.UtcNow.AddMinutes(-5),
@@ -290,6 +297,61 @@ public sealed class PaymentEndpointsTests : IDisposable
 
         (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
         _payments.All.Single().Regulator.Code.Should().Be("NRW");
+    }
+
+    // RA-860: each agency's own GOV.UK Pay service takes its payments, and the payment records which.
+    [Theory]
+    [InlineData(Nation.England, "EA")]
+    [InlineData(Nation.Wales, "NRW")]
+    public async Task Create_takes_the_payment_in_the_agencys_own_GOV_UK_Pay_service(Nation nation, string service)
+    {
+        Client(nation);
+        var request = Seed(Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _govPay.CreatedIn.Should().Equal(service);
+        _payments.All.Single().GovUkPay!.Service.Should().Be(service);
+    }
+
+    [Fact]
+    public async Task Return_checks_the_payment_in_the_GOV_UK_Pay_service_that_took_it()
+    {
+        Client(Nation.Wales);
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 32800);
+
+        (await Return(ReturnToken())).GetProperty("paid").GetBoolean().Should().BeTrue();
+
+        _govPay.CheckedIn.Should().NotBeEmpty().And.OnlyContain(s => s == "NRW");
+    }
+
+    // RA-860: before services were recorded every payment, Welsh ones included, was taken by the England service.
+    [Fact]
+    public async Task Create_checks_an_attempt_made_before_services_were_recorded_in_the_England_service()
+    {
+        Client(Nation.Wales);
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false, govUkPayService: null);
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        await Create(request);
+
+        _govPay.CheckedIn.Should().Equal("EA");
+    }
+
+    [Fact]
+    public async Task Create_is_503_when_the_agencys_GOV_UK_Pay_key_is_not_set()
+    {
+        Client(Nation.Wales);
+        var request = Seed(Charged);
+        _govPay.CreateThrows = new InvalidOperationException("GOV_PAY__NRW__API_KEY is not set.");
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        _payments.All.Single().Status.Should().Be(PaymentStatus.Error);
     }
 
     [Fact]

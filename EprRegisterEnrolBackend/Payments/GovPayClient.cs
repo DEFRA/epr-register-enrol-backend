@@ -48,8 +48,12 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
 
 public interface IGovPayClient
 {
-    /// <summary>POST /v1/payments. <paramref name="language"/> is GOV.UK Pay's page language, en or cy.</summary>
+    /// <summary>
+    /// POST /v1/payments, to <paramref name="service"/>'s GOV.UK Pay service (RA-860: EA or NRW).
+    /// <paramref name="language"/> is GOV.UK Pay's page language, en or cy.
+    /// </summary>
     Task<GovPayResponse> CreatePaymentAsync(
+        string service,
         int amountPence,
         string reference,
         string description,
@@ -58,16 +62,17 @@ public interface IGovPayClient
         CancellationToken ct
     );
 
-    /// <summary>GET /v1/payments/{paymentId}.</summary>
-    Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct);
+    /// <summary>GET /v1/payments/{paymentId}, from the GOV.UK Pay service that took the payment.</summary>
+    Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct);
 }
 
-/// <summary>RA-719: GOV.UK Pay's public API, authenticated with the account's API key.</summary>
+/// <summary>RA-719: GOV.UK Pay's public API. RA-860: authenticated with the API key of the agency's service.</summary>
 public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGovPayClient
 {
     private readonly GovPayConfig _config = options.Value;
 
     public Task<GovPayResponse> CreatePaymentAsync(
+        string service,
         int amountPence,
         string reference,
         string description,
@@ -76,6 +81,7 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
         CancellationToken ct
     ) =>
         SendAsync(
+            service,
             HttpMethod.Post,
             "v1/payments",
             JsonContent.Create(
@@ -91,24 +97,29 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
             ct
         );
 
-    public Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct) =>
-        SendAsync(HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
+    public Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct) =>
+        SendAsync(service, HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
 
     private async Task<GovPayResponse> SendAsync(
+        string service,
         HttpMethod method,
         string path,
         HttpContent? content,
         CancellationToken ct
     )
     {
-        if (string.IsNullOrWhiteSpace(_config.ApiKey))
-            throw new InvalidOperationException("GOV.UK Pay is not configured: GOV_PAY__API_KEY is not set.");
+        // An unknown service has no secret to name: refused the same way, so it is never sent another's key.
+        var apiKey = GovPayConfig.Services.Contains(service) ? _config.ApiKeyFor(service) : null;
+        if (apiKey is null)
+            throw new InvalidOperationException(
+                $"GOV.UK Pay is not configured for {service}: {GovPayConfig.ApiKeySecretName(service)} is not set."
+            );
 
         using var request = new HttpRequestMessage(method, new Uri(new Uri(_config.BaseUrl.TrimEnd('/') + "/"), path))
         {
             Content = content,
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         using var response = await http.SendAsync(request, ct);

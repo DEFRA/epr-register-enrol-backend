@@ -472,8 +472,14 @@ static WebApplication SetupApplication(WebApplication app)
         startupLogger.LogWarning(
             "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
         );
-    if (string.IsNullOrWhiteSpace(govPayCfg.ApiKey))
-        startupLogger.LogWarning("GOV_PAY__API_KEY is not configured — card payments cannot be started.");
+    // RA-860: one key per agency's GOV.UK Pay service; a service without one takes no card payments.
+    foreach (var service in EprRegisterEnrolBackend.Payments.GovPayConfig.Services)
+        if (govPayCfg.ApiKeyFor(service) is null)
+            startupLogger.LogWarning(
+                "{Secret} is not configured — {Service} card payments cannot be started or checked.",
+                EprRegisterEnrolBackend.Payments.GovPayConfig.ApiKeySecretName(service),
+                service
+            );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
