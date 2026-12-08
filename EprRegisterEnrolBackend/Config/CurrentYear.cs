@@ -13,8 +13,6 @@ namespace EprRegisterEnrolBackend.Config;
 /// </remarks>
 public static class CurrentYear
 {
-    public const string OverrideKey = "FeatureFlags:CurrentYearOverride";
-
     /// <summary>The accreditation year a real date falls in.</summary>
     public static int Of(DateTime date, IConfiguration configuration) => Of(date.Year, configuration);
 
@@ -23,13 +21,13 @@ public static class CurrentYear
         Of(clock.GetUtcNow().Year, configuration);
 
     private static int Of(int realYear, IConfiguration configuration) =>
-        Math.Max(realYear, configuration.GetValue<int>(OverrideKey));
+        Math.Max(realYear, configuration.GetValue<int>(FeatureFlags.CurrentYearOverrideKey));
 
     /// <summary>Startup guard: in prod the override would show operators the wrong accreditation year.</summary>
     public static void EnsureNotSetInProduction(IConfiguration configuration, string? cdpEnvironment)
     {
         if (
-            configuration.GetValue<int>(OverrideKey) != 0
+            configuration.GetValue<int>(FeatureFlags.CurrentYearOverrideKey) != 0
             && string.Equals(
                 cdpEnvironment?.Trim(),
                 TestOrganisationsConfig.ProductionCdpEnvironment,
@@ -37,8 +35,8 @@ public static class CurrentYear
             )
         )
             throw new InvalidOperationException(
-                $"{OverrideKey} must not be set in the CDP prod environment: it makes the service treat another year "
-                    + "as the current year."
+                $"{FeatureFlags.CurrentYearOverrideKey} must not be set in the CDP prod environment: it makes the "
+                    + "service treat another year as the current year."
             );
     }
 }

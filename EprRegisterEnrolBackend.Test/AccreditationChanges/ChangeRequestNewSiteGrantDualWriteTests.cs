@@ -349,7 +349,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
     // adds the site to the 2027 accreditation the /manage pages show.
     private static IConfiguration WithOverride(string? year) =>
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [CurrentYear.OverrideKey] = year })
+            .AddInMemoryCollection(new Dictionary<string, string?> { [FeatureFlags.CurrentYearOverrideKey] = year })
             .Build();
 
     private Task<AccreditationApplicationModel?> GrantAccreditationAsync(string? overrideYear) =>

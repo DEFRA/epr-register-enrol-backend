@@ -9,7 +9,7 @@ public class CurrentYearTests
 {
     private static IConfiguration Settings(string? overrideYear) =>
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [CurrentYear.OverrideKey] = overrideYear })
+            .AddInMemoryCollection(new Dictionary<string, string?> { [FeatureFlags.CurrentYearOverrideKey] = overrideYear })
             .Build();
 
     private static FakeTimeProvider ClockAt(int year, int month = 12, int day = 8) =>
