@@ -58,7 +58,6 @@ public sealed class ChangeRequestRegisteredUpdateGrantDualWriteTests : IAsyncDis
                 ["DomainModel:ExpandEnabled"] = "true",
                 ["DomainModel:DualWrite"] = "true",
                 [FeatureFlags.InYearChangesEnabledKey] = "true",
-                [FeatureFlags.InYearChanges2027FallbackEnabledKey] = "true",
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>

@@ -65,7 +65,8 @@ public static class ReExApiAdapterRegistration
         );
         services.AddSingleton(sp => new FakeOrganisationPersistence(
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            includeDevExporters
+            includeDevExporters,
+            configuration
         ));
     }
 }

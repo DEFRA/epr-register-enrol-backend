@@ -296,6 +296,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         testOrganisationsConfig.Enabled,
         TestOrganisationsConfig.ReadCdpEnvironment()
     );
+    CurrentYear.EnsureNotSetInProduction(builder.Configuration, TestOrganisationsConfig.ReadCdpEnvironment());
 
     builder.Services.AddSingleton<ICaseManagementAuthNonceStore, CaseManagementAuthNonceStore>();
     builder.Services.Configure<CaseManagementAuthConfig>(config =>
