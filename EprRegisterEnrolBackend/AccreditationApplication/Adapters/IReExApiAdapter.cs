@@ -73,6 +73,17 @@ public interface IReExApiAdapter
         string registrationId,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// RA-816: a single registration's <c>status</c> exactly as ReEx holds it, for the caller to map with
+    /// <see cref="ReExRegistrationStatusMapper"/>. Fails only when the lookup fails (NotFound when the organisation is
+    /// unknown or doesn't hold the registration); a null or unrecognised status is a success carrying it.
+    /// </summary>
+    Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+        string organisationId,
+        string registrationId,
+        CancellationToken cancellationToken = default
+    );
 }
 
 /// <summary>

@@ -242,6 +242,13 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     );
     builder.Services.AddHostedService<DuplicateApplicationDeletionMigration>();
 
+    // RA-816: one-off re-read from ReEx of the status of registrations stored as Created.
+    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
+    builder.Services.Configure<RegistrationStatusBackfillOptions>(
+        builder.Configuration.GetSection(RegistrationStatusBackfillOptions.SectionName)
+    );
+    builder.Services.AddHostedService<RegistrationStatusBackfillMigration>();
+
     // RA-794: read-only audit and gated correction of wrongly-defaulted overseas-site isNewSite.
     // Both off by default (Diagnostics:Ra292*) - see docs/diagnostics/ra-794-isnewsite-correction.md.
     builder.Services.AddHostedService<IsNewSiteAudit>();
