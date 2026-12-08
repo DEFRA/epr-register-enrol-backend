@@ -169,19 +169,83 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             .Should().Equal(_world.IdsOf("OrsChangeApplication"));
     }
 
-    // RA-824 AC03: material and nation are the linked registration's, so an application of any type not yet linked to
-    // one (here a draft Accreditation application and a New registration application) matches no material and no
-    // nation, while a search without them finds it. The Admin UI says so whenever either filter is used.
-    [Fact]
-    public async Task AnApplicationWithNoRegistration_MatchesNoMaterialOrNation_AndIsFoundWithoutThem()
+    // RA-824 AC03, agreed with the product owner (Adam Slack): material and nation are the linked registration's, so
+    // each filter takes NotKnown, which finds the applications it cannot otherwise match instead of dropping them: those
+    // with no registration yet (in the world: a draft accreditation application, whose registration is not migrated,
+    // and a new registration application) and, for nation, one whose registration holds none, seeded here.
+    private async Task<string> SeedApplicationWhoseRegistrationHoldsNoNationAsync()
     {
-        var unlinked = _world.IdsOf("NewRegistrationApplication,DraftApplicationB");
+        var application = ObjectId.GenerateNewId();
+        var registration = ObjectId.GenerateNewId();
+        await Mongo
+            .GetCollection<RegistrationEntity>(DomainModelCollections.RegistrationVersions)
+            .InsertOneAsync(
+                World.Registration(registration, _world.OrganisationA, "R25ER5001120020PA", RegistrationStatus.Created, MaterialType.Paper, null, T0.AddHours(13), current: true, version: 1),
+                cancellationToken: Ct
+            );
+        await Mongo
+            .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
+            .InsertOneAsync(
+                World.Typed(application, registration, "reex-org-a", "AP27AC500112NNPA", ApplicationStatus.Submitted, T0.AddHours(13), new AnnualChargeDetails { ChargeYear = 2027 }),
+                cancellationToken: Ct
+            );
+        return application.ToString();
+    }
+
+    [Theory]
+    // Alone: the applications with no registration, and for nation also the one whose registration holds none.
+    [InlineData("material=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
+    [InlineData("nation=NotKnown", "NoNation,NewRegistrationApplication,DraftApplicationB")]
+    [InlineData("material=NotKnown&material=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
+    // With real values: either (RA-753 AC07).
+    [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,NewRegistrationApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
+    [InlineData("nation=Scotland&nation=NotKnown", "NoNation,NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB")]
+    // Both filters: both must hold, as for any two filters.
+    [InlineData("material=NotKnown&nation=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
+    [InlineData("material=Paper&nation=NotKnown", "NoNation")]
+    // Real values alone still match only through a registration that holds one.
+    [InlineData("material=Paper", "NoNation")]
+    [InlineData("nation=England", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    public async Task NotKnown_FindsTheApplicationsMaterialOrNationCannotOtherwiseMatch(string query, string expected)
+    {
+        var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
+        var ids = expected
+            .Split(',')
+            .Select(name => name == "NoNation" ? noNation : _world.IdsOf(name).Single())
+            .ToList();
+
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(ids);
+    }
+
+    // Every material or nation leaves them out: only NotKnown finds them, and a search without either still does.
+    [Fact]
+    public async Task EveryRealMaterialOrNation_LeavesOutTheApplicationsWithNone_AndNoFilterFindsThem()
+    {
+        var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
         var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
         var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
+        var unlinked = _world.IdsOf("NewRegistrationApplication,DraftApplicationB");
 
         (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
-        (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked);
-        (await Ids($"{Base}/applications")).Should().Contain(unlinked);
+        (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked).And.NotContain(noNation);
+        (await Ids($"{Base}/applications")).Should().Contain(unlinked).And.Contain(noNation);
+    }
+
+    // An application naming a registration with no current version is broken stored data. NotKnown takes it rather
+    // than leave it out, so the search fails loudly, as any search that reaches it does.
+    [Theory]
+    [InlineData("material=NotKnown")]
+    [InlineData("nation=NotKnown")]
+    public async Task NotKnown_TakesAnApplicationNamingNoCurrentRegistration_SoItsBrokenLinkFailsLoudly(string query)
+    {
+        await Mongo
+            .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
+            .InsertOneAsync(
+                World.Application(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), "reex-org-a", "AP27EA500112UMPL", ApplicationStatus.Submitted, 2027, null, T0.AddHours(14), current: true, version: 1),
+                cancellationToken: Ct
+            );
+
+        await AssertProblem(await Get($"{Base}/applications?{query}"), HttpStatusCode.InternalServerError, "invalid_stored_record");
     }
 
     // A details type the row does not know fails loudly rather than show a row that guesses.
@@ -653,6 +717,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations?tonnageBand=UpTo500", "invalid_tonnage_band")]
     [InlineData("registrations?material=plastic", "invalid_material")]
     [InlineData("applications?nation=Ireland", "invalid_nation")]
+    [InlineData("applications?material=notknown", "invalid_material")]
+    [InlineData("registrations?material=NotKnown", "invalid_material")]
+    [InlineData("registrations?nation=NotKnown", "invalid_nation")]
+    [InlineData("organisations?nation=NotKnown", "invalid_nation")]
     [InlineData("applications?applicationType=Reapply", "invalid_application_type")]
     [InlineData("applications?year=2027", "year_needs_accreditation_only")]
     [InlineData("accreditations?applicationType=Accreditation", "unknown_parameter")]
@@ -1064,9 +1132,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 ]);
         }
 
-        private static RegistrationEntity Registration(
+        public static RegistrationEntity Registration(
             ObjectId entityId, ObjectId organisationId, string number, RegistrationStatus status,
-            MaterialType material, Nation nation, DateTime validFrom, bool current, long version
+            MaterialType material, Nation? nation, DateTime validFrom, bool current, long version
         ) =>
             new()
             {
@@ -1100,7 +1168,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 TonnageBand = band,
             };
 
-        private static ApplicationEntity Application(
+        public static ApplicationEntity Application(
             ObjectId entityId, ObjectId? registrationId, string reExOrganisationId, string? reference,
             ApplicationStatus status, int year, string? reservedNumber, DateTime validFrom, bool current, long version
         ) =>
@@ -1123,7 +1191,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 },
             };
 
-        private static ApplicationEntity Typed(
+        public static ApplicationEntity Typed(
             ObjectId entityId, ObjectId? registrationId, string reExOrganisationId, string? reference,
             ApplicationStatus status, DateTime validFrom, ApplicationDetails details, Guid? workItemId = null
         ) =>
