@@ -378,7 +378,8 @@ public static class ChangeRequestRules
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site),
-                    requestSite.WithdrawnInterimSiteIds
+                    requestSite.WithdrawnInterimSiteIds,
+                    requestSite.ValidTo
                 );
             })
             .ToList();
@@ -430,7 +431,9 @@ public sealed record ChangeRequestSiteView(
     // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
     bool Selected = false,
     // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
-    List<int>? WithdrawnInterimSiteIds = null
+    List<int>? WithdrawnInterimSiteIds = null,
+    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    DateTime? ValidTo = null
 );
 
 /// <summary>

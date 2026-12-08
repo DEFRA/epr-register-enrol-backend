@@ -80,7 +80,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
             applications,
             services.GetRequiredService<IConfiguration>(),
             changeRequest,
-            decision.ValidFrom,
+            decision.EffectiveDate,
             session
         );
         var legacy = accreditation?.OverseasSites?.Sites.Find(s => s.OrsId == item.OrsId);

@@ -95,7 +95,7 @@ internal static class ChangeRequestNewSiteGrant
         )
             return Results.Conflict("The change request has no submission date, ORS id or registration to grant it on.");
 
-        var validFrom = decision.ValidFrom;
+        var validFrom = decision.EffectiveDate;
         var site = LegacySite(item, validFrom);
 
         // Without dual-write there is no session and no model to write, as for every other write path.

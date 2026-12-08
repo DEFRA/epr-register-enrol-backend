@@ -109,6 +109,23 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
+    /// RA-812: an Approved exporter whose ORS withdrawals Case Management has decided: one granted, which took its
+    /// ORS and interim site off the accreditation, and one refused. Its own org, so no other spec's seeded data
+    /// changes.
+    /// </summary>
+    internal static readonly DevExporterOrg WithdrawnOrs = new()
+    {
+        OrgId = 50050,
+        Name = "Withdrawn Sites Exports Ltd",
+        TradingName = "Withdrawn Sites Exports",
+        Email = "info@withdrawnsitesexports.example.com",
+        CompaniesHouseNumber = "XX050050",
+        AddressLine1 = "50 Harbour Road",
+        Town = "Plymouth",
+        Postcode = "PL1 3AA",
+    };
+
+    /// <summary>
     /// RA-682: an Approved exporter for the in-year ORS update journey, kept apart from RA-492's org 50019 so the
     /// update spec's changes, grants and adds never alter what RA-492's specs see. Three accredited ORSs (one with
     /// two interim sites) to change, and two registered ones to add in the same request.
@@ -320,6 +337,7 @@ internal sealed class DevExporterOrg
         NoChangeRequests,
         RegistrationOnly,
         NoOverseasSites,
+        WithdrawnOrs,
         InYearUpdate,
         InYearMixed,
         OverCardLimit,
