@@ -462,6 +462,21 @@ public class AccreditationApiMapperTests
     }
 
     [Fact]
+    public void NoLaterStatus_AppliesBeforeTheValidFromDate()
+    {
+        var history = StatusHistoryBuilder.Build(
+            [
+                ("approved", new DateTime(2027, 1, 5, 9, 0, 0, DateTimeKind.Utc)),
+                ("withdrawn", new DateTime(2027, 2, 1, 9, 0, 0, DateTimeKind.Utc)),
+            ],
+            2027,
+            new DateOnly(2027, 3, 1)
+        );
+
+        history.Select(entry => entry.EffectiveFromDate).Should().AllBeEquivalentTo(new DateOnly(2027, 3, 1));
+    }
+
+    [Fact]
     public void EffectiveFromDate_IsTheUkDate_NotTheUtcDate()
     {
         // 23:30 UTC on 30 June is 00:30 on 1 July in the UK (BST).

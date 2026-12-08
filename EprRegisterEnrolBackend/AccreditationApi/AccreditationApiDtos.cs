@@ -110,7 +110,8 @@ public sealed record StatusHistoryEntryDto
 
     /// <summary>
     /// The first day the status applies (UK date, <c>yyyy-MM-dd</c>): the later of 1 January of the
-    /// accreditation year and the UK date the change was recorded. May be in the future.
+    /// accreditation year and the UK date the change was recorded, unless the regulator approved the
+    /// accreditation with a valid from date (RA-854, see <c>StatusHistoryBuilder</c>). May be in the future.
     /// </summary>
     public required DateOnly EffectiveFromDate { get; init; }
 
