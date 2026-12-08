@@ -415,17 +415,20 @@ public sealed class ApplicationReconcilerTests : IDisposable
         report.DifferencesByField.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Run_ARestoredInterimSite_IsADifferenceUntilTheModelHoldsItsHistory()
-    {
-        var site = Site(1, "001", "Plant");
-        var interim = Interim(1, "001");
-        interim.StatusHistory =
+    private static List<InterimSiteStatusChange> RestoredHistory() =>
         [
             new() { Status = "approved", RecordedAt = Day1 },
             new() { Status = "withdrawn", RecordedAt = Day1.AddDays(5) },
             new() { Status = "approved", RecordedAt = Day1.AddDays(9) },
         ];
+
+    // RA-868: the model holds the history, so a withdrawal followed by a restore is not lost.
+    [Fact]
+    public async Task Run_ARestoredInterimSite_IsNotADifference()
+    {
+        var site = Site(1, "001", "Plant");
+        var interim = Interim(1, "001");
+        interim.StatusHistory = RestoredHistory();
         site.InterimSites = [interim];
         InterimSiteSync.SyncMirror(site);
         var id = await CreateAsync(Application(sites: site));
@@ -433,8 +436,27 @@ public sealed class ApplicationReconcilerTests : IDisposable
 
         var report = await _reconciler.RunAsync(Ct);
 
-        report.WithDifferences.Should().Be(1);
-        report.DifferencesByField.Keys.Should().NotBeEmpty().And.OnlyContain(field => field.EndsWith("statusHistory"));
+        report.DifferencesByField.Should().BeEmpty();
+        report.Matching.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Run_AnInterimSiteHistoryInASavedSiteVersion_IsNotADifference()
+    {
+        var saved = Site(1, "001", "Plant");
+        var interim = Interim(1, "001");
+        interim.StatusHistory = RestoredHistory();
+        saved.InterimSites = [interim];
+        InterimSiteSync.SyncMirror(saved);
+        var application = Application(sites: Site(1, "001", "Plant"));
+        application.OverseasSites!.Versions = [new() { Sites = [saved], VersionedAt = Day1 }];
+        var id = await CreateAsync(application);
+        await MigrateAsync(id);
+
+        var report = await _reconciler.RunAsync(Ct);
+
+        report.DifferencesByField.Should().BeEmpty();
+        report.Matching.Should().Be(1);
     }
 
     [Fact]
