@@ -181,11 +181,7 @@ internal static class ChangeRequestGrant
             site.ConditionsOfExport = conditionsOfExport;
         // RA-667: the Basel/OECD codes, as the application journey holds them.
         if (answers.BaselCodes is { Count: > 0 } baselCodes)
-        {
-            site.Code1 = baselCodes.ElementAtOrDefault(0);
-            site.Code2 = baselCodes.ElementAtOrDefault(1);
-            site.Code3 = baselCodes.ElementAtOrDefault(2);
-        }
+            (site.Code1, site.Code2, site.Code3) = BaselOecdCodes.ToSlots(baselCodes);
 
         // RA-698: what the operator changed in answer to a query: the ORS's own details and its interim sites'.
         // A pre-RA-603 site holds its interim site only in the singular field: promote it to the list first, so the

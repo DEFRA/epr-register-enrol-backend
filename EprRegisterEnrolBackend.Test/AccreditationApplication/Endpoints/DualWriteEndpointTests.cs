@@ -1143,12 +1143,14 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
             IsNewSite = true,
         };
 
-    // One application every route below can write to: a ReEx site (1) with an interim site (1) and a withdrawn one
-    // (2), a site it added (2), a ReEx site it promoted (3), a sampling-plan file and a registration number.
+    // One application every route below can write to: a ReEx site (1) with an interim site (1) and a previously
+    // approved one it removed (2), a site it added (2), a ReEx site it promoted (3), a sampling-plan file and a
+    // registration number.
     private async Task<AccreditationApplicationModel> EveryRouteWritableAsync()
     {
         var reEx = ReExSite();
         var withdrawn = StoredInterim(2, "002");
+        withdrawn.IsNewSite = false;
         withdrawn.RemovedAt = DateTime.UtcNow;
         reEx.InterimSites = [StoredInterim(1, "001"), withdrawn];
         InterimSiteSync.SyncMirror(reEx);

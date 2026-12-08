@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Utils;
 using FluentValidation.Results;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
@@ -123,8 +124,8 @@ public static class UpdateOverseasSiteRules
             ChangeRequestRules.BaselCodes,
             body.BaselCodes is not null
                 && !SameCodes(
-                    body.BaselCodes.Select(c => c.Trim().ToUpperInvariant()),
-                    ChangeRequestRules.HeldBaselCodes(site).Select(c => c.Trim().ToUpperInvariant())
+                    BaselOecdCodes.Normalise(body.BaselCodes),
+                    BaselOecdCodes.Normalise(ChangeRequestRules.HeldBaselCodes(site))
                 )
         );
         Locked(

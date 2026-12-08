@@ -6,6 +6,7 @@ using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.CdpUploader.Config;
 using EprRegisterEnrolBackend.CdpUploader.Models;
 using EprRegisterEnrolBackend.CdpUploader.Services;
+using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -522,8 +523,7 @@ public static class AccreditationChangeEndpoints
         answers.Coordinates = body.Coordinates?.Trim() ?? answers.Coordinates;
         answers.OperationCodes = body.OperationCodes ?? answers.OperationCodes;
         answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
-        // RA-667: stored as the application journey stores them, upper case.
-        answers.BaselCodes = body.BaselCodes?.Select(c => c.Trim().ToUpperInvariant()).ToList() ?? answers.BaselCodes;
+        answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : BaselOecdCodes.Normalise(body.BaselCodes);
         answers.RejectedLoadsArrangements = body.RejectedLoadsArrangements?.Trim() ?? answers.RejectedLoadsArrangements;
 
         return await SaveAndViewAsync(draft, accreditation!, services);

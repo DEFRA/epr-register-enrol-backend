@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.Utils;
 using Microsoft.Extensions.Options;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
@@ -375,6 +376,7 @@ public class HttpCaseWorkingApiAdapter(
     private static CaseManagementSite AddForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
     {
         var effective = ChangeRequestRules.Effective(ors, site.Answers);
+        var (code1, code2, code3) = BaselOecdCodes.ToSlots(effective.BaselCodes);
         // A request site is one of the accreditation's ORS; should it not be found, only the request's
         // own values are sent.
         var projected = ors is null
@@ -398,9 +400,9 @@ public class HttpCaseWorkingApiAdapter(
             Coordinates = effective.Coordinates,
             OperationCodes = effective.OperationCodes,
             // RA-667: the Basel/OECD codes and rejected-loads arrangements, the ORS's own or supplied on the request.
-            Code1 = effective.BaselCodes?.ElementAtOrDefault(0),
-            Code2 = effective.BaselCodes?.ElementAtOrDefault(1),
-            Code3 = effective.BaselCodes?.ElementAtOrDefault(2),
+            Code1 = code1,
+            Code2 = code2,
+            Code3 = code3,
             RepatriatedLoads = effective.RejectedLoadsArrangements,
             ConditionsOfExport = effective.ConditionsOfExport,
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
@@ -419,6 +421,7 @@ public class HttpCaseWorkingApiAdapter(
     {
         var answers = site.Answers;
         var selected = NewOverseasSiteRules.IsSelected(site);
+        var (code1, code2, code3) = BaselOecdCodes.ToSlots(selected ? answers.BaselCodes : null);
         return new CaseManagementSite
         {
             TypeId = site.ChangeType,
@@ -438,9 +441,9 @@ public class HttpCaseWorkingApiAdapter(
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = answers.OperationCodes,
-            Code1 = selected ? answers.BaselCodes?.ElementAtOrDefault(0) : null,
-            Code2 = selected ? answers.BaselCodes?.ElementAtOrDefault(1) : null,
-            Code3 = selected ? answers.BaselCodes?.ElementAtOrDefault(2) : null,
+            Code1 = code1,
+            Code2 = code2,
+            Code3 = code3,
             RepatriatedLoads = selected ? answers.RejectedLoadsArrangements : null,
             ConditionsOfExport = selected ? answers.ConditionsOfExport : null,
             InterimSites = [],

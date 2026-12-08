@@ -1417,6 +1417,40 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Single(after.OverseasSites!.Sites.Single(s => s.SiteId == 2).InterimSites, i => i.SiteName == "Marseille Hub");
     }
 
+    // Case Management numbers the added interim site on its case from the push's response, so a retried push, which
+    // grants nothing, must answer the same number.
+    [Fact]
+    public async Task ApprovedAdd_ResponseNamesTheAddedInterimSitesNumber_AndARepeatAnswersItAgain()
+    {
+        var application = await SubmittedAddWithInterimChangesAsync();
+        await MigrateAsync(application);
+        var addition = (await ItemAsync()).InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add);
+
+        var granted = await PushAsync("approved", DecidedAt);
+        var repeated = await PushAsync("approved", DecidedAt.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Equal("003", (await ItemAsync()).InterimSiteChanges.Single(c => c.ChangeId == addition.ChangeId).InterimSiteNumber);
+        foreach (var response in new[] { granted, repeated })
+        {
+            var numbers = await InterimSiteNumbersAsync(response);
+            Assert.Equal("003", numbers[addition.ChangeId]);
+            Assert.All(numbers.Where(n => n.Key != addition.ChangeId), n => Assert.Null(n.Value));
+        }
+    }
+
+    private async Task<Dictionary<Guid, string?>> InterimSiteNumbersAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        return body.GetProperty("interimSiteChanges")
+            .EnumerateArray()
+            .ToDictionary(
+                c => c.GetProperty("changeId").GetGuid(),
+                c => c.GetProperty("interimSiteNumber").GetString()
+            );
+    }
+
     // RA-667: an answer to a query on the interim site the add adds is how that site is created.
     [Fact]
     public async Task ApprovedAdd_CreatesAnAddedInterimSiteWithItsQueryAnswers()

@@ -159,7 +159,7 @@ public static class NewOverseasSiteRules
             item.InterimSiteChanges.Clear();
             return;
         }
-        answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : [.. body.BaselCodes.Select(c => c.Trim())];
+        answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : BaselOecdCodes.Normalise(body.BaselCodes);
         answers.RejectedLoadsArrangements = Required(body.RejectedLoadsArrangements, answers.RejectedLoadsArrangements);
         answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
     }

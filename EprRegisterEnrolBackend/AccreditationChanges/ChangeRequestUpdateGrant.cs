@@ -293,6 +293,7 @@ internal static class ChangeRequestUpdateGrant
                 (added, application, mintedAny) = (created, persisted, true);
             }
             change.InterimSiteId = added.SiteId;
+            change.InterimSiteNumber = added.SiteNumber;
             claimed.Add(new GrantedInterim(added, InterimSiteStatus.Active));
         }
         return (null, application);

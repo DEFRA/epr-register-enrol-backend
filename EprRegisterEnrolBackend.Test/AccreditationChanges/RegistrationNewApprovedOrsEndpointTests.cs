@@ -144,6 +144,27 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         answers.RejectedLoadsArrangements.Should().Be("Returned to the UK.");
     }
 
+    // Stored as RA-492 and the application journey store them, upper case, so the grant writes them so.
+    [Fact]
+    public async Task PatchNewSite_LowerCaseBaselCodes_AreStoredUpperCase()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        var itemId = await CompleteNewSite(client);
+        await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = true }, Ct);
+
+        var response = await client.PatchAsJsonAsync(
+            NewSitePath(itemId),
+            new { baselCodes = new[] { " b3011 ", "gc030" } },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredDraft(factory))!.Sites.Single().Answers.BaselCodes.Should().Equal("B3011", "GC030");
+    }
+
     [Fact]
     public async Task PatchNewSite_Selected_WithoutAnApprovedAccreditation_Returns409()
     {

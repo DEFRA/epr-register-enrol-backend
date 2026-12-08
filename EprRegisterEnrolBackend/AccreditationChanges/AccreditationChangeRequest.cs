@@ -485,6 +485,12 @@ public class InterimSiteChange
     /// </summary>
     public int? InterimSiteId { get; set; }
 
+    /// <summary>
+    /// The number the grant gave the interim site an add created. Kept on the item, not only read off the ORS, so the
+    /// status push's response (the item) carries it to Case Management on a repeated push too.
+    /// </summary>
+    public string? InterimSiteNumber { get; set; }
+
     /// <summary>The interim site as it was, for a change or remove.</summary>
     public InterimSiteDetails? Previous { get; set; }
 

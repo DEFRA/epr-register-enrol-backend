@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Utils;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
@@ -89,7 +90,7 @@ public static class ChangeRequestRules
 
     /// <summary>RA-667: the Basel/OECD codes the ORS holds, in order (its Code1-3 that are given).</summary>
     public static List<string> HeldBaselCodes(OverseasSiteModel? site) =>
-        [.. new[] { site?.Code1, site?.Code2, site?.Code3 }.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c!)];
+        BaselOecdCodes.FromSlots(site?.Code1, site?.Code2, site?.Code3);
 
     /// <summary>
     /// RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn. It keeps its

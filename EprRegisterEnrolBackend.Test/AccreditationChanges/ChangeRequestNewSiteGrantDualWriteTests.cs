@@ -684,6 +684,41 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // Case Management numbers the new ORS's interim sites on its case from the push's response, so a retried push,
+    // which grants nothing, must answer the same numbers.
+    [Fact]
+    public async Task Approved_NewApprovedOrsWithInterimSites_ResponseNamesEachNumber_AndARepeatAnswersThemAgain()
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application, interimSiteNames: ["Vigo Depot", "Porto Depot"]);
+
+        var granted = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+        var repeated = await PushAsync("approved", Watermark.AddMinutes(10), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        var site = (await LegacySitesAsync(application)).Single(s => s.OrsId == NewOrsId);
+        var item = await ItemAsync();
+        var expected = item.InterimSiteChanges.ToDictionary(
+            c => c.ChangeId,
+            c => (string?)site.InterimSites.Single(i => i.SiteId == c.InterimSiteId).SiteNumber
+        );
+        Assert.Equal(expected, item.InterimSiteChanges.ToDictionary(c => c.ChangeId, c => c.InterimSiteNumber));
+        Assert.Equal(expected, await InterimSiteNumbersAsync(granted));
+        Assert.Equal(expected, await InterimSiteNumbersAsync(repeated));
+    }
+
+    private async Task<Dictionary<Guid, string?>> InterimSiteNumbersAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        return body.GetProperty("interimSiteChanges")
+            .EnumerateArray()
+            .ToDictionary(
+                c => c.GetProperty("changeId").GetGuid(),
+                c => c.GetProperty("interimSiteNumber").GetString()
+            );
+    }
+
     // RA-667 task 013: a new approved ORS answered a query: its corrected answers (its own details) and the answer to an
     // interim site it adds are what the grant creates.
     [Fact]

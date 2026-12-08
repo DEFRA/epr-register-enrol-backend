@@ -2659,6 +2659,13 @@ public static class AccreditationApplicationEndpoints
         if (interimSite is null)
             return Results.NotFound();
 
+        // RA-667: Add restores only a previously approved site. A never-approved one is deleted on
+        // Remove, so one still held removed was soft-withdrawn before that change and stays hidden.
+        if (interimSite.IsNewSite)
+            return Results.Conflict(
+                $"Interim site '{interimSiteId}' was never approved and cannot be restored."
+            );
+
         InterimSiteStatusHistory.Restore(interimSite, DateTime.UtcNow);
 
         InterimSiteSync.SyncMirror(site);
