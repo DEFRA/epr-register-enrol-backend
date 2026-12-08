@@ -8,5 +8,11 @@ public class ApplicationInterimSiteEntry
     public int LegacySiteId { get; set; }
     public required string SiteNumber { get; set; }
     public bool IsNewSite { get; set; }
+
+    /// <summary>
+    /// RA-868: this application's record of the site being approved, withdrawn and restored. <c>RemovedAt</c> only
+    /// says whether it is withdrawn now.
+    /// </summary>
+    public List<InterimSiteStatusEntry> StatusHistory { get; set; } = [];
     public BsonDocument? ProposedChanges { get; set; }
 }

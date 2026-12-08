@@ -486,6 +486,12 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         var interim = await ModelInterimAsync(added.SiteNumber);
         Assert.Equal(InterimSiteStatus.Proposed, interim.Status);
         Assert.Null(interim.RemovedAt);
+        // RA-868: the application's model entry keeps the withdrawal the restore followed.
+        var details = (AccreditationDetails)(await CurrentApplicationAsync(application))!.Details;
+        Assert.Equal(
+            ["approved", "withdrawn", "approved"],
+            details.ApplicationOverseasSites[0].InterimSites.Single().StatusHistory.Select(c => c.Status)
+        );
     }
 
     [Fact]

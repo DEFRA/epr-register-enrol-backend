@@ -131,6 +131,10 @@ public class DualWriteRegistrationTests
             services,
             d => d.ImplementationType == typeof(ApplicationCreatedAtBackfillService)
         );
+        Assert.DoesNotContain(
+            services,
+            d => d.ImplementationType == typeof(InterimSiteStatusHistoryBackfillService)
+        );
     }
 
     [Fact]
@@ -150,6 +154,10 @@ public class DualWriteRegistrationTests
         Assert.Contains(
             services,
             d => d.ImplementationType == typeof(ApplicationCreatedAtBackfillService)
+        );
+        Assert.Contains(
+            services,
+            d => d.ImplementationType == typeof(InterimSiteStatusHistoryBackfillService)
         );
     }
 }

@@ -1,12 +1,20 @@
 namespace EprRegisterEnrolBackend.Payments;
 
-/// <summary>RA-600: GOV.UK Pay settings, from the <c>GovPay</c> section. The API key is the CDP secret GOV_PAY__API_KEY.</summary>
+/// <summary>
+/// RA-600: GOV.UK Pay settings, from the <c>GovPay</c> section. RA-860: each agency has its own GOV.UK Pay service,
+/// so its own API key, from the CDP secret GOV_PAY__{service}__API_KEY (for example GOV_PAY__NRW__API_KEY).
+/// </summary>
 public class GovPayConfig
 {
     public const string SectionName = "GovPay";
-    public const string ApiKeyConfigKey = "GOV_PAY:API_KEY";
 
-    /// <summary>The same for test and live; the key decides which account is used.</summary>
+    /// <summary>The CDP secret holding a service's API key.</summary>
+    public static string ApiKeySecretName(string service) => $"GOV_PAY__{service}__API_KEY";
+
+    /// <summary>The secret's configuration key: .NET reads each double underscore as a section.</summary>
+    public static string ApiKeyConfigKey(string service) => $"GOV_PAY:{service}:API_KEY";
+
+    /// <summary>The same for test and live, and for every service; the key decides which service and account is used.</summary>
     public string BaseUrl { get; set; } = "https://publicapi.payments.service.gov.uk";
 
     /// <summary>The operator frontend's public base URL, to build the return URL from. Not secret.</summary>
@@ -21,7 +29,19 @@ public class GovPayConfig
     /// <summary>Recorded on each payment: test or live.</summary>
     public string Account { get; set; } = "test";
 
-    public string ApiKey { get; set; } = "";
+    /// <summary>RA-860: each service's API key, by service, read through <see cref="ApiKeyFor"/>.</summary>
+    public Dictionary<string, string> ApiKeys { get; set; } = [];
+
+    /// <summary>The service's API key, or null when it has none or it is blank.</summary>
+    public string? ApiKeyFor(string service) =>
+        ApiKeys.TryGetValue(service, out var key) && !string.IsNullOrWhiteSpace(key) ? key : null;
+
+    /// <summary>
+    /// RA-718, RA-860: whether card payment is offered for a regulator: one GOV.UK Pay takes cards for (see
+    /// <see cref="PaymentRules.RegulatorFor"/>) whose own service's key is set.
+    /// </summary>
+    public bool TakesCardsFor(PaymentRegulator? regulator) =>
+        regulator is not null && ApiKeyFor(regulator.Code) is not null;
 
     /// <summary>
     /// RA-720 (F29): how often <see cref="OpenPaymentFollowUpService"/> follows up payments the operator didn't come

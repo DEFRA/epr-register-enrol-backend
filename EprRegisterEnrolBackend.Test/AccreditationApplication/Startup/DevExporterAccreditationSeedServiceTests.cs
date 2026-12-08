@@ -10,6 +10,7 @@ using EprRegisterEnrolBackend.Test.AccreditationApplication.Endpoints;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
 using MongoDB.Bson;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -55,6 +56,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
             _registrations,
             _overseasSites,
             clock ?? Clock2026,
+            new ConfigurationBuilder().Build(),
             NullLogger<DevExporterAccreditationSeedService>.Instance
         );
 
