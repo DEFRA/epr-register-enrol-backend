@@ -6,9 +6,11 @@ using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Test.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using NSubstitute;
 
 namespace EprRegisterEnrolBackend.Test.DomainModel.Migration;
 
@@ -52,13 +54,11 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
             ),
             clock
         );
-        _backfill = new InterimSiteStatusHistoryBackfill(
-            _applications,
-            _legacy,
-            _factory,
-            NullLogger<InterimSiteStatusHistoryBackfill>.Instance
-        );
+        _backfill = Backfill(_legacy);
     }
+
+    private InterimSiteStatusHistoryBackfill Backfill(IAccreditationApplicationPersistence legacy) =>
+        new(_applications, legacy, _factory, NullLogger<InterimSiteStatusHistoryBackfill>.Instance);
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
@@ -89,14 +89,31 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
             OrsId = "001",
             SiteName = "Plant",
             Country = "Belgium",
-            InterimSites = [interim],
+            // The second interim site has never changed status, so legacy holds no history for it.
+            InterimSites =
+            [
+                interim,
+                new()
+                {
+                    SiteId = 12,
+                    SiteNumber = "002",
+                    Country = "Belgium",
+                    SiteName = "Second interim",
+                    AddressLine1 = "2 Quai",
+                    TownOrCity = "Antwerp",
+                    ContactName = "Contact",
+                    ContactEmail = "second@example.com",
+                    ContactPhone = "000",
+                    CreatedAt = Day1,
+                },
+            ],
         };
         InterimSiteSync.SyncMirror(site);
         return site;
     }
 
     // A legacy application migrated into the model, then stripped of the history as a version written before RA-868.
-    private async Task<ObjectId> MigratedWithoutHistoryAsync()
+    private async Task<ObjectId> LegacyWithHistoryAsync()
     {
         var id = ObjectId.GenerateNewId();
         await _legacy.CreateAsync(
@@ -122,6 +139,12 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
                 DateLastEdited = Day1,
             }
         );
+        return id;
+    }
+
+    private async Task<ObjectId> MigratedWithoutHistoryAsync()
+    {
+        var id = await LegacyWithHistoryAsync();
         await InsertRaceRetry.RunInTransactionAsync(
             _factory,
             (session, token) => _migrator.EnsureMigratedAsync(id, session, token),
@@ -170,6 +193,7 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
         var saved = Details(after).OverseasSitesSection!.Versions[0].Sites[0];
         Assert.Equal(expected, saved.InterimSites[0].StatusHistory.Select(c => c.Status));
         Assert.Equal(expected, saved.InterimSite!.StatusHistory.Select(c => c.Status));
+        Assert.Empty(Details(after).ApplicationOverseasSites[0].InterimSites[1].StatusHistory);
     }
 
     [Fact]
@@ -183,5 +207,71 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
 
         Assert.Equal(0, again.Filled);
         Assert.Equal(filled.Version, (await CurrentAsync(id)).Version);
+    }
+
+    [Fact]
+    public async Task Run_ApplicationNotInTheModel_IsLeftToTheMigration()
+    {
+        var id = await LegacyWithHistoryAsync();
+
+        var result = await _backfill.RunAsync(Ct);
+
+        Assert.Equal(new StatusHistoryBackfillResult(0, 0, 0), result);
+        Assert.Null(await _applications.Versions.GetCurrentAsync(id, cancellationToken: Ct));
+    }
+
+    [Fact]
+    public async Task Run_ApplicationWrittenMeanwhile_IsCountedAsAConflict()
+    {
+        var id = await MigratedWithoutHistoryAsync();
+        var legacy = Substitute.For<IAccreditationApplicationPersistence>();
+        legacy
+            .GetByIdAsync(ReExOrganisationId, id.ToString())
+            .Returns(async _ =>
+            {
+                // Another write lands between the backfill reading the version and updating it.
+                var current = await CurrentAsync(id);
+                var entry = Details(current).ApplicationOverseasSites[0];
+                entry.Selected = !entry.Selected;
+                await _applications.UpdateAsync<AccreditationDetails>(
+                    current,
+                    current.Version,
+                    new ChangeInfo { Reason = ChangeReason.InterimSiteStatusHistoryBackfilled },
+                    cancellationToken: Ct
+                );
+                return await _legacy.GetByIdAsync(ReExOrganisationId, id.ToString());
+            });
+
+        var result = await Backfill(legacy).RunAsync(Ct);
+
+        Assert.Equal(new StatusHistoryBackfillResult(0, 1, 0), result);
+    }
+
+    [Fact]
+    public async Task Run_ApplicationThatCannotBeRead_IsCountedAsFailedAndTheRunCompletes()
+    {
+        var id = await MigratedWithoutHistoryAsync();
+        var legacy = Substitute.For<IAccreditationApplicationPersistence>();
+        legacy
+            .GetByIdAsync(ReExOrganisationId, id.ToString())
+            .Returns<Task<AccreditationApplicationModel?>>(_ => throw new InvalidOperationException());
+
+        var result = await Backfill(legacy).RunAsync(Ct);
+
+        Assert.Equal(new StatusHistoryBackfillResult(0, 0, 1), result);
+    }
+
+    [Fact]
+    public async Task Service_RunThatFails_DoesNotStopTheBackend()
+    {
+        using var service = new InterimSiteStatusHistoryBackfillService(
+            new ServiceCollection().BuildServiceProvider(),
+            NullLogger<InterimSiteStatusHistoryBackfillService>.Instance
+        );
+
+        await service.StartAsync(Ct);
+        await service.ExecuteTask!;
+
+        Assert.True(service.ExecuteTask.IsCompletedSuccessfully);
     }
 }

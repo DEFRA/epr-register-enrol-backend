@@ -150,9 +150,6 @@ public sealed class InterimSiteStatusHistoryBackfill(
         return changed;
     }
 
-    private static IEnumerable<SubmittedInterimSite> InterimSites(SubmittedOverseasSite site) =>
-        site.InterimSite is null ? site.InterimSites : site.InterimSites.Append(site.InterimSite);
-
     private static bool Fill(List<InterimSiteStatusEntry> history, OverseasSiteModel? site, int interimSiteId)
     {
         if (history.Count > 0 || site is null)
@@ -171,6 +168,9 @@ public sealed class InterimSiteStatusHistoryBackfill(
         history.AddRange(LegacyApplicationMapper.ToStatusHistory(interim));
         return true;
     }
+
+    private static IEnumerable<SubmittedInterimSite> InterimSites(SubmittedOverseasSite site) =>
+        site.InterimSite is null ? site.InterimSites : site.InterimSites.Append(site.InterimSite);
 }
 
 /// <summary>
