@@ -912,7 +912,9 @@ public static class AccreditationChangeEndpoints
         string applicationId,
         SubmitRequest body,
         [AsParameters] ChangeServices services,
-        [AsParameters] SubmitServices submit
+        [AsParameters] SubmitServices submit,
+        IConfiguration configuration,
+        TimeProvider clock
     )
     {
         var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
@@ -934,6 +936,12 @@ public static class AccreditationChangeEndpoints
             accreditation!.OverseasSites?.Sites ?? [],
             accreditation.RegistrationId,
             body,
+            await AccreditationQuestionAppliesAsync(
+                draft!,
+                services.Applications,
+                configuration,
+                clock.GetUtcNow().UtcDateTime
+            ),
             services,
             submit
         );

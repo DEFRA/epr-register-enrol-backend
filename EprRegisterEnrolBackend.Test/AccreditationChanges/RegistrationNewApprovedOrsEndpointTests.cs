@@ -158,9 +158,10 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         (await StoredDraft(factory))!.Sites.Single().Selected.Should().BeFalse();
     }
 
-    // A draft that never answered the question (as every draft before RA-667) stays registered only.
+    // po9.19: with an approved accreditation the question must be answered. Until it is, the new ORS is incomplete,
+    // not registered only.
     [Fact]
-    public async Task PatchNewSite_NeverAnswered_StaysRegisteredOnly()
+    public async Task PatchNewSite_NeverAnswered_IsIncompleteUntilAnswered()
     {
         using var factory = Factory();
         using var client = FrontendClient(factory);
@@ -170,8 +171,82 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var itemId = await CompleteNewSite(client);
 
         var item = ItemIn(await GetView(client, $"{Path}/requests/current"), itemId);
+        item.GetProperty("accreditationAnswered").GetBoolean().Should().BeFalse();
+        item.GetProperty("isComplete").GetBoolean().Should().BeFalse();
+        MissingFieldsOf(item).Should().Equal("addToAccreditation");
+    }
+
+    // po9.19: No is stored as an answer, so the page can pre-select it on return.
+    [Fact]
+    public async Task PatchNewSite_AnsweringNo_IsAnAnswer()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        var itemId = await CompleteNewSite(client);
+
+        var response = await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = false }, Ct);
+
+        var item = ItemIn(await Json(response), itemId);
         item.GetProperty("selected").GetBoolean().Should().BeFalse();
+        item.GetProperty("accreditationAnswered").GetBoolean().Should().BeTrue();
         item.GetProperty("isComplete").GetBoolean().Should().BeTrue();
+        (await StoredDraft(factory))!.Sites.Single().AccreditationAnswered.Should().BeTrue();
+    }
+
+    // po9.19: without an approved accreditation the question isn't asked, so nothing needs answering.
+    [Fact]
+    public async Task NewSite_WithoutAnApprovedAccreditation_NeedsNoAnswer()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+
+        var itemId = await CompleteNewSite(client);
+
+        var item = ItemIn(await GetView(client, $"{Path}/requests/current"), itemId);
+        item.GetProperty("isComplete").GetBoolean().Should().BeTrue();
+        MissingFieldsOf(item).Should().BeEmpty();
+    }
+
+    // po9.19: a draft stored before answers were, with no answer, is unanswered unless it was selected (Yes).
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task OlderDraft_WithNoStoredAnswer_IsAnsweredOnlyWhenSelected(bool selected, bool answered)
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        var draft = NewOrsDraft();
+        draft.Sites.Single().Selected = selected;
+        await SeedRequests(factory, draft);
+
+        var item = (await GetView(client, DraftPath)).GetProperty("sites").EnumerateArray().Single();
+
+        item.GetProperty("accreditationAnswered").GetBoolean().Should().Be(answered);
+        MissingFieldsOf(item).Contains("addToAccreditation").Should().Be(!answered);
+    }
+
+    // po9.19: a new ORS that hasn't answered the question can't be submitted.
+    [Fact]
+    public async Task Submit_NewSiteNotAnswered_Returns422AndSendsNothing()
+    {
+        using var baseFactory = Factory();
+        var (factory, sent) = SubmittingFactory(baseFactory);
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        await SeedRequests(factory, NewOrsDraft());
+
+        var response = await client.PostAsJsonAsync(SubmitPath, Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await Json(response)).GetProperty("errors").TryGetProperty("sites[9].addToAccreditation", out _)
+            .Should().BeTrue();
+        sent.Calls.Should().BeEmpty();
     }
 
     [Fact]

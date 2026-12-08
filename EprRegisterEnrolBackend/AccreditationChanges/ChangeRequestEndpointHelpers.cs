@@ -26,11 +26,28 @@ internal static class ChangeRequestEndpointHelpers
     internal static bool HoldsActiveItemFor(AccreditationChangeRequest request, OverseasSiteModel site) =>
         request.Sites.Exists(item => item.Status.IsActive() && ChangeRequestRules.IsForSite(item, site));
 
+    /// <summary>
+    /// RA-667 po9.19: whether the draft's new ORSs are asked "add it to an existing accreditation?", as the frontend
+    /// asks it: the registration has the current-year approved accreditation a grant would add one to. Only looked up
+    /// while a new ORS has still to answer.
+    /// </summary>
+    internal static async Task<bool> AccreditationQuestionAppliesAsync(
+        AccreditationChangeRequest draft,
+        IAccreditationApplicationPersistence applications,
+        IConfiguration configuration,
+        DateTime now
+    ) =>
+        draft.Status == ChangeRequestStatus.InProgress
+        && draft.Sites.Exists(NewOverseasSiteRules.IsUnanswered)
+        && await ChangeRequestNewSiteGrant.AccreditationAsync(applications, configuration, draft, now, null) is not null;
+
     // The header with its sites, active request, requests and pending ORS ids, from the requests (newest first).
+    // RA-667 po9.19: accreditationQuestionApplies as AccreditationQuestionAppliesAsync says of the draft.
     internal static AccreditationChangesView ChangesView(
         AccreditationChangesView header,
         List<(OverseasSiteModel Site, SiteAccreditationStatus Status)> sites,
-        List<AccreditationChangeRequest> requests
+        List<AccreditationChangeRequest> requests,
+        bool accreditationQuestionApplies = false
     )
     {
         // RA-659: a draft kept only for its retired ORS ids is no request to show.
@@ -61,8 +78,12 @@ internal static class ChangeRequestEndpointHelpers
                     );
                 })
                 .ToList(),
-            ActiveRequest = draft is null ? null : ChangeRequestRules.ToView(draft, orsSites),
-            Requests = requests.Select(r => ChangeRequestRules.ToView(r, orsSites)).ToList(),
+            ActiveRequest = draft is null
+                ? null
+                : ChangeRequestRules.ToView(draft, orsSites, accreditationQuestionApplies),
+            Requests = requests
+                .Select(r => ChangeRequestRules.ToView(r, orsSites, accreditationQuestionApplies && r == draft))
+                .ToList(),
             PendingOrsIds = requests
                 .SelectMany(r => r.Sites)
                 .Where(s => s.Status.IsActive())
@@ -124,6 +145,7 @@ internal static class ChangeRequestEndpointHelpers
         IReadOnlyList<OverseasSiteModel> orsSites,
         string? registrationId,
         SubmitRequest body,
+        bool accreditationQuestionApplies,
         ChangeServices services,
         SubmitServices submit
     )
@@ -140,7 +162,7 @@ internal static class ChangeRequestEndpointHelpers
         if (applicant.Accreditation is { } accreditation)
             RebaseUpdatesOnCurrent(accreditation, draft);
 
-        var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft);
+        var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft, accreditationQuestionApplies);
         if (incomplete.Count > 0)
             return Results.ValidationProblem(
                 incomplete,
@@ -187,7 +209,8 @@ internal static class ChangeRequestEndpointHelpers
     private static Dictionary<string, string[]> IncompleteProblems(
         AccreditationApplicationModel? accreditation,
         IReadOnlyList<OverseasSiteModel> orsSites,
-        AccreditationChangeRequest draft
+        AccreditationChangeRequest draft,
+        bool accreditationQuestionApplies
     )
     {
         var incomplete = draft
@@ -197,7 +220,8 @@ internal static class ChangeRequestEndpointHelpers
                     .MissingFields(
                         orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(requestSite, site)),
                         requestSite,
-                        draft.MaterialType
+                        draft.MaterialType,
+                        accreditationQuestionApplies
                     )
                     .Select(field =>
                         (

@@ -78,6 +78,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
             OrsId = orsId,
             SiteName = siteName,
             Selected = false,
+            AccreditationAnswered = true,
             Answers = new ChangeRequestSiteAnswers
             {
                 SiteName = siteName,

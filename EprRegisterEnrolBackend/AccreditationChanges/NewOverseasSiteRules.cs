@@ -20,6 +20,9 @@ public static class NewOverseasSiteRules
     public const string ContactName = "contactName";
     public const string ContactEmail = "contactEmail";
 
+    /// <summary>RA-667 po9.19: the answer to "add it to an existing accreditation?".</summary>
+    public const string AddToAccreditation = "addToAccreditation";
+
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages = new Dictionary<string, string>
     {
         [SiteName] = "Enter the name of the overseas reprocessing site.",
@@ -27,6 +30,7 @@ public static class NewOverseasSiteRules
         [TownOrCity] = "Enter the town or city of the overseas reprocessing site.",
         [ContactName] = "Enter the name of the contact at the overseas reprocessing site.",
         [ContactEmail] = "Enter the email address of the contact at the overseas reprocessing site.",
+        [AddToAccreditation] = "Select whether to add the overseas reprocessing site to an existing accreditation.",
     };
 
     public const string NotSelectedMessage =
@@ -40,6 +44,16 @@ public static class NewOverseasSiteRules
 
     /// <summary>RA-667: whether the new ORS is to be approved on the accreditation rather than only registered.</summary>
     public static bool IsSelected(ChangeRequestSite item) => item.Selected == true;
+
+    /// <summary>
+    /// RA-667 po9.19: whether "add it to an existing accreditation?" has been answered. A draft stored before the
+    /// answer was kept has only its selected: true was a Yes, false may never have been asked.
+    /// </summary>
+    public static bool IsAnswered(ChangeRequestSite item) => item.AccreditationAnswered || IsSelected(item);
+
+    /// <summary>RA-667 po9.19: a new ORS in a draft whose operator has still to answer the question, where asked.</summary>
+    public static bool IsUnanswered(ChangeRequestSite item) =>
+        item.IsNewSite && item.Status == ChangeItemStatus.InProgress && !IsAnswered(item);
 
     /// <summary>
     /// RA-667: the application's BES rule (as <see cref="ChangeRequestRules.IsBesEvidenceRequired"/>) for a new approved
@@ -56,8 +70,16 @@ public static class NewOverseasSiteRules
             && !ConditionsOfExportRule.IsMet(material, item.Answers.ConditionsOfExport);
     }
 
-    /// <summary>The required details the new ORS does not have yet, in the journey's order.</summary>
-    public static List<string> MissingFields(ChangeRequestSite item, MaterialType material)
+    /// <summary>
+    /// The required details the new ORS does not have yet, in the journey's order. RA-667 po9.19: with
+    /// <paramref name="accreditationQuestionApplies"/> (the registration has a current-year approved accreditation),
+    /// the answer to "add it to an existing accreditation?" too.
+    /// </summary>
+    public static List<string> MissingFields(
+        ChangeRequestSite item,
+        MaterialType material,
+        bool accreditationQuestionApplies = false
+    )
     {
         var answers = item.Answers;
         var selected = IsSelected(item);
@@ -71,6 +93,7 @@ public static class NewOverseasSiteRules
             (ContactName, string.IsNullOrWhiteSpace(answers.ContactName)),
             (ContactEmail, string.IsNullOrWhiteSpace(answers.ContactEmail)),
             (ChangeRequestRules.OperationCodes, answers.OperationCodes is not { Count: > 0 }),
+            (AddToAccreditation, accreditationQuestionApplies && IsUnanswered(item)),
             // RA-667: as RA-492 requires of an ORS added to the accreditation.
             (ChangeRequestRules.BaselCodes, selected && answers.BaselCodes is not { Count: > 0 }),
             (
@@ -123,7 +146,10 @@ public static class NewOverseasSiteRules
         // RA-667: the answer to "add it to the accreditation?", then the accreditation answers. Answering No drops
         // them, and its interim sites (task 012), so a registered-only ORS carries none.
         if (body.Selected is { } selected)
+        {
             item.Selected = selected;
+            item.AccreditationAnswered = true;
+        }
         if (!IsSelected(item))
         {
             answers.BaselCodes = null;

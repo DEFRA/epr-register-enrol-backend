@@ -355,6 +355,13 @@ public class ChangeRequestSite : ChangeRequestItem
     public bool? Selected { get; set; }
 
     /// <summary>
+    /// RA-667 po9.19: whether a new ORS's operator has answered "add it to an existing accreditation?", Yes or No, so
+    /// an unanswered one isn't taken for No. Drafts stored before it was kept read false: one already
+    /// <see cref="Selected"/> counts as answered Yes (<see cref="NewOverseasSiteRules.IsAnswered"/>).
+    /// </summary>
+    public bool AccreditationAnswered { get; set; }
+
+    /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,
     /// the regulator and AC07's history can see what changed. Null on an add item.
     /// </summary>

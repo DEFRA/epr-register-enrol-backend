@@ -266,15 +266,24 @@ public static class ChangeRequestRules
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
+    /// <summary>
+    /// The required details the item does not have yet. RA-667 po9.19: <paramref name="accreditationQuestionApplies"/>
+    /// says the registration has a current-year approved accreditation, so a new ORS must say whether it joins it.
+    /// </summary>
     public static List<string> MissingFields(
         OverseasSiteModel? site,
         ChangeRequestSite requestSite,
-        MaterialType material
+        MaterialType material,
+        bool accreditationQuestionApplies = false
     ) =>
         requestSite.Kind switch
         {
             SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
-            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite, material),
+            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(
+                requestSite,
+                material,
+                accreditationQuestionApplies
+            ),
             SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
             _ => AddToAccreditationMissingFields(site, requestSite, material),
         };
@@ -430,10 +439,15 @@ public static class ChangeRequestRules
         AccreditationApplicationModel accreditation
     ) => ToView(request, accreditation.OverseasSites?.Sites ?? []);
 
-    /// <summary>RA-697: against a registration's sites, for a registration-only request.</summary>
+    /// <summary>
+    /// RA-697: against a registration's sites, for a registration-only request. RA-667 po9.19: with
+    /// <paramref name="accreditationQuestionApplies"/>, a new ORS that hasn't said whether it joins the registration's
+    /// approved accreditation is incomplete.
+    /// </summary>
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
-        IReadOnlyList<OverseasSiteModel> orsSites
+        IReadOnlyList<OverseasSiteModel> orsSites,
+        bool accreditationQuestionApplies = false
     )
     {
         var sites = request
@@ -441,7 +455,7 @@ public static class ChangeRequestRules
             {
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
                 var effective = Effective(site, requestSite.Answers);
-                var missing = MissingFields(site, requestSite, request.MaterialType);
+                var missing = MissingFields(site, requestSite, request.MaterialType, accreditationQuestionApplies);
                 var besRequired = BesEvidenceRequired(site, requestSite, effective, request.MaterialType);
                 return new ChangeRequestSiteView(
                     requestSite.SiteId,
@@ -466,7 +480,8 @@ public static class ChangeRequestRules
                     besRequired && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
-                    Selected(requestSite, site)
+                    Selected(requestSite, site),
+                    NewOverseasSiteRules.IsAnswered(requestSite)
                 );
             })
             .ToList();
@@ -516,7 +531,9 @@ public sealed record ChangeRequestSiteView(
     // RA-659: the accreditation application the item belongs to; null for a registration-only item.
     string? AccreditationApplicationId = null,
     // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
-    bool Selected = false
+    bool Selected = false,
+    // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
+    bool AccreditationAnswered = false
 );
 
 /// <summary>
