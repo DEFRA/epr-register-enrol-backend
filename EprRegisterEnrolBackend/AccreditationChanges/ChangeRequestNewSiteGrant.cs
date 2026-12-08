@@ -12,14 +12,16 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-659: grants a new registered ORS (an add-new-overseas-site item). The site joins the operator's registration as
-/// an Active registered ORS, valid from the grant date Case Management sent (the UK date the caseworker confirmed
-/// contact after approving) with no valid-to date, and not selected on any accreditation:
+/// an Active registered ORS, first approved on the grant date Case Management sent (the UK date the caseworker
+/// confirmed contact after approving), and not selected on any accreditation. Registered only, it has no validity dates
+/// (bnb.22: Valid from and Valid to apply only to an ORS approved on an accreditation):
 /// <list type="bullet">
 /// <item>in the domain model, as a new ORS of the registration under the ORS id the item was given at submission,
 /// first approved on the grant date;</item>
 /// <item>in legacy, when the registration has a current-year Approved accreditation application (the one the manage
-/// page lists the registration's ORSs from), as an unselected site on it, which the unit of work's sync then links to
-/// that ORS. A registration-only operator has no legacy document; its manage page lists the model's Active ORSs.</item>
+/// page lists the registration's ORSs from), as an unselected site on it with no validFrom, which the unit of work's
+/// sync then links to that ORS. A registration-only operator has no legacy document; its manage page lists the
+/// model's Active ORSs.</item>
 /// </list>
 /// RA-667: a New approved ORS (a selected item) is also approved on the accreditation the operator chose it for (the
 /// item's own), from the Valid from date the regulator entered: selected on the legacy site, with the item's
@@ -321,22 +323,24 @@ internal static class ChangeRequestNewSiteGrant
         return ors;
     }
 
-    // The site as a legacy accreditation application holds a registered ORS: not selected, valid from the grant date,
-    // and not new (a new site is one the application itself proposes). Its site id is the application's next.
+    // The site as a legacy accreditation application holds a registered ORS: not selected, with no validity dates
+    // (bnb.22: they apply only to an approved ORS), and not new (a new site is one the application itself proposes).
+    // Its site id is the application's next.
     // RA-667: a New approved ORS's is selected, valid from the regulator's date with no valid-to date, and holds the
     // accreditation answers and BES evidence the operator gave.
     private static OverseasSiteModel LegacySite(ChangeRequestSite item, DateTime validFrom)
     {
-        var site = RegisteredLegacySite(item, validFrom);
+        var site = RegisteredLegacySite(item);
         if (item.Selected != true)
             return site;
         site.Selected = true;
+        site.ValidFrom = SiteApprovalDate.Format(validFrom);
         ChangeRequestGrant.ApplySuppliedAnswers(site, item.Answers);
         ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
         return site;
     }
 
-    private static OverseasSiteModel RegisteredLegacySite(ChangeRequestSite item, DateTime validFrom)
+    private static OverseasSiteModel RegisteredLegacySite(ChangeRequestSite item)
     {
         var answers = item.Answers;
         return new OverseasSiteModel
@@ -356,7 +360,6 @@ internal static class ChangeRequestNewSiteGrant
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = [.. answers.OperationCodes ?? []],
-            ValidFrom = SiteApprovalDate.Format(validFrom),
             Selected = false,
             IsNewSite = false,
         };

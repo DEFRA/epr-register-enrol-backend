@@ -513,9 +513,15 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal("28.6139, 77.2090", (await OrsAsync(GrantedOrsId)).Coordinates);
     }
 
-    // An ORS first approved before: in an earlier year (ReEx's date) or by an application's approval here.
+    // An ORS first approved before: in an earlier year (ReEx's date), by an application's approval here, or (bnb.22)
+    // as a new ORS registered in year, which has no Valid from until an accreditation approves it.
     public static TheoryData<FirstApprovalSource, string?> EarlierApprovals =>
-        new() { { FirstApprovalSource.ReEx, "2024-01-01" }, { FirstApprovalSource.ThisService, null } };
+        new()
+        {
+            { FirstApprovalSource.ReEx, "2024-01-01" },
+            { FirstApprovalSource.ThisService, null },
+            { FirstApprovalSource.RegisteredByChangeRequest, null },
+        };
 
     // 3bb.43: the ORS keeps its first approved date, and the Accreditation's entry records the grant's, which is the
     // date legacy writes onto the site and the model serves for it, so reconciliation finds nothing new.

@@ -52,7 +52,7 @@ public static class RegisteredSiteMapper
             ConditionsOfExport = ors.ConditionsOfExport,
             IsEu = ors.IsEu,
             IsOecd = ors.IsOecd,
-            // RA-659: when it is registered from: ReEx's date, or the grant date of a new ORS added in year.
+            // ReEx's date, as received; none for a new ORS registered in year, as it is registered only (bnb.22).
             ValidFrom = ors.LegacyValidFrom(),
             Selected = false,
             IsNewSite = false,

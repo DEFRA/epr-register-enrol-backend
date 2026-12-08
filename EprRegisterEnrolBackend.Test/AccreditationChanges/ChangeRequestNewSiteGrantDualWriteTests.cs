@@ -346,7 +346,8 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(occurredAt, item.CaseManagementStatusUpdatedAt);
         AssertRegisteredFromTheGrantDate(Assert.Single(await OrssAsync(NewOrsId)), registration);
 
-        // Served as a Registered site of the registration, valid from the grant date with no valid-to date.
+        // Served as a Registered site of the registration, with no validity dates: Valid from and Valid to apply only
+        // to an ORS approved on an accreditation (bnb.22).
         var site = Assert.Single(
             RegisteredSiteMapper.ToSites(
                 await _factory
@@ -357,11 +358,13 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(NewOrsId, site.OrsId);
         Assert.Equal(17, site.SiteId);
         Assert.False(site.Selected);
-        Assert.Equal(SiteApprovalDate.Format(ValidFrom), site.ValidFrom);
+        Assert.Null(site.ValidFrom);
+        Assert.Null(site.ValidTo);
     }
 
-    // An accredited operator: also an unselected site on the current accreditation, which its manage page lists, valid
-    // from the grant date. The unit of work's sync links it to the new ORS, so legacy and the model agree.
+    // An accredited operator: also an unselected site on the current accreditation, which its manage page lists, with
+    // no validity dates as it is registered only (bnb.22). The unit of work's sync links it to the new ORS, so legacy
+    // and the model agree.
     [Fact]
     public async Task Approved_AccreditedOperator_AlsoAddsAnUnselectedSiteToTheCurrentAccreditation()
     {
@@ -381,7 +384,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(3, site.SiteId);
         Assert.False(site.Selected);
         Assert.False(site.IsNewSite);
-        Assert.Equal(SiteApprovalDate.Format(ValidFrom), site.ValidFrom);
+        Assert.Null(site.ValidFrom);
         Assert.Equal("Lisbon Plastics", site.SiteName);
         Assert.Equal("1 Rua Nova, Lisbon, Portugal", site.SiteAddress);
 
