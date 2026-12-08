@@ -63,8 +63,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                 ["DomainModel:ExpandEnabled"] = "true",
                 ["DomainModel:DualWrite"] = "true",
                 [FeatureFlags.InYearChangesEnabledKey] = "true",
-                // On as on the test environments; it changes nothing while a 2026 accreditation exists.
-                [FeatureFlags.InYearChanges2027FallbackEnabledKey] = "true",
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>
@@ -347,63 +345,49 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
-    // TEMPORARY (RA-858), with the 2027 fallback (delete in January 2027): test environments have no 2026 accreditations, so
-    // the /manage pages show the Approved 2027 one, and a 2026 grant adds the site to that one.
-    [Fact]
-    public async Task Approved_In2026_With2027FallbackAndNo2026Accreditation_AddsTheSiteToThe2027One()
-    {
-        var application2027 = await AccreditationAsync(2027);
-        await SubmittedNewSiteAsync();
-
-        var response = await PushAsync("approved", Watermark.AddMinutes(5));
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var sites = await LegacySitesAsync(application2027);
-        Assert.Equal(["001", "002", NewOrsId], sites.Select(s => s.OrsId));
-        Assert.False(sites.Single(s => s.OrsId == NewOrsId).Selected);
-        Assert.Empty(await ReconciliationDifferencesAsync());
-    }
-
-    [Fact]
-    public async Task Approved_In2026_With2027Fallback_PrefersThe2026Accreditation()
-    {
-        var application2026 = await AccreditationAsync(2026);
-        var application2027 = await AccreditationAsync(2027);
-        await SubmittedNewSiteAsync();
-
-        var response = await PushAsync("approved", Watermark.AddMinutes(5));
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(NewOrsId, (await LegacySitesAsync(application2026)).Select(s => s.OrsId));
-        Assert.DoesNotContain(NewOrsId, (await LegacySitesAsync(application2027)).Select(s => s.OrsId));
-    }
-
-    [Fact]
-    public async Task GrantAccreditation_In2026WithoutThe2027Fallback_IgnoresThe2027Accreditation()
-    {
-        await AccreditationAsync(2027);
-        var fallbackOff = new ConfigurationBuilder()
-            .AddInMemoryCollection(
-                new Dictionary<string, string?> { [FeatureFlags.InYearChanges2027FallbackEnabledKey] = "false" }
-            )
+    // A test environment whose accreditations are all for 2027 sets the current year override to 2027, so a 2026 grant
+    // adds the site to the 2027 accreditation the /manage pages show.
+    private static IConfiguration WithOverride(string? year) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [CurrentYear.OverrideKey] = year })
             .Build();
-        var changeRequest = new AccreditationChangeRequest
-        {
-            OrganisationId = OrganisationId,
-            RegistrationId = ReExRegistrationId,
-            MaterialType = MaterialType.Plastic,
-            Year = 2026,
-        };
 
-        var found = await ChangeRequestNewSiteGrant.AccreditationAsync(
+    private Task<AccreditationApplicationModel?> GrantAccreditationAsync(string? overrideYear) =>
+        ChangeRequestNewSiteGrant.AccreditationAsync(
             Applications,
-            fallbackOff,
-            changeRequest,
+            WithOverride(overrideYear),
+            new AccreditationChangeRequest
+            {
+                OrganisationId = OrganisationId,
+                RegistrationId = ReExRegistrationId,
+                MaterialType = MaterialType.Plastic,
+                Year = 2026,
+            },
             ValidFrom,
             session: null
         );
 
-        Assert.Null(found);
+    [Fact]
+    public async Task GrantAccreditation_In2026WithA2027Override_IsThe2027Accreditation()
+    {
+        await AccreditationAsync(2026);
+        var application2027 = await AccreditationAsync(2027);
+
+        var found = await GrantAccreditationAsync("2027");
+
+        Assert.Equal(application2027.ApplicationId, found?.ApplicationId);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0")]
+    // The override only moves the year forward.
+    [InlineData("2025")]
+    public async Task GrantAccreditation_In2026WithoutA2027Override_IgnoresThe2027Accreditation(string? overrideYear)
+    {
+        await AccreditationAsync(2027);
+
+        Assert.Null(await GrantAccreditationAsync(overrideYear));
     }
 
     // AC: an approval without a date is still rejected, and nothing is written.

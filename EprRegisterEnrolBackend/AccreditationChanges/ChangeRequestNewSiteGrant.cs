@@ -29,14 +29,10 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </remarks>
 internal static class ChangeRequestNewSiteGrant
 {
-    // TEMPORARY (RA-858), with FeatureFlags.InYearChanges2027FallbackEnabledKey: delete with the flag in January 2027.
-    private const int FallbackFromYear = 2026;
-    private const int FallbackToYear = 2027;
-
     /// <summary>
     /// The registration's current Approved accreditation application for the grant's year, which the site is also
     /// added to in legacy; null for a registration-only operator. It is the one the operator's /manage pages show, so
-    /// with the temporary 2027 fallback on, a 2026 grant with no Approved 2026 accreditation uses the 2027 one. The
+    /// its year is <see cref="CurrentYear.Of"/> the grant date, which a test environment's override can move on. The
     /// status push resolves it before the unit of work, so the unit of work migrates and syncs it, and the grant reads
     /// it again in the session.
     /// </summary>
@@ -61,14 +57,7 @@ internal static class ChangeRequestNewSiteGrant
             );
             return live is { ApplicationStatus: ApplicationStatus.Approved } ? live : null;
         }
-        var approved = await ApprovedForAsync(validFrom.Year);
-        if (
-            approved is null
-            && validFrom.Year == FallbackFromYear
-            && configuration.GetValue<bool>(FeatureFlags.InYearChanges2027FallbackEnabledKey)
-        )
-            return await ApprovedForAsync(FallbackToYear);
-        return approved;
+        return await ApprovedForAsync(CurrentYear.Of(validFrom, configuration));
     }
 
     /// <summary>

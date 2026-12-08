@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Auth;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.Registrations;
 using FluentValidation;
@@ -47,6 +48,7 @@ public static class RegistrationChangeEndpoints
         OverseasSiteVersionStore OverseasSites,
         IReExApiAdapter ReEx,
         TimeProvider Clock,
+        IConfiguration Configuration,
         ILoggerFactory LoggerFactory
     );
 
@@ -60,7 +62,8 @@ public static class RegistrationChangeEndpoints
         RegistrationVersionStore Registrations,
         OverseasSiteVersionStore OverseasSites,
         IReExApiAdapter ReEx,
-        TimeProvider Clock
+        TimeProvider Clock,
+        IConfiguration Configuration
     );
 
     /// <summary>RA-659: an Approved registration the organisation holds, with the organisation name ReEx gives it.</summary>
@@ -154,7 +157,7 @@ public static class RegistrationChangeEndpoints
                     held.OrganisationName,
                     registrationId,
                     registration.Material,
-                    services.Clock.GetUtcNow().Year,
+                    CurrentYear.Now(services.Clock, services.Configuration),
                     null,
                     registration.RegistrationNumber,
                     [],
@@ -313,7 +316,7 @@ public static class RegistrationChangeEndpoints
                 RegistrationId = registrationId,
                 MaterialType = registration.Material,
                 // Case Management's references need a year; until an accreditation item joins it is the backend's.
-                Year = registrations.Clock.GetUtcNow().Year,
+                Year = CurrentYear.Now(registrations.Clock, registrations.Configuration),
                 Sites = [item],
             };
             if (!await services.Requests.InsertAsync(draft, services.CancellationToken))
@@ -443,7 +446,7 @@ public static class RegistrationChangeEndpoints
             OrganisationId = route.OrganisationId,
             RegistrationId = route.RegistrationId,
             MaterialType = material,
-            Year = registrations.Clock.GetUtcNow().Year,
+            Year = CurrentYear.Now(registrations.Clock, registrations.Configuration),
             Sites = [item],
         };
         return await services.Requests.InsertAsync(draft, services.CancellationToken) ? draft : null;
@@ -655,6 +658,7 @@ public static class RegistrationChangeEndpoints
             stores.OverseasSites,
             stores.ReEx,
             stores.Clock,
+            stores.Configuration,
             submit.LoggerFactory
         );
         var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
