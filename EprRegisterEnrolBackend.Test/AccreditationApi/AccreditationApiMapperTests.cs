@@ -440,6 +440,27 @@ public class AccreditationApiMapperTests
             .Be(edited);
     }
 
+    // RA-854: the regulator's date wins over the date the grant was recorded, within the accreditation year.
+    [Theory]
+    [InlineData("2027-03-01", "2027-03-01")]
+    [InlineData("2026-06-01", "2027-01-01")]
+    public void EffectiveFromDate_IsTheRegulatorsValidFromDate(string accreditedFrom, string expected)
+    {
+        var json = Accreditation(
+            Application(configure: a =>
+            {
+                a.CaseManagementStatusUpdatedAt = new DateTime(2027, 6, 1, 9, 0, 0, DateTimeKind.Utc);
+                a.AccreditedFrom = DateOnly.Parse(accreditedFrom);
+            })
+        );
+
+        json.GetProperty("statusHistory")[0]
+            .GetProperty("effectiveFromDate")
+            .GetString()
+            .Should()
+            .Be(expected);
+    }
+
     [Fact]
     public void EffectiveFromDate_IsTheUkDate_NotTheUtcDate()
     {

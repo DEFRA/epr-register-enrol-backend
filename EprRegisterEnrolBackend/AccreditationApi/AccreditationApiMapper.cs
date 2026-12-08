@@ -254,7 +254,12 @@ public static class AccreditationApiMapper
     // last edit). The dates follow from that: see StatusHistoryBuilder.
     private static List<StatusHistoryEntryDto> StatusHistory(
         AccreditationApplicationModel application
-    ) => StatusHistoryBuilder.Build([(Approved, Approval(application))], application.Year);
+    ) =>
+        StatusHistoryBuilder.Build(
+            [(Approved, Approval(application))],
+            application.Year,
+            application.AccreditedFrom
+        );
 
     private static DateTime Approval(AccreditationApplicationModel application) =>
         AsUtc(application.CaseManagementStatusUpdatedAt ?? application.DateLastEdited);
@@ -293,7 +298,7 @@ public static class AccreditationApiMapper
             .Select(change => (change.Status, change.RecordedAt < approval ? approval : change.RecordedAt))
             .ToList();
 
-        return StatusHistoryBuilder.Build(changes, application.Year);
+        return StatusHistoryBuilder.Build(changes, application.Year, application.AccreditedFrom);
     }
 
     private static InterimSiteDto ToInterimSite(

@@ -148,6 +148,10 @@ public class AccreditationApplicationModel
     // out of order (e.g. a delayed retry) can't regress the application's status.
     public DateTime? CaseManagementStatusUpdatedAt { get; set; }
 
+    // RA-854: the valid-from date the regulator approved the accreditation with, sent by Case Management when
+    // applicant contact is confirmed. Null before then, and for approvals determined before RA-854.
+    public DateOnly? AccreditedFrom { get; set; }
+
     public DateTime DateLastEdited { get; set; } = DateTime.UtcNow;
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
