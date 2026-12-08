@@ -1772,7 +1772,7 @@ components:
       enum: [Created, InProgress, Succeeded, Declined, Expired, CancelledByUser, CancelledByService, Error, Unknown, Received]
     PaymentAdminRow:
       type: object
-      required: [paymentId, organisationId, method, status, canonicalStatus, finished, paid, amountPence, paidAmountPence, paymentReference, submissionReference, regulatorCode, attempt, govUkPayPaymentId, govUkPayCode, offlineChannel, paidAt, createdAt, updatedAt, applications]
+      required: [paymentId, organisationId, method, status, canonicalStatus, finished, paid, amountPence, paidAmountPence, paymentReference, submissionReference, regulatorCode, attempt, govUkPayPaymentId, govUkPayService, govUkPayCode, offlineChannel, paidAt, createdAt, updatedAt, applications]
       properties:
         paymentId: { type: string }
         organisationId: { type: string }
@@ -1791,6 +1791,7 @@ components:
         regulatorCode: { type: string, enum: [EA, NRW, Other] }
         attempt: { type: integer, minimum: 1 }
         govUkPayPaymentId: { type: string, nullable: true }
+        govUkPayService: { type: string, nullable: true, enum: [EA, NRW], description: 'RA-860: the GOV.UK Pay service, by agency, a card payment was sent to. Null for offline payments, and for card payments made before it was recorded until the RA-860 backfill sets it.' }
         govUkPayCode: { type: string, nullable: true, description: 'GOV.UK Pay''s error code, such as `P0010`.' }
         offlineChannel: { type: string, nullable: true, description: For an offline payment, such as `BankTransfer`. }
         paidAt: { type: string, format: date-time, nullable: true }
