@@ -32,6 +32,15 @@ public sealed class RegistrationStatusBackfillOptions
 // on Apply, writes a new version where ReEx disagrees. Each write is guarded on the version read. A registration whose
 // status cannot be read or recognised is logged and skipped, never given a made-up status. A re-run is safe: a
 // corrected registration is no longer Created. Accreditations and accreditationApplications are not touched.
+//
+// Candidates are read once, at startup. ApplicationGroupMigrator (the domain model migration and dual write) creates
+// registrations without a status, so as Created: any it creates after that read are missed, though the run logs
+// "finished". Apply again after the phase 4 migration completes, and don't remove this before then.
+//
+// Every instance runs this at once. The version guard keeps the data safe, but with Apply on expect "changed since it
+// was read" errors and counts split across the instances' summaries.
+//
+// Never Apply where the stub ReEx adapter answers: it reports approved for any organisation with no fixture.
 public sealed class RegistrationStatusBackfillMigration(
     IServiceProvider serviceProvider,
     IOptions<RegistrationStatusBackfillOptions> options,
