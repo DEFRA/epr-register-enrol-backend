@@ -54,7 +54,8 @@ public class OpenPaymentFollowUpServiceTests
         TimeSpan age,
         bool paid = false,
         DateTime? notified = null,
-        DateTime? rejected = null
+        DateTime? rejected = null,
+        string? service = "EA"
     )
     {
         var at = _clock.GetUtcNow().UtcDateTime - age;
@@ -63,7 +64,9 @@ public class OpenPaymentFollowUpServiceTests
             PaymentId = Guid.NewGuid().ToString(),
             OrganisationId = "50030",
             Purpose = "OrsChange",
-            Regulator = new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
+            Regulator = service == "NRW"
+                ? new PaymentRegulator { Code = "NRW", Nation = "GB-WLS" }
+                : new PaymentRegulator { Code = "EA", Nation = "GB-ENG" },
             Applications =
             [
                 new PaymentApplication
@@ -86,6 +89,7 @@ public class OpenPaymentFollowUpServiceTests
             GovUkPay = new GovUkPayDetails
             {
                 PaymentId = govUkPayId,
+                Service = service,
                 Account = "test",
                 ReturnTokenHash = Guid.NewGuid().ToString(),
             },
@@ -342,5 +346,37 @@ public class OpenPaymentFollowUpServiceTests
         await service.StopAsync(Ct);
 
         Stored(payment).Paid.Should().BeTrue();
+    }
+
+    // RA-860: a service with no API key set can't be asked; the other service's payments are still followed up.
+    [Fact]
+    public async Task A_service_with_no_key_does_not_stop_the_other_services_payments_being_followed_up()
+    {
+        var welsh = Seed("govpay-nrw", TimeSpan.FromMinutes(20), service: "NRW");
+        var english = Seed("govpay-ea", TimeSpan.FromMinutes(20), service: "EA");
+        _govPay.GetThrowsIn["NRW"] = new GovPayNotConfiguredException("NRW");
+        _govPay.States["govpay-ea"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        _govPay.CheckedIn.Should().BeEquivalentTo(["NRW", "EA"]);
+        Errors.Should().ContainSingle(e => e.Message.Contains("(NRW) is not configured"));
+        Stored(english).Paid.Should().BeTrue();
+        Stored(welsh).Finished.Should().BeFalse();
+        Stored(welsh).History.Should().BeEmpty();
+    }
+
+    // RA-860: one with no service recorded isn't guessed at: it is logged as an error and left unknown.
+    [Fact]
+    public async Task A_payment_with_no_service_recorded_is_not_asked_about_and_is_logged_as_an_error()
+    {
+        var payment = Seed("govpay-old", TimeSpan.FromMinutes(20), service: null);
+        _govPay.States["govpay-old"] = ("success", null, 32800);
+
+        await Service().RunOnceAsync(Ct);
+
+        _govPay.CheckedIn.Should().BeEmpty();
+        Errors.Should().ContainSingle(e => e.Message.Contains("has no GOV.UK Pay service recorded"));
+        Stored(payment).Paid.Should().BeFalse();
     }
 }

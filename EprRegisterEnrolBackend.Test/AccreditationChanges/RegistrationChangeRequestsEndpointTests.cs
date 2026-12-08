@@ -45,7 +45,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
 
     private WebApplicationFactory<Program> Factory(
         bool expandEnabled = true,
-        bool inYearChangesEnabled = true
+        bool inYearChangesEnabled = true,
+        string currentYearOverride = "0"
     ) =>
         new EphemeralMongoTestFactory(
             fixture,
@@ -53,6 +54,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             expandEnabled ? Environments.Production : Environments.Development,
             new Dictionary<string, string?>
             {
+                [FeatureFlags.CurrentYearOverrideKey] = currentYearOverride,
                 ["AUTH_SHARED_SECRET:FRONTEND"] = FrontendSecret,
                 ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
                 ["CaseWorking:UseStub"] = "true",

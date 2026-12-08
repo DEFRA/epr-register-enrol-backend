@@ -128,7 +128,8 @@ public static class ChangeRequestStatusEndpoints
                 known,
                 push,
                 applications,
-                httpContext.RequestServices.GetRequiredService<IConfiguration>()
+                httpContext.RequestServices.GetRequiredService<IConfiguration>(),
+                httpContext.RequestServices.GetRequiredService<TimeProvider>()
             );
             try
             {
@@ -184,7 +185,8 @@ public static class ChangeRequestStatusEndpoints
         AccreditationChangeRequest known,
         Push push,
         IAccreditationApplicationPersistence applications,
-        IConfiguration configuration
+        IConfiguration configuration,
+        TimeProvider clock
     )
     {
         if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
@@ -196,6 +198,7 @@ public static class ChangeRequestStatusEndpoints
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,
             configuration,
+            clock,
             known,
             Decision(push.Request).EffectiveDate,
             session: null

@@ -296,6 +296,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         testOrganisationsConfig.Enabled,
         TestOrganisationsConfig.ReadCdpEnvironment()
     );
+    CurrentYear.EnsureNotSetInProduction(builder.Configuration, TestOrganisationsConfig.ReadCdpEnvironment());
 
     builder.Services.AddSingleton<ICaseManagementAuthNonceStore, CaseManagementAuthNonceStore>();
     builder.Services.Configure<CaseManagementAuthConfig>(config =>
@@ -466,14 +467,19 @@ static WebApplication SetupApplication(WebApplication app)
             "CASE_MANAGEMENT_API_SHARED_SECRET is not configured — outbound case working API calls will be unsigned."
         );
     var govPayCfg = app
-        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EprRegisterEnrolBackend.Payments.GovPayConfig>>()
+        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GovPayConfig>>()
         .Value;
     if (string.IsNullOrWhiteSpace(govPayCfg.FrontendBaseUrl))
         startupLogger.LogWarning(
             "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
         );
-    if (string.IsNullOrWhiteSpace(govPayCfg.ApiKey))
-        startupLogger.LogWarning("GOV_PAY__API_KEY is not configured — card payments cannot be started.");
+    // RA-860: one key per agency's GOV.UK Pay service; a service without one takes no card payments.
+    foreach (var service in PaymentRules.CardRegulatorCodes.Where(s => govPayCfg.ApiKeyFor(s) is null))
+        startupLogger.LogWarning(
+            "{Secret} is not configured — {Service} card payments are not offered and cannot be checked.",
+            GovPayConfig.ApiKeySecretName(service),
+            service
+        );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
