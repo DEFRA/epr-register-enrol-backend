@@ -132,6 +132,7 @@ public static class LegacyApplicationMapper
                     // build the per-application entries here) cannot drift, and a shared ORS keeps a separate cause
                     // for each application that holds it.
                     WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, i),
+                    StatusHistory = ToStatusHistory(i),
                 })
                 .ToList(),
         };
@@ -215,7 +216,18 @@ public static class LegacyApplicationMapper
             IsNewSite = site.IsNewSite,
             CreatedAt = site.CreatedAt,
             RemovedAt = site.RemovedAt,
+            StatusHistory = ToStatusHistory(site),
         };
+
+    /// <summary>An interim site's status history, in the order it was recorded.</summary>
+    public static List<InterimSiteStatusEntry> ToStatusHistory(InterimSiteModel site) =>
+        site
+            .StatusHistory.Select(change => new InterimSiteStatusEntry
+            {
+                Status = change.Status,
+                RecordedAt = change.RecordedAt,
+            })
+            .ToList();
 
     /// <summary>An uploaded file, with its enums stored as strings.</summary>
     public static ApplicationFile ToFile(AccreditationApplicationFile file) =>

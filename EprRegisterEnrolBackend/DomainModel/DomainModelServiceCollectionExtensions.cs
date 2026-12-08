@@ -171,6 +171,9 @@ public static class DomainModelServiceCollectionExtensions
         // RA-706: backfill application.createdAt from legacy documents
         services.AddSingleton<ApplicationCreatedAtBackfill>();
         services.AddHostedService<ApplicationCreatedAtBackfillService>();
+        // RA-868: backfill interim sites' status history from legacy documents
+        services.AddSingleton<InterimSiteStatusHistoryBackfill>();
+        services.AddHostedService<InterimSiteStatusHistoryBackfillService>();
     }
 
     // Phase 4: the projection the reads will switch to, and the report comparing it with the legacy documents.

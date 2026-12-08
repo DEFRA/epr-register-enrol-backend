@@ -229,6 +229,11 @@ public static class ApplicationProjection
             RemovedAt = fields["removedAt"] is BsonDateTime removedAt
                 ? removedAt.ToUniversalTime()
                 : null,
+            StatusHistory = entry.StatusHistory.ConvertAll(change => new InterimSiteStatusChange
+            {
+                Status = change.Status,
+                RecordedAt = change.RecordedAt,
+            }),
         };
     }
 

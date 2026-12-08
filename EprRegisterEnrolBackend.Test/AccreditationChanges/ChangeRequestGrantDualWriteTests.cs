@@ -1350,15 +1350,8 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
         Assert.Null(entry.ValidFrom);
-        // RA-781: the model does not hold an interim site's status history yet, so a withdrawal followed by a restore
-        // is reported as that known gap, and nothing else differs.
-        Assert.Equal(
-            [
-                "overseasSites.sites[].interimSite.statusHistory",
-                "overseasSites.sites[].interimSites[].statusHistory",
-            ],
-            (await ReconciliationDifferencesAsync()).Keys.Order()
-        );
+        // RA-868: the model holds each interim site's status history, so a withdrawal followed by a restore matches.
+        Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
     // --- switchable stand-ins -------------------------------------------------------------------------------------
