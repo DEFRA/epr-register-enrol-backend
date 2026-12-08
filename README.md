@@ -173,7 +173,7 @@ for why.
 | `CaseWorking__Url` | No | `http://localhost:8085` | Base URL of `epr-register-enrol-management-be` |
 | `CaseWorking__UseStub` | No | `false` (Development) | When `true`, submissions to management-be are stubbed instead of sent |
 | `FeatureFlags__InYearChangesEnabled` | No | `false` | Maps the in-year changes routes (registration status and change requests); off, they 404. Flip together with the frontend's `IN_YEAR_CHANGES_ENABLED`. Outside Development the service refuses to start with it `true` unless `DomainModel__DualWrite` is `true` too: the routes read the domain model, which on CDP only dual-write fills. A registration only shows once dual-write has written it or `DomainModel__MigrateEnabled` has migrated it. Submitting a change request sends it to management-be at `CaseWorking__Url`, which creates one work item per site (RA-739), so deploy a management-be that registers the in-year change work-item types **before** switching this on: an older one rejects unknown types. If management-be isn't running, submitting reopens the request and returns 503; locally, set `CaseWorking__UseStub` `true` to submit without it. That stubs every call to management-be, application submissions included, and outside Development it fails the readiness check |
-| `FeatureFlags__InYearChanges2027FallbackEnabled` | No | `false` | TEMPORARY (RA-858), for testing in-year changes: never `true` in prod, and delete it in January 2027, when it stops doing anything. Set it wherever the frontend's `IN_YEAR_CHANGES_2027_FALLBACK_ENABLED` is `true`. Test environments have no 2026 accreditations, so during 2026 the /manage pages show the Approved 2027 one, and a granted new registered ORS (RA-659) is then added to that one in legacy too, when the registration has no Approved 2026 one |
+| `FeatureFlags__CurrentYearOverride` | No | `0` | For testing only: never set in prod (the service refuses to start). A year, e.g. `2027`, to treat as the current accreditation year: for the registration-only in-year changes view's year, a new in-year change request's year and the accreditation a granted new or updated registered ORS is added to in legacy. Set it wherever the frontend's `CURRENT_YEAR_OVERRIDE` is set, to the same year, so a test environment with only next year's data can test in-year changes and re-accreditation. Dates still follow the real clock. Ignored once the real year reaches it |
 | `CASE_MANAGEMENT_API_SHARED_SECRET` | **Yes** | _(blank)_ | HMAC secret this service signs its outbound calls to management-be with — must match management-be's `AUTH_SHARED_SECRET__BACKEND` exactly |
 | `CaseManagementAuth__ExpectedClientId` | No | `epr-register-enrol-management-be` | Expected `x-cdp-client-id` on inbound calls from management-be |
 | `AUTH_SHARED_SECRET__MANAGEMENT_BE` | **Yes** | _(blank)_ | Verifies inbound calls from management-be — must match management-be's `OPERATOR_BACKEND_SHARED_SECRET` exactly |
@@ -463,6 +463,18 @@ interim sites' proposers) on `/overseas-sites`; and `reExOrganisationId` on `/or
 repeatable (OR), combine with `q` and each other (AND), and match current versions only. An id nothing
 links to is an empty page. A malformed value is `400 invalid_<name>` (for example
 `invalid_registration_id`), and every refused filter value is logged at Warning with only its length.
+
+The migration's conflicts (RA-823) are one more record type: `GET
+/admin/operator-journey/migration-conflicts` searches `migrationConflicts`, every conflict when there
+is no `q` or `kind`, most recently recorded first. `q` is an ID matched whole, never in part: the
+conflict's `id`, `reExRegistrationId`, `registrationId`, `applicationId` (an application the conflict
+lists or kept the values of) or `orsId`. `reExRegistrationId` and `orsId` match case included; the
+three ObjectIds match 24 hex characters in either case. `kind` is repeatable (OR), with the `MigrationConflictKind`
+names; any other value is `400 invalid_kind`. Each row is the conflict's kind, its ids, ORS id and site
+number, the number of applications concerned (those listed plus the one kept, each once) and when it
+was recorded. A ReEx registration id is sent as stored, which is blank when the Legacy application held
+none. Conflicts are not versioned: `/{id}` reads one as stored, and `/{id}/versions` is `404
+not_versioned`.
 
 The Operator journey record page (RA-754) adds two reads under each record type. For the four
 versioned types, `GET /admin/operator-journey/{type}/{entityId}/versions` lists every version of a

@@ -13,9 +13,15 @@ public class MigrationConflict
     [BsonId]
     public ObjectId Id { get; set; }
 
+    // Required when read back, as RecordedAt and ReExRegistrationId are: every writer sets them, and a document
+    // without one fails to load rather than read as the first kind or the year 1 (RA-823's admin search reads them).
+    // Only a whole conflict is checked: the migration's own reads (MigrationConflictPersistence's ExistsAsync and
+    // KindsForApplicationAsync) never load one, so an older conflict missing one of these never stops them.
     [BsonRepresentation(BsonType.String)]
+    [BsonRequired]
     public required MigrationConflictKind Kind { get; set; }
 
+    [BsonRequired]
     public required string ReExRegistrationId { get; set; }
 
     /// <summary>The Registration's <c>entityId</c>, when the migration got that far.</summary>
@@ -30,6 +36,7 @@ public class MigrationConflict
     /// <summary>The applications concerned; for a details conflict, the ones whose values were not kept.</summary>
     public List<ObjectId> ApplicationIds { get; set; } = [];
 
+    [BsonRequired]
     public DateTime RecordedAt { get; set; }
 }
 

@@ -79,6 +79,7 @@ internal static class ChangeRequestRegisteredUpdateGrant
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,
             services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<TimeProvider>(),
             changeRequest,
             decision.EffectiveDate,
             session
