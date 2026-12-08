@@ -1,5 +1,4 @@
 using System.Net;
-using EprRegisterEnrolBackend.ReEx;
 using FluentAssertions;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Adapters;
