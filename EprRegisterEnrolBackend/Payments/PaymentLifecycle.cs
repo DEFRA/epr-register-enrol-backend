@@ -44,7 +44,7 @@ public sealed class PaymentLifecycle(
         GovPayResponse response;
         try
         {
-            response = await govPay.GetPaymentAsync(service, payment.GovUkPay!.PaymentId!, ct);
+            response = await govPay.GetPaymentAsync(service, payment.GovUkPay.PaymentId!, ct);
         }
         // RA-860: a service with no API key set can't be asked; the other service's payments still are.
         catch (GovPayNotConfiguredException ex)

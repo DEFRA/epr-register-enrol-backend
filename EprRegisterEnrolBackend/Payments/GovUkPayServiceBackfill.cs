@@ -79,11 +79,12 @@ public class GovUkPayServiceBackfill(
         if (!settings.Apply)
         {
             var found = await collection.CountDocumentsAsync(noService, cancellationToken: ct);
-            logger.LogInformation(
-                "RA-860 GOV.UK Pay service backfill (dry run): {Count} card payments would get service {Service}",
-                found,
-                ServiceBeforeRa860
-            );
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(
+                    "RA-860 GOV.UK Pay service backfill (dry run): {Count} card payments would get service {Service}",
+                    found,
+                    ServiceBeforeRa860
+                );
             return new Outcome(RunResult.DryRun, found);
         }
 
@@ -92,11 +93,12 @@ public class GovUkPayServiceBackfill(
             Builders<BsonDocument>.Update.Set("govUkPay.service", ServiceBeforeRa860).Inc("version", 1L),
             cancellationToken: ct
         );
-        logger.LogInformation(
-            "RA-860 GOV.UK Pay service backfill: {Count} card payments now have service {Service}",
-            result.ModifiedCount,
-            ServiceBeforeRa860
-        );
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation(
+                "RA-860 GOV.UK Pay service backfill: {Count} card payments now have service {Service}",
+                result.ModifiedCount,
+                ServiceBeforeRa860
+            );
         return new Outcome(RunResult.Applied, result.ModifiedCount);
     }
 }
