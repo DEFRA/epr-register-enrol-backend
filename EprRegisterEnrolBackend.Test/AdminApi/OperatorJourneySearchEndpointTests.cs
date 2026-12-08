@@ -158,11 +158,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}"))
             .Should().Equal(_world.IdsOf("AnnualChargeApplication,OrsChangeApplication,ApplicationA"));
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationB}"))
-            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
+            .Should().Equal(_world.IdsOf("NewRegistrationApplication,TonnageChangeApplication"));
         (await Ids($"{Base}/applications?reExOrganisationId=reex-org-b"))
-            .Should().Equal(_world.IdsOf("TonnageChangeApplication,DraftApplicationB"));
-        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-c"))
-            .Should().Equal(_world.IdsOf("NewRegistrationApplication"));
+            .Should().Equal(_world.IdsOf("NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB"));
+        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-c")).Should().BeEmpty();
         (await Ids($"{Base}/applications?caseManagementWorkItemId={World.TonnageChangeWorkItem}"))
             .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}&applicationType=OrsChange"))
@@ -194,14 +193,14 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     [Theory]
     // Alone: the applications with no registration, and for nation also the one whose registration holds none.
-    [InlineData("material=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
-    [InlineData("nation=NotKnown", "NoNation,NewRegistrationApplication,DraftApplicationB")]
-    [InlineData("material=NotKnown&material=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
+    [InlineData("material=NotKnown", "DraftApplicationB")]
+    [InlineData("nation=NotKnown", "NoNation,DraftApplicationB")]
+    [InlineData("material=NotKnown&material=NotKnown", "DraftApplicationB")]
     // With real values: either (RA-753 AC07).
-    [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,NewRegistrationApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
+    [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
     [InlineData("nation=Scotland&nation=NotKnown", "NoNation,NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB")]
     // Both filters: both must hold, as for any two filters.
-    [InlineData("material=NotKnown&nation=NotKnown", "NewRegistrationApplication,DraftApplicationB")]
+    [InlineData("material=NotKnown&nation=NotKnown", "DraftApplicationB")]
     [InlineData("material=Paper&nation=NotKnown", "NoNation")]
     // Real values alone still match only through a registration that holds one.
     [InlineData("material=Paper", "NoNation")]
@@ -224,7 +223,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
         var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
         var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
-        var unlinked = _world.IdsOf("NewRegistrationApplication,DraftApplicationB");
+        var unlinked = _world.IdsOf("DraftApplicationB");
 
         (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
         (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked).And.NotContain(noNation);
@@ -410,7 +409,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Theory]
     [InlineData("OrsChangeApplication", "OrsChange", "AP27OC500112ABPL", "Submitted", "RegistrationA", 9)]
     [InlineData("TonnageChangeApplication", "TonnageChange", "AP27TC500390ABGL", "Queried", "RegistrationB", 10)]
-    [InlineData("NewRegistrationApplication", "NewRegistration", null, "Saved", null, 11)]
+    [InlineData("NewRegistrationApplication", "NewRegistration", null, "Saved", "RegistrationB", 11)]
     [InlineData("AnnualChargeApplication", "AnnualCharge", "AP27AC500112ABPL", "Approved", "RegistrationA", 12)]
     public async Task AnApplicationRowOfAnotherType_HasItsTypeReferenceStatusOrganisationAndLastChange_AndNoAccreditationNumberOrYear(
         string application,
@@ -439,12 +438,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             item.GetProperty("registrationId").GetString().Should().Be(_world.IdsOf(registration)[0]);
         switch (type)
         {
-            case "TonnageChange":
+            case "TonnageChange" or "NewRegistration":
                 AssertOrganisation(item, _world.OrganisationB, "Delta Green Recycling", 500390);
-                break;
-            case "NewRegistration":
-                item.GetProperty("organisation").GetProperty("id").GetString().Should().Be(_world.OrganisationC.ToString());
-                item.GetProperty("organisation").GetProperty("name").GetString().Should().Be("Empty Holdings (UK) Ltd.");
                 break;
             default:
                 AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
@@ -544,9 +539,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("q=AP27TC500390ABGL", "TonnageChangeApplication")]
     [InlineData("q=A27ER5001120018PL", "ApplicationA")]
     [InlineData("q=R25ER5001120018PL", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
-    [InlineData("q=R25SR5003900021GL", "TonnageChangeApplication")]
+    [InlineData("q=R25SR5003900021GL", "NewRegistrationApplication,TonnageChangeApplication")]
     [InlineData("q=500112", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
-    [InlineData("q=500390", "TonnageChangeApplication,DraftApplicationB")]
+    [InlineData("q=500390", "NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB")]
     [InlineData("q=500112&applicationType=OrsChange&applicationType=AnnualCharge", "AnnualChargeApplication,OrsChangeApplication")]
     [InlineData("q=500112&applicationType=Accreditation", "ApplicationA")]
     [InlineData("q=500390&applicationType=OrsChange", "")]
@@ -586,7 +581,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     [Theory]
     [InlineData("accreditations", 1)]
-    [InlineData("applications", 2)]
+    [InlineData("applications", 3)]
     [InlineData("registrations", 1)]
     [InlineData("organisations", 1)]
     [InlineData("overseas-sites", 1)]
@@ -662,9 +657,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("applications?status=Approved", 1)]
     [InlineData("applications?applicationType=Accreditation&year=2027", 1)]
     [InlineData("applications?material=Plastic", 3)]
-    [InlineData("applications?material=Glass", 1)]
+    [InlineData("applications?material=Glass", 2)]
     [InlineData("applications?material=Glass&applicationType=Accreditation", 0)]
-    [InlineData("applications?nation=England&nation=Scotland", 4)]
+    [InlineData("applications?nation=England&nation=Scotland", 5)]
     [InlineData("applications?nation=Scotland&applicationType=TonnageChange", 1)]
     [InlineData("registrations?status=Created", 1)]
     [InlineData("registrations?material=Glass&material=Plastic", 2)]
@@ -1117,7 +1112,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Typed(TonnageChangeApplication, RegistrationB, "reex-org-b", "AP27TC500390ABGL", ApplicationStatus.Queried, T0.AddHours(10),
                         new TonnageChangeDetails { TargetAccreditationId = AccreditationB, FromBand = TonnageBand.Over10000, ToBand = TonnageBand.UpTo5000 },
                         TonnageChangeWorkItem),
-                    Typed(NewRegistrationApplication, null, "reex-org-c", null, ApplicationStatus.Saved, T0.AddHours(11), new NewRegistrationDetails()),
+                    Typed(NewRegistrationApplication, RegistrationB, "reex-org-b", null, ApplicationStatus.Saved, T0.AddHours(11), new NewRegistrationDetails()),
                     Typed(AnnualChargeApplication, RegistrationA, "reex-org-a", "AP27AC500112ABPL", ApplicationStatus.Approved, T0.AddHours(12),
                         new AnnualChargeDetails { ChargeYear = 2027 }),
                 ]);
