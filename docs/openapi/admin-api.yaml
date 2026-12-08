@@ -351,12 +351,12 @@ paths:
         when it is exactly the application's `id`. The
         organisation is the one the application names (`reExOrganisationId`), so an application
         with no registration yet is still found by it. `material` and `nation` are the linked
-        registration's. Each also takes `NotKnown`, so no application is left out by either (RA-824
-        AC03, agreed with the product owner): it finds the applications with no registration yet
-        (`registrationId` null, as until the registration is migrated and linked) and, for `nation`,
-        those whose registration holds no nation. An application naming a registration with no
-        current version is broken stored data: `NotKnown` takes it too, so the search fails with
-        `500` `invalid_stored_record` rather than leave it out.
+        registration's, so each also includes every application it cannot check, and none is left out
+        by either (RA-824 AC03): those with no registration yet (`registrationId` null, as until the
+        registration is migrated and linked) and, for `nation`, those whose registration holds no
+        nation. An application naming a registration with no current version is broken stored data:
+        it is included too, so the search fails with `500` `invalid_stored_record` rather than leave
+        it out.
         `registrationId`, `reExOrganisationId` and `caseManagementWorkItemId` match the
         application's stored links exactly (RA-755), for every type.
 
@@ -1328,20 +1328,20 @@ components:
       name: material
       in: query
       description: |
-        Only applications whose registration is for one of these materials, or, with `NotKnown`, that have
-        no registration to take a material from (`registrationId` null, or naming no current registration,
+        The applications whose registration is for one of these materials, and every application with no
+        registration to take a material from (`registrationId` null, or naming no current registration,
         which fails the search as above). Repeat the parameter for more than one; the values combine with OR. Invalid
         (`invalid_material`) for a value not in the list.
       style: form
       explode: true
       schema:
         type: array
-        items: { type: string, enum: [Steel, Wood, Aluminium, Fibre, Glass, Paper, Plastic, NotKnown] }
+        items: { type: string, enum: [Steel, Wood, Aluminium, Fibre, Glass, Paper, Plastic] }
     ApplicationNationFilter:
       name: nation
       in: query
       description: |
-        Only applications whose registration is in one of these nations, or, with `NotKnown`, that have no
+        The applications whose registration is in one of these nations, and every application with no
         registration (`registrationId` null, or naming no current registration, which fails the search as
         above) or whose registration holds no nation. Repeat the parameter for more than one; the values combine with OR.
         Invalid (`invalid_nation`) for a value not in the list.
@@ -1349,7 +1349,7 @@ components:
       explode: true
       schema:
         type: array
-        items: { type: string, enum: [England, Scotland, Wales, NorthernIreland, NotKnown] }
+        items: { type: string, enum: [England, Scotland, Wales, NorthernIreland] }
     OrganisationNationFilter:
       name: nation
       in: query
