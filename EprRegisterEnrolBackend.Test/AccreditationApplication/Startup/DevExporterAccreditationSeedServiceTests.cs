@@ -413,6 +413,22 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         Ors(seeded, "003").InterimSites.Should().BeEmpty();
     }
 
+    // RA-667 po9.16: org 50025's registered ORS 005 (Vienna) has an interim site, so adding a registered ORS with one
+    // (RA-492) can be tried locally. Its id and number follow the org's others.
+    [Fact]
+    public async Task SeedAsync_InYearUpdateExportersRegisteredViennaHasAnInterimSite()
+    {
+        var seeded = await SeedOnce(organisationId: "50025");
+        var sites = seeded.OverseasSites!.Sites;
+
+        sites.Where(s => !s.Selected && s.InterimSites.Count > 0).Select(s => s.SiteId).Should().Equal(902505);
+        var vienna = sites.Single(s => s.SiteId == 902505);
+        vienna.InterimSites.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { SiteId = 902514, SiteNumber = "003", SiteName = "Graz Transfer Hub", Country = "Austria", RemovedAt = (DateTime?)null });
+        vienna.InterimSite!.SiteId.Should().Be(902514);
+        sites.SelectMany(s => s.InterimSites).Select(i => i.SiteNumber).Should().OnlyHaveUniqueItems();
+    }
+
     // The overseas-sites page must hide a registered-only ORS's interim sites, so the seed gives it one.
     [Fact]
     public async Task SeedAsync_RegisteredOnlyOrsHasAnInterimSite()

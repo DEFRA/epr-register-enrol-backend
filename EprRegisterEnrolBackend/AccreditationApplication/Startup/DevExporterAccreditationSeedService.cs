@@ -614,8 +614,9 @@ public class DevExporterAccreditationSeedService(
         };
 
     // Org 50025: three accredited ORSs with every field, whose details an operator changes in year (902501 has
-    // two interim sites to change, remove and add to), and two registered ones, complete, to add in the same request.
-    // All EU and OECD, so adding one needs no BES evidence. Site ids 9025xx, interim sites 90251x.
+    // two interim sites to change, remove and add to), and two registered ones, complete, to add in the same request
+    // (RA-667: 902505 with an interim site, whose add manages it as RA-492 does). All EU and OECD, so adding one needs
+    // no BES evidence. Site ids 9025xx, interim sites 90251x; 902513 is left to the specs that give 902504 one.
     internal static List<OverseasSiteModel> InYearUpdateOverseasSites(int year)
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
@@ -665,7 +666,15 @@ public class DevExporterAccreditationSeedService(
                 conditionsOfExport: true
             ),
             InYearChangeOrs(
-                Ors(902505, "005", "Vienna Recycling GmbH", "902505 Harbour Estate", "Austria", null, []),
+                Ors(
+                    902505,
+                    "005",
+                    "Vienna Recycling GmbH",
+                    "902505 Harbour Estate",
+                    "Austria",
+                    null,
+                    [InterimSite(902514, "003", "Graz Transfer Hub", "Austria")]
+                ),
                 isEu: true,
                 isOecd: true,
                 coordinates: "48.2082, 16.3738",

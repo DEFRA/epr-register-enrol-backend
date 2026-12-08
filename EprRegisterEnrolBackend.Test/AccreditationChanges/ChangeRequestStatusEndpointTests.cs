@@ -821,7 +821,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
     // ---------------------------------------------------------------- ORS update (RA-782)
 
     // Org 50025: ORS 902501 (001, Gdansk) is accredited with interim sites 902511 (001) and 902512 (002); 902504 is
-    // registered only.
+    // registered only, and so is 902505, with interim site 902514 (003).
     private const int GdanskSiteId = 902501;
     private static readonly string UpdateOrg = DevExporterOrg.InYearUpdate.OrganisationId;
     private static readonly string UpdateAppId = DevExporterAccreditationSeedService
@@ -993,8 +993,8 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         removed.StatusHistory[^1].RecordedAt.Should().Be(approvedFrom);
         // A new SiteId after every site and interim site the application holds, and the registration's next number.
         var added = site.InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard").Subject;
-        added.SiteId.Should().Be(902513);
-        added.SiteNumber.Should().Be("003");
+        added.SiteId.Should().Be(902515);
+        added.SiteNumber.Should().Be("004");
         added.IsNewSite.Should().BeTrue();
         added.CreatedAt.Should().Be(approvedFrom);
         added.StatusHistory.Should().ContainSingle(h => h.Status == "approved" && h.RecordedAt == approvedFrom);
@@ -1003,7 +1003,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         Item()
             .InterimSiteChanges.Single(c => c.Action == InterimSiteChangeAction.Add)
             .InterimSiteId.Should()
-            .Be(902513);
+            .Be(902515);
     }
 
     // The interim site a change was for has been withdrawn since: nothing to change, and a retry would fail the same
@@ -1302,16 +1302,16 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             stored
                 .OverseasSites!.Sites.Single(s => s.SiteId == 902504)
                 .InterimSites.Add(
-                    SiteIdAllocation.BuildInterimSite(902598, "003", NewInterim("Claimed elsewhere"), Watermark)
+                    SiteIdAllocation.BuildInterimSite(902598, "004", NewInterim("Claimed elsewhere"), Watermark)
                 );
 
         var response = await PushUpdateApproved();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var added = UpdateSite().InterimSites.Should().ContainSingle(i => i.SiteName == "Sopot Yard").Subject;
-        added.SiteNumber.Should().Be("004");
+        added.SiteNumber.Should().Be("005");
         added.SiteId.Should().Be(902599);
-        UpdateSite(902504).InterimSites.Should().ContainSingle(i => i.SiteNumber == "003");
+        UpdateSite(902504).InterimSites.Should().ContainSingle(i => i.SiteNumber == "004");
         Item().InterimSiteChanges.Single().InterimSiteId.Should().Be(added.SiteId);
     }
 
