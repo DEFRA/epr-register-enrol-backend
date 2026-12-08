@@ -466,6 +466,67 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         (await Json(refused)).GetProperty("errors").TryGetProperty(field, out _).Should().BeTrue();
     }
 
+    // RA-667 (po9.9): RA-492's Basel codes and rejected loads are an add's answers, locked on an update as the ORS's
+    // other accreditation answers are, rather than ignored.
+    [Fact]
+    public async Task Changed_basel_codes_and_rejected_loads_are_refused()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = ("B3011", null, null);
+        ors.RepatriatedLoads = "Returned to the UK.";
+        await StartUpdate(902501);
+
+        var refused = await Patch(
+            902501,
+            new { baselCodes = new[] { "B3020" }, rejectedLoadsArrangements = "Sent to landfill." }
+        );
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var errors = (await Json(refused)).GetProperty("errors");
+        errors.TryGetProperty("baselCodes", out _).Should().BeTrue();
+        errors.TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Basel_codes_and_rejected_loads_sent_back_unchanged_are_accepted()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = ("B3011", "B3020", null);
+        ors.RepatriatedLoads = "Returned to the UK.";
+        await StartUpdate(902501);
+
+        var response = await Patch(
+            902501,
+            new
+            {
+                baselCodes = new[] { "B3020", " B3011 " },
+                rejectedLoadsArrangements = " Returned to the UK. ",
+                siteName = "Gdansk",
+            }
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Basel_codes_and_rejected_loads_are_refused_for_an_ors_without_them()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
+        ors.RepatriatedLoads = null;
+        await StartUpdate(902501);
+
+        var refused = await Patch(
+            902501,
+            new { baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned to the UK." }
+        );
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var errors = (await Json(refused)).GetProperty("errors");
+        errors.TryGetProperty("baselCodes", out _).Should().BeTrue();
+        errors.TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
+    }
+
     [Fact]
     public async Task Changed_recycling_operations_are_refused()
     {

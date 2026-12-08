@@ -50,6 +50,8 @@ public static class UpdateOverseasSiteRules
         ChangeRequestRules.Coordinates,
         ChangeRequestRules.OperationCodes,
         ChangeRequestRules.ConditionsOfExport,
+        ChangeRequestRules.BaselCodes,
+        ChangeRequestRules.RejectedLoadsArrangements,
     ];
 
     // RA-682's AC02 locks the ORS's own fields; locking an interim site's as well is still to be confirmed with product.
@@ -90,8 +92,8 @@ public static class UpdateOverseasSiteRules
             .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray());
 
     /// <summary>
-    /// RA-682 AC02: the locked fields an update's PATCH would change on the approved ORS, as validation errors.
-    /// Basel codes and BES aren't in the body at all, so they can't be changed either.
+    /// RA-682 AC02: the locked fields an update's PATCH would change on the approved ORS, as validation errors. RA-667:
+    /// Basel codes and rejected loads, which the body takes for an add, are locked too. BES isn't in the body at all.
     /// </summary>
     public static Dictionary<string, string[]> ChangedLockedOrsFields(
         OverseasSiteModel site,
@@ -116,6 +118,19 @@ public static class UpdateOverseasSiteRules
         Locked(
             ChangeRequestRules.ConditionsOfExport,
             body.ConditionsOfExport is { } conditions && conditions != site.ConditionsOfExport
+        );
+        Locked(
+            ChangeRequestRules.BaselCodes,
+            body.BaselCodes is not null
+                && !SameCodes(
+                    body.BaselCodes.Select(c => c.Trim().ToUpperInvariant()),
+                    ChangeRequestRules.HeldBaselCodes(site).Select(c => c.Trim().ToUpperInvariant())
+                )
+        );
+        Locked(
+            ChangeRequestRules.RejectedLoadsArrangements,
+            body.RejectedLoadsArrangements is not null
+                && !SameText(body.RejectedLoadsArrangements, site.RepatriatedLoads)
         );
         return changed;
     }
