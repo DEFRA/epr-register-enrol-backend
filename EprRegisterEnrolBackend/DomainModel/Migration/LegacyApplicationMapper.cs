@@ -33,6 +33,7 @@ public static class LegacyApplicationMapper
             PaymentReference = legacy.PaymentReference,
             CaseManagementWorkItemId = legacy.CaseManagementWorkItemId,
             CaseManagementStatusUpdatedAt = legacy.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = legacy.AccreditedFrom,
             WithdrawalReason = legacy.WithdrawalReason,
             DateSent = legacy.DateSent,
             DateLastEdited = legacy.DateLastEdited,

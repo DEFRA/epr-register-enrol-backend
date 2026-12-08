@@ -61,6 +61,7 @@ public static class ApplicationProjection
             WithdrawalReason = application.WithdrawalReason,
             DateSent = application.DateSent,
             CaseManagementStatusUpdatedAt = application.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = application.AccreditedFrom,
             DateLastEdited = application.DateLastEdited,
             Prns = ToPrns(details.Prns),
             BusinessPlan = Convert<AccreditationApplicationBusinessPlan>(details.BusinessPlan)!,

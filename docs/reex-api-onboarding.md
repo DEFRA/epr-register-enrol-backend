@@ -190,7 +190,10 @@ A site on a registration also has `siteId`, `siteName`, `formattedAddress`, `add
 - `effectiveFromDate` is the first day a status applies, and `effectiveToDate` the last. Both are UK
   calendar dates (`yyyy-MM-dd`, Europe/London). `effectiveFromDate` is the later of 1 January of the
   accreditation year and the UK date the change was recorded, so a status recorded before the year
-  starts with the year, and one recorded during the year starts on the day it was recorded. It may be
+  starts with the year, and one recorded during the year starts on the day it was recorded. The
+  exception is an accreditation the regulator approved with a valid from date: its `approved` entry
+  starts on that date (never before 1 January of the year), which can be earlier than `recordedAt`, and
+  no later entry starts before it. It may be
   in the future. `effectiveToDate` is the day before the next entry's `effectiveFromDate`, and is
   `null` on the latest entry. Where two entries have the same `effectiveFromDate`, the one with the
   later `recordedAt` takes precedence, and the earlier one ends on that same date

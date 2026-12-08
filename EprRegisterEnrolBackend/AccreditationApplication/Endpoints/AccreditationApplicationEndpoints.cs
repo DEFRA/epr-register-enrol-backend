@@ -4270,7 +4270,8 @@ public static class AccreditationApplicationEndpoints
         ApplicationStatus? mappedStatus,
         Guid workItemId,
         string toStateId,
-        string? correlationId
+        string? correlationId,
+        DateOnly? effectiveDate
     )
     {
         if (mappedStatus is null || RejectIfTerminal(application) is null)
@@ -4278,6 +4279,30 @@ public static class AccreditationApplicationEndpoints
 
         if (mappedStatus == application.ApplicationStatus)
         {
+            // RA-854: Case Management can correct the date until its confirm contact commits, which may be after
+            // the grant landed here, so a repeated approval naming another date is refused, as for a change request.
+            if (
+                mappedStatus == ApplicationStatus.Approved
+                && application.AccreditedFrom is { } accreditedFrom
+                && effectiveDate is { } sent
+                && sent != accreditedFrom
+            )
+            {
+                logger.LogWarning(
+                    "StatusChangedFromCaseManagement: application already Approved from {AccreditedFrom} and cannot take effectiveDate={EffectiveDate} for workItemId={WorkItemId} applicationId={ApplicationId} correlationId={CorrelationId}",
+                    accreditedFrom,
+                    sent,
+                    workItemId,
+                    application.Id,
+                    correlationId ?? "(absent)"
+                );
+                return Results.Conflict(
+                    FormattableString.Invariant(
+                        $"The application is already Approved from {accreditedFrom:yyyy-MM-dd} and cannot take a different effectiveDate."
+                    )
+                );
+            }
+
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
@@ -4451,7 +4476,8 @@ public static class AccreditationApplicationEndpoints
             mappedStatus,
             workItemId,
             request.ToStateId,
-            correlationId
+            correlationId,
+            request.EffectiveDate
         );
         if (terminalResult is not null)
             return (terminalResult, false);
@@ -4488,6 +4514,9 @@ public static class AccreditationApplicationEndpoints
 
         if (mappedStatus is { } newStatus)
             application.ApplicationStatus = newStatus;
+
+        if (mappedStatus == ApplicationStatus.Approved)
+            application.AccreditedFrom = request.EffectiveDate;
 
         application.CaseManagementStatusUpdatedAt = request.OccurredAt;
         application.DateLastEdited = DateTime.UtcNow;
