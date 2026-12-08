@@ -128,7 +128,7 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         var sites = view.GetProperty("sites").EnumerateArray().ToList();
         sites.Select(s => s.GetProperty("accreditationStatus").GetString())
             .Should()
-            .Equal("Accredited", "Registered", "Registered", "Registered", "Registered");
+            .Equal("Approved", "Registered", "Registered", "Registered", "Registered");
         Strings(SiteIn(view, 901911).GetProperty("lockedFields")).Should().Equal("country");
         Strings(SiteIn(view, 901910).GetProperty("lockedFields"))
             .Should()

@@ -354,13 +354,13 @@ public static class AccreditationChangeEndpoints
         var status = site is null ? null : ChangeRequestRules.AccreditationStatus(site);
         if (status is null)
             return Results.NotFound();
-        var accredited = status == SiteAccreditationStatus.Accredited;
+        var approved = status == SiteAccreditationStatus.Approved;
         var needsApproved = isUpdate || isWithdrawal;
-        if (!needsApproved && accredited)
+        if (!needsApproved && approved)
             return Results.Conflict("This overseas site is already approved.");
-        if (isUpdate && !accredited)
+        if (isUpdate && !approved)
             return Results.Conflict("Only an approved overseas site's details can be changed.");
-        if (isWithdrawal && !accredited)
+        if (isWithdrawal && !approved)
             return Results.Conflict("Only an approved overseas site can be withdrawn.");
         return null;
     }

@@ -466,9 +466,9 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             )
             .Should()
             .Equal(
-                ("001", "Accredited", "Submitted"),
-                ("002", "Accredited", "Submitted"),
-                ("003", "Accredited", "Submitted"),
+                ("001", "Approved", "Submitted"),
+                ("002", "Approved", "Submitted"),
+                ("003", "Approved", "Submitted"),
                 ("004", "Registered", "InProgress")
             );
         view.GetProperty("pendingOrsIds").EnumerateArray().Select(e => e.GetString())

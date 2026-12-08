@@ -660,7 +660,8 @@ public static class ChangeItemStatusExtensions
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum SiteAccreditationStatus
 {
-    Accredited,
+    // RA-667: a selected ORS is Approved, an unselected one Registered; never "Accredited".
+    Approved,
     Registered,
 }
 

@@ -59,8 +59,8 @@ public class ChangeRequestRulesTests
     // RA-425's partition: selected is Accredited whether or not it was a new site; an unselected
     // site added on a reaccreditation application and never registered is neither.
     [Theory]
-    [InlineData(true, false, SiteAccreditationStatus.Accredited)]
-    [InlineData(true, true, SiteAccreditationStatus.Accredited)]
+    [InlineData(true, false, SiteAccreditationStatus.Approved)]
+    [InlineData(true, true, SiteAccreditationStatus.Approved)]
     [InlineData(false, false, SiteAccreditationStatus.Registered)]
     [InlineData(false, true, null)]
     public void AccreditationStatus_FollowsRa425sPartition(
@@ -82,7 +82,7 @@ public class ChangeRequestRulesTests
     [InlineData(false, null, null)]
     [InlineData(false, "", null)]
     [InlineData(false, " ", null)]
-    [InlineData(true, null, SiteAccreditationStatus.Accredited)]
+    [InlineData(true, null, SiteAccreditationStatus.Approved)]
     public void AccreditationStatus_SiteWithoutAnOrsId_IsOnlyEverAccredited(
         bool selected,
         string? orsId,

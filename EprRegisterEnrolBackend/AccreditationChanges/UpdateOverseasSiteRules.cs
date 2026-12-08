@@ -26,7 +26,7 @@ public static class UpdateOverseasSiteRules
     /// </summary>
     public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
     {
-        if (site is null || ChangeRequestRules.AccreditationStatus(site) != SiteAccreditationStatus.Accredited)
+        if (site is null || ChangeRequestRules.AccreditationStatus(site) != SiteAccreditationStatus.Approved)
             return [ChangeRequestRules.Site];
         if (!HasChanges(requestSite))
             return [ChangeRequestRules.Changes];

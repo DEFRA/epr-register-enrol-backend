@@ -520,7 +520,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             .GetProperty("sites")
             .EnumerateArray()
             .Single(s => s.GetProperty("siteId").GetInt32() == SiteId);
-        site.GetProperty("accreditationStatus").GetString().Should().Be("Accredited");
+        site.GetProperty("accreditationStatus").GetString().Should().Be("Approved");
         site.GetProperty("pendingRequestId").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
         view.GetProperty("pendingOrsIds").EnumerateArray().Select(e => e.GetString()).Should().NotContain("005");
         var item = view
