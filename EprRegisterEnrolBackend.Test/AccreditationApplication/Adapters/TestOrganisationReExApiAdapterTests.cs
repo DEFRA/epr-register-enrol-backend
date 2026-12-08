@@ -48,7 +48,7 @@ public class TestOrganisationReExApiAdapterTests
         result.Should().BeSameAs(expected);
         await Other(toStub)
             .DidNotReceiveWithAnyArgs()
-            .GetRawRegistrationStatusAsync(default!, default!, default);
+            .GetRawRegistrationStatusAsync(default!, default!, TestContext.Current.CancellationToken);
     }
 
     [Theory]
