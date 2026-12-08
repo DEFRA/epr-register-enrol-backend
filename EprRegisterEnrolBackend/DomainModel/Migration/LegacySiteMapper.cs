@@ -126,6 +126,21 @@ public static class LegacySiteMapper
         return interim.IsNewSite ? whenAdded : InterimSiteStatus.Active;
     }
 
+    /// <summary>
+    /// RA-869: why an interim site is withdrawn, derived from the legacy ORS it sits on. A withdrawn interim site is
+    /// <see cref="InterimWithdrawalCause.WithParentOrs"/> when the ORS's own withdrawal took it (its id is in
+    /// <see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>, which the withdrawal grant sets and a re-add clears),
+    /// otherwise <see cref="InterimWithdrawalCause.Independent"/>; an active interim site is
+    /// <see cref="InterimWithdrawalCause.None"/>. The one place the model's withdrawal cause is decided, so the
+    /// migration, the dual-write sync and the change-request grants cannot drift on it.
+    /// </summary>
+    public static InterimWithdrawalCause WithdrawalCause(OverseasSiteModel ors, InterimSiteModel interim) =>
+        interim.RemovedAt is null
+            ? InterimWithdrawalCause.None
+            : ors.WithdrawnInterimSiteIds.Contains(interim.SiteId)
+                ? InterimWithdrawalCause.WithParentOrs
+                : InterimWithdrawalCause.Independent;
+
     /// <summary>Whether <paramref name="siteNumber"/> is in the current format: exactly three digits, such as <c>001</c>.</summary>
     public static bool IsThreeDigitNumber(string? siteNumber) =>
         siteNumber is { Length: 3 } && siteNumber.All(char.IsAsciiDigit);

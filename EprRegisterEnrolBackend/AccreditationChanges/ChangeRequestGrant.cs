@@ -315,7 +315,7 @@ internal static class ChangeRequestGrant
                 .Active(site)
                 .Where(i => LegacySiteMapper.FindInterim(ors, i.SiteNumber) is { Status: InterimSiteStatus.Withdrawn })
         )
-            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Active);
+            ChangeRequestUpdateGrant.ApplyInterim(ors, site, interim, InterimSiteStatus.Active);
         if (ors.FirstApprovedAt is null)
             ors.RecordFirstApproval(accreditedFrom, FirstApprovalSource.ChangeRequest);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);

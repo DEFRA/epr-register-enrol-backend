@@ -588,13 +588,13 @@ public sealed class ApplicationModelSync(
                 ChangeReason? reason = null;
                 if (stored is null)
                 {
-                    stored = NewInterimSite(interim);
+                    stored = NewInterimSite(site, interim);
                     ors.InterimSites.Add(stored);
                     reason = ChangeReason.InterimSiteAdded;
                 }
                 else if (IsOwnInterimProposal(stored))
                 {
-                    reason = WriteInterimThrough(stored, interim);
+                    reason = WriteInterimThrough(site, stored, interim);
                 }
 
                 _heldInterims.Add((ors.EntityId, stored.SiteNumber));
@@ -614,10 +614,13 @@ public sealed class ApplicationModelSync(
             return first;
         }
 
-        private InterimSiteEntry NewInterimSite(InterimSiteModel interim)
+        private InterimSiteEntry NewInterimSite(OverseasSiteModel site, InterimSiteModel interim)
         {
             var entry = LegacySiteMapper.ToInterimSite(interim, interim.SiteNumber);
             entry.Status = LegacySiteMapper.InterimStatus(interim, InterimSiteStatus.Proposed);
+            // RA-869: record why a withdrawn interim site is withdrawn, so a re-add of its ORS after phase 5 restores
+            // only the ones the ORS's own withdrawal took.
+            entry.WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, interim);
             entry.ProposedByApplicationId = interim.IsNewSite ? _applicationId : null;
             return entry;
         }
@@ -634,6 +637,7 @@ public sealed class ApplicationModelSync(
 
         // Copies the application's details over its own proposal; null when nothing differed.
         private static ChangeReason? WriteInterimThrough(
+            OverseasSiteModel site,
             InterimSiteEntry stored,
             InterimSiteModel interim
         )
@@ -643,6 +647,9 @@ public sealed class ApplicationModelSync(
 
             var reason = WithdrawalChange(stored.RemovedAt, interim.RemovedAt);
             CopyInterimDetails(stored, interim);
+            // RA-869: keep the withdrawal cause in step with the status (e.g. an in-year update withdrawing this
+            // interim site on its own records it as Independent, so a later ORS re-add leaves it withdrawn).
+            stored.WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, interim);
             MoveInterim(
                 stored,
                 stored.RemovedAt is null ? InterimSiteStatus.Proposed : InterimSiteStatus.Withdrawn
@@ -707,11 +714,13 @@ public sealed class ApplicationModelSync(
                 var stored = LegacySiteMapper.FindInterim(ors, interim.SiteNumber);
                 if (stored is null)
                 {
-                    stored = NewInterimSite(interim);
+                    stored = NewInterimSite(site, interim);
                     ors.InterimSites.Add(stored);
                 }
 
                 CopyInterimDetails(stored, interim);
+                // RA-869: record why a withdrawn interim site is withdrawn (see NewInterimSite).
+                stored.WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, interim);
                 MoveInterim(
                     stored,
                     stored.RemovedAt is null

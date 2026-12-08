@@ -179,6 +179,20 @@ public static class ApplicationProjection
                 BsonSerializer.Deserialize<OverseasSiteModel>(document)
             ),
             InterimSites = entry.InterimSites.ConvertAll(interim => ToInterimSite(interim, ors)),
+            // RA-869: the interim sites this ORS's own withdrawal took, as legacy holds them while the ORS is
+            // withdrawn, rebuilt from each interim entry's withdrawal cause so the reconciler can compare it and a
+            // re-add after phase 5 restores the right ones. Empty while the ORS is accredited.
+            WithdrawnInterimSiteIds = entry
+                .InterimSites.Where(interim =>
+                    ors.InterimSites.Find(stored => stored.SiteNumber == interim.SiteNumber)
+                        is
+                        {
+                            Status: InterimSiteStatus.Withdrawn,
+                            WithdrawalCause: InterimWithdrawalCause.WithParentOrs,
+                        }
+                )
+                .Select(interim => interim.LegacySiteId)
+                .ToList(),
         };
         InterimSiteSync.SyncMirror(site);
         return site;

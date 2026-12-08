@@ -374,6 +374,23 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
     }
 
     // The fields the reconciliation report found differing between legacy and the model, across the applications.
+    // RA-869 (phase 5): reads an ORS back through the domain-model projection alone — no legacy document — so a test
+    // can assert the model on its own yields the withdrawn-interim restore set a re-add needs.
+    private async Task<OverseasSiteModel> ProjectedSiteAsync(
+        AccreditationApplicationModel application,
+        string orsId
+    )
+    {
+        var clientFactory = _factory.Services.GetRequiredService<IMongoDbClientFactory>();
+        using var session = await clientFactory.GetClient().StartSessionAsync(cancellationToken: Ct);
+        var projected = await new ApplicationReadModel(Stores).GetAsync(
+            application.Id!.Value,
+            session,
+            Ct
+        );
+        return projected!.OverseasSites!.Sites.Single(s => s.OrsId == orsId);
+    }
+
     private async Task<IReadOnlyDictionary<string, long>> ReconciliationDifferencesAsync(int applications = 1)
     {
         var report = await new ApplicationReconciler(
@@ -1019,6 +1036,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         {
             Assert.Equal(InterimSiteStatus.Withdrawn, i.Status);
             Assert.Equal(AccreditedFrom, i.RemovedAt);
+            // RA-869: the model records that the ORS's own withdrawal took these, so a re-add after phase 5 (when
+            // the legacy document and its WithdrawnInterimSiteIds are gone) can restore them from the model alone.
+            Assert.Equal(InterimWithdrawalCause.WithParentOrs, i.WithdrawalCause);
         });
         var modelEntry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
@@ -1240,7 +1260,16 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
         Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), entry.ValidFrom);
         Assert.All(ors.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
+        // RA-869: the model distinguishes the two 001/002 the ORS withdrawal took from 003 an update withdrew on the
+        // same date, so a re-add restores only the first two. This is what the legacy WithdrawnInterimSiteIds held and
+        // what the model must now hold on its own (the gap this ticket closes).
+        Assert.Equal(InterimWithdrawalCause.WithParentOrs, ModelInterim(ors, "001").WithdrawalCause);
+        Assert.Equal(InterimWithdrawalCause.WithParentOrs, ModelInterim(ors, "002").WithdrawalCause);
+        Assert.Equal(InterimWithdrawalCause.Independent, ModelInterim(ors, "003").WithdrawalCause);
         Assert.Empty(await ReconciliationDifferencesAsync());
+        // RA-869 phase 5: read the ORS back through the model projection alone (no legacy document). It must yield the
+        // two the ORS withdrawal took, not the one an update withdrew — the restore set a re-add will act on.
+        Assert.Equal([21, 22], (await ProjectedSiteAsync(application, GrantedOrsId)).WithdrawnInterimSiteIds.Order());
 
         var again = await SubmittedItemForSite2Async(application, AccreditationChangeRequest.AddOverseasSiteChangeType);
         Assert.Equal(
@@ -1269,6 +1298,10 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
         Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        // RA-869: the restored two carry no withdrawal cause again; 003, withdrawn on its own, keeps Independent.
+        Assert.Equal(InterimWithdrawalCause.None, ModelInterim(ors, "001").WithdrawalCause);
+        Assert.Equal(InterimWithdrawalCause.None, ModelInterim(ors, "002").WithdrawalCause);
+        Assert.Equal(InterimWithdrawalCause.Independent, ModelInterim(ors, "003").WithdrawalCause);
         entry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);

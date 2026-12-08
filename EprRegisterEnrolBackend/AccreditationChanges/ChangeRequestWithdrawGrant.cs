@@ -126,7 +126,7 @@ internal static class ChangeRequestWithdrawGrant
         // ORS's own entry and is not touched (RA-676 Q7). One ORS version for all of them; a versioned update that
         // changes nothing writes nothing, so a replay is a no-op.
         foreach (var interim in InterimSiteSync.All(site).Where(i => site.WithdrawnInterimSiteIds.Contains(i.SiteId)))
-            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Withdrawn);
+            ChangeRequestUpdateGrant.ApplyInterim(ors, site, interim, InterimSiteStatus.Withdrawn);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
 
         // The Accreditation gains a version without the ORS, so the accreditation stops serving it as accredited.
