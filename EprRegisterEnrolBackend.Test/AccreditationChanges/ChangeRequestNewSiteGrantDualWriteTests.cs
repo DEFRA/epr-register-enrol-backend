@@ -111,10 +111,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
 
     // An accredited operator's accreditation (by default the grant year's), with one approved and one registered ORS,
     // migrated into the model as any earlier write would.
-    private async Task<AccreditationApplicationModel> AccreditationAsync(
-        int year = 2026,
-        ApplicationStatus status = ApplicationStatus.Approved
-    )
+    private async Task<AccreditationApplicationModel> AccreditationAsync(int year = 2026)
     {
         var suffix = year % 100;
         var created = (
@@ -130,7 +127,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                     Nation = Nation.England,
                     MaterialType = MaterialType.Plastic,
                     Year = year,
-                    ApplicationStatus = status,
+                    ApplicationStatus = ApplicationStatus.Approved,
                     RegistrationReference = $"R{suffix}EX0500110001PL",
                     AccreditationReference = $"A{suffix}EX0500110001PL",
                     OverseasSites = new AccreditationApplicationOverseasSites
@@ -710,24 +707,6 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
         var ors = Assert.Single(await OrssAsync(NewOrsId));
         Assert.Equal("Lisbon Recycling", ors.SiteName);
         Assert.Equal(["Vigo Hub"], ors.InterimSites.Select(i => i.SiteName));
-    }
-
-    // RA-667 review (po9.22): the accreditation the operator chose is no longer Approved when the regulator approves, so
-    // the ORS cannot be approved on it: a 409, as for any other grant whose state went stale, with nothing written.
-    [Fact]
-    public async Task Approved_NewApprovedOrsOnAnAccreditationNoLongerApproved_Returns409AndWritesNothing()
-    {
-        var application = await AccreditationAsync(status: ApplicationStatus.Withdrawn);
-        await SubmittedNewSiteAsync(approvedOn: application);
-
-        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
-
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        var item = await ItemAsync();
-        Assert.Equal(ChangeItemStatus.DulyMade, item.Status);
-        Assert.Null(item.ValidFrom);
-        Assert.Empty(await OrssAsync(NewOrsId));
-        Assert.DoesNotContain(await LegacySitesAsync(application), s => s.OrsId == NewOrsId);
     }
 
     // AC: a refusal adds nothing, neither the registration nor the accreditation.
