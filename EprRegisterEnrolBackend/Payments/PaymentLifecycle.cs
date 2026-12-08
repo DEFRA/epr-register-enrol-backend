@@ -31,7 +31,16 @@ public sealed class PaymentLifecycle(
         CancellationToken ct
     )
     {
-        var service = ServiceOf(payment);
+        // RA-860: a card payment with no service can't be asked: guessing would send another agency's key, or name the
+        // wrong service for a refund. GovUkPayServiceBackfill records it on payments made before RA-860.
+        if (payment.GovUkPay?.Service is not { } service)
+        {
+            logger.LogError(
+                "Card payment {PaymentId} has no GOV.UK Pay service recorded, so it could not be checked",
+                payment.PaymentId
+            );
+            return null;
+        }
         GovPayResponse response;
         try
         {
@@ -243,13 +252,6 @@ public sealed class PaymentLifecycle(
         return unknown;
     }
 
-    /// <summary>
-    /// RA-860: the GOV.UK Pay service the payment was sent to, or <see cref="GovPayConfig.ServiceWhenNotRecorded"/>
-    /// when it has none recorded.
-    /// </summary>
-    private static string ServiceOf(PaymentRecord payment) =>
-        payment.GovUkPay?.Service ?? GovPayConfig.ServiceWhenNotRecorded;
-
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
     // names the GOV.UK Pay service, which is where a refund is made.
@@ -258,7 +260,7 @@ public sealed class PaymentLifecycle(
         if (!payment.Finished)
             return;
         var state = payment.GovUkPay?.State;
-        var service = ServiceOf(payment);
+        var service = payment.GovUkPay?.Service ?? "not recorded";
         if (payment.Paid)
             logger.LogInformation(
                 "Card payment {PaymentId} succeeded in GOV.UK Pay ({GovUkPayService}) "

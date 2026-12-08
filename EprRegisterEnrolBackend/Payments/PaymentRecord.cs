@@ -121,7 +121,7 @@ public class GovUkPayDetails
 
     /// <summary>
     /// RA-860: the GOV.UK Pay service, by agency (EA or NRW), the attempt was sent to; its status is asked of the same
-    /// one. Null on payments made before it was recorded (see <see cref="GovPayConfig.ServiceWhenNotRecorded"/>).
+    /// one. Null on payments made before it was recorded, until <see cref="GovUkPayServiceBackfill"/> sets it.
     /// </summary>
     public string? Service { get; set; }
 

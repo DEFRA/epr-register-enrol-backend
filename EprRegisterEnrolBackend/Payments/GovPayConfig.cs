@@ -8,12 +8,6 @@ public class GovPayConfig
 {
     public const string SectionName = "GovPay";
 
-    /// <summary>
-    /// RA-860: the service of a payment with none recorded: one made before services were recorded. There was one key
-    /// then, the England service's, so every payment then was taken by it, Welsh payments included.
-    /// </summary>
-    public const string ServiceWhenNotRecorded = "EA";
-
     /// <summary>The CDP secret holding a service's API key.</summary>
     public static string ApiKeySecretName(string service) => $"GOV_PAY__{service}__API_KEY";
 

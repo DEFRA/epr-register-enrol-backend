@@ -42,6 +42,12 @@ public static class PaymentServiceCollectionExtensions
         services.AddScoped<PaymentLifecycle>();
         services.AddScoped<OfflinePaymentRecorder>();
         services.AddHostedService<OpenPaymentFollowUpService>();
+        // RA-860: one-off backfill of the GOV.UK Pay service on card payments made before it was recorded. Off by
+        // default; Enabled alone is a dry run (logs, writes nothing).
+        services.Configure<GovUkPayServiceBackfillOptions>(
+            configuration.GetSection(GovUkPayServiceBackfillOptions.SectionName)
+        );
+        services.AddHostedService<GovUkPayServiceBackfill>();
         // GOV.UK Pay is on the internet, so in CDP it is reached through the platform's outbound proxy (HTTP_PROXY);
         // with none set, as locally, it is called directly.
         services.TryAddTransient<ProxyHttpMessageHandler>();

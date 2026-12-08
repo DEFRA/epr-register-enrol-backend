@@ -55,7 +55,7 @@ public class OpenPaymentFollowUpServiceTests
         bool paid = false,
         DateTime? notified = null,
         DateTime? rejected = null,
-        string? service = null
+        string? service = "EA"
     )
     {
         var at = _clock.GetUtcNow().UtcDateTime - age;
@@ -366,15 +366,17 @@ public class OpenPaymentFollowUpServiceTests
         Stored(welsh).History.Should().BeEmpty();
     }
 
+    // RA-860: one with no service recorded isn't guessed at: it is logged as an error and left unknown.
     [Fact]
-    public async Task A_payment_made_before_services_were_recorded_is_followed_up_in_the_England_service()
+    public async Task A_payment_with_no_service_recorded_is_not_asked_about_and_is_logged_as_an_error()
     {
-        var payment = Seed("govpay-old", TimeSpan.FromMinutes(20));
+        var payment = Seed("govpay-old", TimeSpan.FromMinutes(20), service: null);
         _govPay.States["govpay-old"] = ("success", null, 32800);
 
         await Service().RunOnceAsync(Ct);
 
-        _govPay.CheckedIn.Should().Equal("EA");
-        Stored(payment).Paid.Should().BeTrue();
+        _govPay.CheckedIn.Should().BeEmpty();
+        Errors.Should().ContainSingle(e => e.Message.Contains("has no GOV.UK Pay service recorded"));
+        Stored(payment).Paid.Should().BeFalse();
     }
 }

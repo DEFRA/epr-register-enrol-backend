@@ -142,7 +142,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         int itemCount = 1,
         string? govUkPayId = "govpay-seeded",
         DateTime? createdAt = null,
-        string? govUkPayService = null
+        string? govUkPayService = "EA"
     )
     {
         var payment = new PaymentRecord
@@ -332,18 +332,19 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.CheckedIn.Should().NotBeEmpty().And.OnlyContain(s => s == "NRW");
     }
 
-    // RA-860: before services were recorded every payment, Welsh ones included, was taken by the England service.
+    // RA-860: a card payment with no service recorded can't be asked about, so a new one can't start either.
     [Fact]
-    public async Task Create_checks_an_attempt_made_before_services_were_recorded_in_the_England_service()
+    public async Task Create_cannot_confirm_an_open_attempt_with_no_service_recorded()
     {
         Client(Nation.Wales);
         var request = Seed(Charged);
         SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false, govUkPayService: null);
-        _govPay.States["govpay-seeded"] = ("success", null, 32800);
 
-        await Create(request);
+        var response = await Create(request);
 
-        _govPay.CheckedIn.Should().Equal("EA");
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+        _govPay.CheckedIn.Should().BeEmpty();
     }
 
     // RA-860: an agency part way through set-up, with no GOV.UK Pay key yet, is offered bank transfer only.
