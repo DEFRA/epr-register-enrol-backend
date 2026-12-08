@@ -18,14 +18,6 @@ public class InterimSiteEntry
     [BsonRepresentation(BsonType.String)]
     public InterimSiteStatus Status { get; set; } = InterimSiteStatus.Proposed;
 
-    /// <summary>
-    /// RA-869: why this interim site is withdrawn, so re-adding its ORS restores only the ones the ORS's own
-    /// withdrawal took. Meaningful only while <see cref="Status"/> is <see cref="InterimSiteStatus.Withdrawn"/>;
-    /// <see cref="InterimWithdrawalCause.None"/> otherwise. Derived from legacy by <c>LegacySiteMapper.WithdrawalCause</c>.
-    /// </summary>
-    [BsonRepresentation(BsonType.String)]
-    public InterimWithdrawalCause WithdrawalCause { get; set; } = InterimWithdrawalCause.None;
-
     public ObjectId? ProposedByApplicationId { get; set; }
     public DateTime? CreatedAt { get; set; }
     public DateTime? RemovedAt { get; set; }

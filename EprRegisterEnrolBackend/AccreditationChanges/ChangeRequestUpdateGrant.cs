@@ -412,7 +412,7 @@ internal static class ChangeRequestUpdateGrant
         // a replay is a no-op.
         ApplyDetails(ors, UpdateOverseasSiteRules.GrantedDetails(Details(ors), item));
         foreach (var (interim, status) in interims)
-            ApplyInterim(ors, site, interim, status);
+            ApplyInterim(ors, interim, status);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
 
         // The new BES files join the ORS's entry on the Accreditation, as the legacy site's: the entry is what the
@@ -477,23 +477,14 @@ internal static class ChangeRequestUpdateGrant
     }
 
     // The interim site as the legacy grant left it, under the number the model knows it by (the migration may have
-    // renumbered it), with the status the grant gives it. RA-869: the withdrawal cause is derived from the legacy
-    // site the grant has already mutated (the withdrawal set WithdrawnInterimSiteIds, a re-add cleared it), so the
-    // model records why each interim site is withdrawn without any caller having to say.
-    internal static void ApplyInterim(
-        OverseasSiteEntity ors,
-        OverseasSiteModel legacySite,
-        InterimSiteModel interim,
-        InterimSiteStatus status
-    )
+    // renumbered it), with the status the grant gives it.
+    internal static void ApplyInterim(OverseasSiteEntity ors, InterimSiteModel interim, InterimSiteStatus status)
     {
-        var cause = LegacySiteMapper.WithdrawalCause(legacySite, interim);
         var stored = LegacySiteMapper.FindInterim(ors, interim.SiteNumber);
         var details = LegacySiteMapper.ToInterimSite(interim, stored?.SiteNumber ?? interim.SiteNumber);
         if (stored is null)
         {
             details.Status = status;
-            details.WithdrawalCause = cause;
             ors.InterimSites.Add(details);
             return;
         }
@@ -504,7 +495,6 @@ internal static class ChangeRequestUpdateGrant
         stored.OperationCodes = details.OperationCodes;
         stored.RemovedAt = details.RemovedAt;
         stored.CreatedAt ??= details.CreatedAt;
-        stored.WithdrawalCause = cause;
         if (stored.Status != status)
         {
             OverseasSiteTransitions.Interim.EnsureCanTransition(stored.Status, status);

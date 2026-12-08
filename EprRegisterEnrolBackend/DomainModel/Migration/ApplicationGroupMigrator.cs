@@ -641,9 +641,6 @@ public sealed class ApplicationGroupMigrator(
                 var entry = LegacySiteMapper.ToInterimSite(interim, number);
                 entry.PreviousSiteNumbers = number == byNumber.Key ? [] : [byNumber.Key];
                 entry.Status = InterimStatus(interim, byNumber.Select(x => x.Holding));
-                // RA-869: carry why a withdrawn interim site is withdrawn into the model from the winning holding's
-                // legacy ORS, so an existing currently-withdrawn ORS migrates with the grouping a re-add needs.
-                entry.WithdrawalCause = LegacySiteMapper.WithdrawalCause(winner.Site, interim);
                 entry.ProposedByApplicationId = interim.IsNewSite ? winner.ApplicationId : null;
                 RecordInterimDifferences(plan, byNumber.ToList(), entry);
                 yield return entry;

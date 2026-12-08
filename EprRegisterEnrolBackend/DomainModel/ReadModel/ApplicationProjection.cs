@@ -142,6 +142,7 @@ public static class ApplicationProjection
         var address = Part<PostalAddress>(fields, "address");
         var contact = Part<ContactPerson>(fields, "contact");
         var codes = Strings(fields, "baselOecdCodes");
+        var interimSites = entry.InterimSites.ConvertAll(interim => ToInterimSite(interim, ors));
         var site = new OverseasSiteModel
         {
             SiteId = entry.SiteId,
@@ -178,20 +179,19 @@ public static class ApplicationProjection
             PreviousSites = entry.PreviousSites.ConvertAll(document =>
                 BsonSerializer.Deserialize<OverseasSiteModel>(document)
             ),
-            InterimSites = entry.InterimSites.ConvertAll(interim => ToInterimSite(interim, ors)),
-            // RA-869: the interim sites this ORS's own withdrawal took, as legacy holds them while the ORS is
-            // withdrawn, rebuilt from each interim entry's withdrawal cause so the reconciler can compare it and a
-            // re-add after phase 5 restores the right ones. Empty while the ORS is accredited.
+            InterimSites = interimSites,
+            // RA-869: this application's interim sites withdrawn together with its ORS, as legacy holds them in
+            // WithdrawnInterimSiteIds. Per-application: taken from this application's own interim entries — one it
+            // sees as withdrawn (projected RemovedAt set) whose cause here is WithParentOrs — so an ORS shared with
+            // another application is unaffected by that application's withdrawal. Empty while this application's ORS
+            // is accredited.
             WithdrawnInterimSiteIds = entry
-                .InterimSites.Where(interim =>
-                    ors.InterimSites.Find(stored => stored.SiteNumber == interim.SiteNumber)
-                        is
-                        {
-                            Status: InterimSiteStatus.Withdrawn,
-                            WithdrawalCause: InterimWithdrawalCause.WithParentOrs,
-                        }
+                .InterimSites.Zip(interimSites)
+                .Where(pair =>
+                    pair.Second.RemovedAt is not null
+                    && pair.First.WithdrawalCause is InterimWithdrawalCause.WithParentOrs
                 )
-                .Select(interim => interim.LegacySiteId)
+                .Select(pair => pair.First.LegacySiteId)
                 .ToList(),
         };
         InterimSiteSync.SyncMirror(site);

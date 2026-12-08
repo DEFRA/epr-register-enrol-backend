@@ -127,6 +127,11 @@ public static class LegacyApplicationMapper
                     LegacySiteId = i.SiteId,
                     SiteNumber = interimSiteNumber(i.SiteNumber),
                     IsNewSite = i.IsNewSite,
+                    // RA-869: record, per application, why this interim site is withdrawn, from this application's own
+                    // legacy site. The one place the cause is set, so migration and the dual-write sync (which both
+                    // build the per-application entries here) cannot drift, and a shared ORS keeps a separate cause
+                    // for each application that holds it.
+                    WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, i),
                 })
                 .ToList(),
         };

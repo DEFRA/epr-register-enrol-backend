@@ -134,12 +134,17 @@ public static class LegacySiteMapper
     /// <see cref="InterimWithdrawalCause.None"/>. The one place the model's withdrawal cause is decided, so the
     /// migration, the dual-write sync and the change-request grants cannot drift on it.
     /// </summary>
-    public static InterimWithdrawalCause WithdrawalCause(OverseasSiteModel ors, InterimSiteModel interim) =>
-        interim.RemovedAt is null
-            ? InterimWithdrawalCause.None
-            : ors.WithdrawnInterimSiteIds.Contains(interim.SiteId)
-                ? InterimWithdrawalCause.WithParentOrs
-                : InterimWithdrawalCause.Independent;
+    public static InterimWithdrawalCause WithdrawalCause(OverseasSiteModel ors, InterimSiteModel interim)
+    {
+        if (interim.RemovedAt is null)
+        {
+            return InterimWithdrawalCause.None;
+        }
+
+        return ors.WithdrawnInterimSiteIds.Contains(interim.SiteId)
+            ? InterimWithdrawalCause.WithParentOrs
+            : InterimWithdrawalCause.Independent;
+    }
 
     /// <summary>Whether <paramref name="siteNumber"/> is in the current format: exactly three digits, such as <c>001</c>.</summary>
     public static bool IsThreeDigitNumber(string? siteNumber) =>
