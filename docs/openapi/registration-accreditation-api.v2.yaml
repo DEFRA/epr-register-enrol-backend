@@ -398,7 +398,7 @@ components:
         effectiveFromDate:
           type: string
           format: date
-          description: 'The first day the status applies: the later of 1 January of the accreditation year and the UK date the change was recorded, or the valid from date the regulator approved the accreditation with. May be in the future.'
+          description: 'The first day the status applies: the later of 1 January of the accreditation year and the UK date the change was recorded, except that an accreditation the regulator approved with a valid from date starts on that date (never before 1 January), and no later status starts before it. May be in the future.'
           example: '2027-01-01'
         effectiveToDate:
           type: string
