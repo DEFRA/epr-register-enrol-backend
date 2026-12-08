@@ -7,6 +7,7 @@ using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -53,6 +54,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         new(
             requests ?? _requests,
             clock ?? Clock2026,
+            new ConfigurationBuilder().Build(),
             NullLogger<DevChangeRequestSeedService>.Instance
         );
 

@@ -14,12 +14,10 @@ public static class FeatureFlags
     public const string InYearChangesEnabledKey = "FeatureFlags:InYearChangesEnabled";
 
     /// <summary>
-    /// TEMPORARY (RA-858), for testing in-year changes: never turn on in prod; delete in January 2027, when it stops
-    /// doing anything. The backend half of the frontend's inYearChanges2027FallbackEnabled, and on wherever that is:
-    /// test environments have no 2026 accreditations, so during 2026 the /manage pages show the Approved 2027 one, and
-    /// a granted new registered ORS is added to that one in legacy too (RA-659).
+    /// For testing only, refused in CDP prod: a year to treat as the current accreditation year while it is ahead of
+    /// the clock. Not on/off but a year; see <see cref="CurrentYear"/>.
     /// </summary>
-    public const string InYearChanges2027FallbackEnabledKey = "FeatureFlags:InYearChanges2027FallbackEnabled";
+    public const string CurrentYearOverrideKey = "FeatureFlags:CurrentYearOverride";
 
     private const string DualWriteKey = $"{DomainModelConfig.SectionName}:{nameof(DomainModelConfig.DualWrite)}";
 

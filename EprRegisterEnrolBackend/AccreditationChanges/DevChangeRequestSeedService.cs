@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using MongoDB.Bson;
 
@@ -25,12 +26,13 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 //
 // The frontend stub (src/server/common/stub-change-request-seed.js) mirrors these requests; keep the two in step.
 //
-// The year comes from the clock at startup, and each request is keyed to that year's accreditation. Idempotent:
+// The year is the current year (CurrentYear, so a test override counts) at startup, and each request is keyed to that year's accreditation. Idempotent:
 // each request's id is fixed for the year, so it is inserted once and left alone after that, including any
 // change a tester makes to it. The draft is also refused while a tester's own draft is open.
 public class DevChangeRequestSeedService(
     IChangeRequestPersistence requests,
     TimeProvider clock,
+    IConfiguration configuration,
     ILogger<DevChangeRequestSeedService> logger
 ) : DevSeedService(logger)
 {
@@ -141,7 +143,7 @@ public class DevChangeRequestSeedService(
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
-        var year = clock.GetUtcNow().Year;
+        var year = CurrentYear.Now(clock, configuration);
         var inserted = 0;
         var seeded = Requests(year);
         foreach (var request in seeded)
