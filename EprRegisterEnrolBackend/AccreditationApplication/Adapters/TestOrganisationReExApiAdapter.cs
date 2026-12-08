@@ -59,4 +59,12 @@ public class TestOrganisationReExApiAdapter(
         string registrationId,
         CancellationToken cancellationToken = default
     ) => For(organisationId).GetNationAsync(organisationId, registrationId, cancellationToken);
+
+    public Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+        string organisationId,
+        string registrationId,
+        CancellationToken cancellationToken = default
+    ) =>
+        For(organisationId)
+            .GetRawRegistrationStatusAsync(organisationId, registrationId, cancellationToken);
 }

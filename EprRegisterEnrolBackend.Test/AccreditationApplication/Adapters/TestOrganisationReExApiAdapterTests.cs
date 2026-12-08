@@ -32,6 +32,27 @@ public class TestOrganisationReExApiAdapterTests
 
     [Theory]
     [MemberData(nameof(Routes))]
+    public async Task GetRawRegistrationStatusAsync_RoutesByPrefix(string organisationId, bool toStub)
+    {
+        var expected = ReExResult<string?>.Success("approved", 200);
+        Chosen(toStub)
+            .GetRawRegistrationStatusAsync(organisationId, "reg", TestContext.Current.CancellationToken)
+            .Returns(expected);
+
+        var result = await _sut.GetRawRegistrationStatusAsync(
+            organisationId,
+            "reg",
+            TestContext.Current.CancellationToken
+        );
+
+        result.Should().BeSameAs(expected);
+        await Other(toStub)
+            .DidNotReceiveWithAnyArgs()
+            .GetRawRegistrationStatusAsync(default!, default!, default);
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
     public async Task GetAccreditationAsync_RoutesByPrefix(string organisationId, bool toStub)
     {
         var expected = ReExResult<ReExAccreditationDto>.Success(
