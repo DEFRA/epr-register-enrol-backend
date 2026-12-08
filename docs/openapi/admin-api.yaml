@@ -41,6 +41,10 @@ info:
       filters that find the records linking to one (for example `registrationId` on
       `/admin/operator-journey/accreditations`), so the Admin UI can list a record's links back
       as well as the ones its document holds. An id nothing links to is an empty page.
+    * **Migration conflicts (RA-823).** `/admin/operator-journey/migration-conflicts` searches
+      `migrationConflicts`: what the Operator journey migration could not settle by rule alone
+      (design doc §6.1). One document per conflict, not versioned, holding ids, ORS ids and site
+      numbers only. `/admin/operator-journey/migration-conflicts/{id}` reads one, as stored.
 
     Assumptions are marked `ASSUMPTION`:
 
@@ -978,6 +982,114 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /admin/operator-journey/migration-conflicts:
+    get:
+      tags: [Operator journey]
+      operationId: searchOperatorJourneyMigrationConflicts
+      summary: Search migration conflicts
+      description: |
+        Searches `migrationConflicts` (RA-823), which is not versioned, so every recorded conflict
+        is listed; with no `q` and no `kind`, all of them (AC01). `q` names an ID and is matched
+        whole, never in part (AC02: every conflict that names that ID). `reExRegistrationId` and
+        `orsId` match the stored text exactly, case included. `id` (the conflict's `_id`),
+        `registrationId` (the Registration's `entityId`) and `applicationId` (an application the
+        conflict lists in `applicationIds` or kept the values of, `winnerApplicationId`) are
+        ObjectIds: they match only a `q` of 24 hex characters, in upper or lower case, which is
+        the same id either way. `kind` matches any of the selected kinds (AC03).
+
+        Most recently recorded first: `recordedAt` descending, then `id` descending (AC04). The
+        values of `kind` combine with OR; `kind` and `q` combine with AND. A parameter the
+        endpoint does not take is refused (`unknown_parameter`), so a filter is never silently
+        dropped. A stored conflict without its `kind`, `reExRegistrationId` or `recordedAt`, or
+        with a kind not in the list, fails the search (`500`) and is logged at Error, rather than
+        being listed with a made-up value.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/MigrationConflictSearchFields'
+        - $ref: '#/components/parameters/MigrationConflictKindFilter'
+        - $ref: '#/components/parameters/PageNumber'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of rows. A search that matches nothing is an empty page, not a 404.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/OperatorJourneyMigrationConflictRow' }
+        '400': { $ref: '#/components/responses/OperatorJourneyBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500':
+          description: A stored conflict can't be read (see above). Logged at Error.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/operator-journey/migration-conflicts/{entityId}/versions:
+    get:
+      tags: [Operator journey]
+      operationId: listOperatorJourneyMigrationConflictVersions
+      summary: Migration conflicts are not versioned
+      description: |
+        One document per conflict, never rewritten, so a conflict has no versions. A caller that
+        asks is told so, `404` `not_versioned`, as for organisations. Like every path here it
+        takes no query parameter: one is refused first, `400` `unknown_parameter`. The Admin UI
+        never calls this.
+      parameters:
+        - $ref: '#/components/parameters/EntityId'
+      responses:
+        '400':
+          description: A query parameter was sent (`code` `unknown_parameter`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Migration conflicts are not versioned (`code` `not_versioned`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /admin/operator-journey/migration-conflicts/{id}:
+    get:
+      tags: [Operator journey]
+      operationId: getOperatorJourneyMigrationConflict
+      summary: Read one migration conflict, as stored
+      description: |
+        One document of `migrationConflicts`, found by its `_id`: the `id` of a search row, for the
+        conflict page (RA-823 AC05). It holds the ids the page links to: `registrationId` (the
+        Registration's `entityId`), `applicationIds` and `winnerApplicationId` (each an Operator
+        journey application's `entityId`), and `winnerApplicationId` is the application whose
+        values were kept. Returned as stored, as for the other types.
+      parameters:
+        - $ref: '#/components/parameters/VersionId'
+      responses:
+        '200':
+          description: The stored document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorJourneyMigrationConflictDocument' }
+        '400': { $ref: '#/components/responses/OperatorJourneyIdBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/RecordNotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
   parameters:
     EntityId:
@@ -1101,6 +1213,33 @@ components:
       schema:
         type: array
         items: { type: string, enum: [id, organisationNumber, organisationName] }
+    MigrationConflictSearchFields:
+      name: searchFields
+      in: query
+      description: |
+        Which IDs `q` is matched against, each whole, never in part: `id`, `reExRegistrationId`,
+        `registrationId`, `applicationId` (listed or kept) or `orsId`. `reExRegistrationId` and
+        `orsId` match case included; `id`, `registrationId` and `applicationId` match 24 hex
+        characters in either case. Repeat the parameter for
+        more than one. Leave it out to search them all. Has no effect without `q`. Invalid
+        (`invalid_search_fields`) for a value not in the list.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { type: string, enum: [id, reExRegistrationId, registrationId, applicationId, orsId] }
+    MigrationConflictKindFilter:
+      name: kind
+      in: query
+      description: |
+        Only conflicts of one of these kinds (RA-823 AC03), each the kind's exact name. Repeat the
+        parameter for more than one; the values combine with OR. Invalid (`invalid_kind`) for a
+        value not in the list, including one in another case or a number.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: { $ref: '#/components/schemas/MigrationConflictKind' }
     OverseasSiteSearchFields:
       name: searchFields
       in: query
@@ -1397,7 +1536,7 @@ components:
       description: |
         Invalid query parameter (`code` says which: `invalid_q`, `invalid_search_fields`,
         `invalid_page_number`, `invalid_limit`, `unknown_parameter`, or the filter's own code,
-        such as `invalid_status`, `invalid_country` or `invalid_registration_id`). A refused
+        such as `invalid_status`, `invalid_country`, `invalid_registration_id` or `invalid_kind`). A refused
         filter value is logged at Warning with the filter's code and the length of each value
         sent, never the value.
       content:
@@ -1593,6 +1732,35 @@ components:
         registrationNumber: { type: string, nullable: true }
         organisation: { $ref: '#/components/schemas/OperatorJourneyOrganisation' }
         updatedAt: { type: string, format: date-time, description: When the current version was written (`validFrom`). }
+    MigrationConflictKind:
+      type: string
+      description: |
+        What the migration could not settle by rule (`MigrationConflictKind`). The Admin UI gives
+        each a plain-English label.
+      enum: [OrsDetailsDiffer, InterimSiteDetailsDiffer, OrsIdMissing, InterimSiteRenumbered, DuplicateLiveApplications, RegistrationNumberDiffers, AccreditationNumberMissing, AccreditationAlreadyExists, ReExDetailsDiffer, SeededDetailsDiffer, SiteApprovalDatesDiffer, AccreditationNumberDiffers]
+    OperatorJourneyMigrationConflictRow:
+      type: object
+      description: One recorded migration conflict (RA-823 AC04). Ids, ORS ids and site numbers only.
+      required: [id, kind, reExRegistrationId, registrationId, orsId, siteNumber, applicationCount, recordedAt]
+      properties:
+        id: { type: string, description: The conflict's `_id`. }
+        kind: { $ref: '#/components/schemas/MigrationConflictKind' }
+        reExRegistrationId:
+          type: string
+          description: |
+            The ReEx registration id, as stored. Blank (`""`) when the Legacy application the
+            conflict was recorded from held no ReEx registration id: the writers store `""` then,
+            and the search sends it as stored.
+        registrationId: { type: string, nullable: true, description: "The Registration's `entityId`; null when the migration did not get as far as a Registration." }
+        orsId: { type: string, nullable: true, description: Null when the conflict is not about one ORS. }
+        siteNumber: { type: string, nullable: true, description: Null when the conflict is not about one site. }
+        applicationCount:
+          type: integer
+          minimum: 0
+          description: |
+            The number of applications concerned: those in `applicationIds` and the one whose values
+            were kept (`winnerApplicationId`), which a details conflict does not list, each once.
+        recordedAt: { type: string, format: date-time, description: When the conflict was recorded. }
 
     # ---- Payments (RA-600) -------------------------------------------------------------------
     PaymentMethod:
@@ -1923,6 +2091,26 @@ components:
           description: The partnership's `type` and its partners (names).
           additionalProperties: true
         updatedAt: { $ref: '#/components/schemas/ExtendedDate' }
+    OperatorJourneyMigrationConflictDocument:
+      description: |
+        One `migrationConflicts` document, as stored. Not versioned. A field with no value is left
+        out of the stored document, not stored as null.
+      type: object
+      additionalProperties: true
+      required: [_id, kind, reExRegistrationId, applicationIds, recordedAt]
+      properties:
+        _id: { $ref: '#/components/schemas/ExtendedObjectId' }
+        kind: { $ref: '#/components/schemas/MigrationConflictKind' }
+        reExRegistrationId: { type: string, description: 'Blank (`""`) when the Legacy application held no ReEx registration id.' }
+        registrationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+        orsId: { type: string }
+        siteNumber: { type: string }
+        winnerApplicationId: { $ref: '#/components/schemas/ExtendedObjectId' }
+        applicationIds:
+          type: array
+          description: The applications concerned; for a details conflict, the ones whose values were not kept.
+          items: { $ref: '#/components/schemas/ExtendedObjectId' }
+        recordedAt: { $ref: '#/components/schemas/ExtendedDate' }
 
     ApplicationStatus:
       type: string
