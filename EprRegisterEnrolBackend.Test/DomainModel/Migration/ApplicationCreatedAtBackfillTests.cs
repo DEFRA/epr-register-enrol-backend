@@ -161,7 +161,7 @@ public sealed class ApplicationCreatedAtBackfillTests : IDisposable
         var legacy = Substitute.For<IAccreditationApplicationPersistence>();
         legacy
             .GetByIdAsync(ReExOrganisationId, id.ToString())
-            .Returns(async _ =>
+            .Returns<Task<AccreditationApplicationModel?>>(async _ =>
             {
                 // Another write lands between the backfill reading the version and updating it.
                 var current = (await CurrentAsync(application))!;

@@ -87,20 +87,14 @@ public sealed class ApplicationCreatedAtBackfill(
         CancellationToken cancellationToken
     )
     {
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; attempt < MaxAttempts; attempt++)
         {
-            application.CreatedAt = createdAt;
             try
             {
-                await applications.UpdateAsync<AccreditationDetails>(
-                    application,
-                    application.Version,
-                    new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
-                    cancellationToken: cancellationToken
-                );
+                await WriteAsync(application, createdAt, cancellationToken);
                 return true;
             }
-            catch (VersionConflictException) when (attempt < MaxAttempts)
+            catch (VersionConflictException)
             {
                 var current = await applications.Versions.GetCurrentAsync(
                     application.EntityId,
@@ -114,6 +108,21 @@ public sealed class ApplicationCreatedAtBackfill(
                 application = current;
             }
         }
+
+        // The last attempt: a conflict now is the caller's to count.
+        await WriteAsync(application, createdAt, cancellationToken);
+        return true;
+    }
+
+    private Task WriteAsync(ApplicationEntity application, DateTime createdAt, CancellationToken cancellationToken)
+    {
+        application.CreatedAt = createdAt;
+        return applications.UpdateAsync<AccreditationDetails>(
+            application,
+            application.Version,
+            new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
+            cancellationToken: cancellationToken
+        );
     }
 }
 
