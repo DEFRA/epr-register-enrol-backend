@@ -220,7 +220,7 @@ internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEnt
     /// <summary>
     /// The material or nation of an application with no registration to take it from, and, for nation, of one whose
     /// registration holds none. An application's <c>registrationId</c> is null until it is linked (a draft whose
-    /// registration is not yet migrated, a new registration application). One naming no current registration is
+    /// registration is not yet migrated). One naming no current registration is
     /// broken stored data: NotKnown takes it too, so its row fails the search loudly rather than be left out.
     /// </summary>
     internal const string NotKnown = "NotKnown";

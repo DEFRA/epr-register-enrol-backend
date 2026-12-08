@@ -171,8 +171,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     // RA-824 AC03, agreed with the product owner (Adam Slack): material and nation are the linked registration's, so
     // each filter takes NotKnown, which finds the applications it cannot otherwise match instead of dropping them: those
-    // with no registration yet (in the world: a draft accreditation application, whose registration is not migrated,
-    // and a new registration application) and, for nation, one whose registration holds none, seeded here.
+    // with no registration yet (in the world: a draft accreditation application, whose registration is not migrated)
+    // and, for nation, one whose registration holds none, seeded here.
     private async Task<string> SeedApplicationWhoseRegistrationHoldsNoNationAsync()
     {
         var application = ObjectId.GenerateNewId();
