@@ -169,6 +169,21 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             .Should().Equal(_world.IdsOf("OrsChangeApplication"));
     }
 
+    // RA-824 AC03: material and nation are the linked registration's, so an application of any type not yet linked to
+    // one (here a draft Accreditation application and a New registration application) matches no material and no
+    // nation, while a search without them finds it. The Admin UI says so whenever either filter is used.
+    [Fact]
+    public async Task AnApplicationWithNoRegistration_MatchesNoMaterialOrNation_AndIsFoundWithoutThem()
+    {
+        var unlinked = _world.IdsOf("NewRegistrationApplication,DraftApplicationB");
+        var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
+        var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
+
+        (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
+        (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked);
+        (await Ids($"{Base}/applications")).Should().Contain(unlinked);
+    }
+
     // A details type the row does not know fails loudly rather than show a row that guesses.
     [Fact]
     public void AnApplicationWithDetailsOfAnUnknownType_CannotBeShownAsARow()
