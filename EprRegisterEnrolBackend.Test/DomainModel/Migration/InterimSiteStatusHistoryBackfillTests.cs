@@ -220,29 +220,49 @@ public sealed class InterimSiteStatusHistoryBackfillTests : IDisposable
         Assert.Null(await _applications.Versions.GetCurrentAsync(id, cancellationToken: Ct));
     }
 
-    [Fact]
-    public async Task Run_ApplicationWrittenMeanwhile_IsCountedAsAConflict()
+    // A legacy store whose first <paramref name="writes"/> reads are each followed by another write of the version,
+    // landing between the backfill reading it and updating it.
+    private IAccreditationApplicationPersistence WrittenMeanwhile(ObjectId id, int writes)
     {
-        var id = await MigratedWithoutHistoryAsync();
         var legacy = Substitute.For<IAccreditationApplicationPersistence>();
         legacy
             .GetByIdAsync(ReExOrganisationId, id.ToString())
             .Returns(async _ =>
             {
-                // Another write lands between the backfill reading the version and updating it.
-                var current = await CurrentAsync(id);
-                var entry = Details(current).ApplicationOverseasSites[0];
-                entry.Selected = !entry.Selected;
-                await _applications.UpdateAsync<AccreditationDetails>(
-                    current,
-                    current.Version,
-                    new ChangeInfo { Reason = ChangeReason.InterimSiteStatusHistoryBackfilled },
-                    cancellationToken: Ct
-                );
+                if (writes-- > 0)
+                {
+                    var current = await CurrentAsync(id);
+                    current.PaymentReference = $"written meanwhile {writes}";
+                    await _applications.UpdateAsync<AccreditationDetails>(
+                        current,
+                        current.Version,
+                        new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
+                        cancellationToken: Ct
+                    );
+                }
+
                 return await _legacy.GetByIdAsync(ReExOrganisationId, id.ToString());
             });
+        return legacy;
+    }
 
-        var result = await Backfill(legacy).RunAsync(Ct);
+    [Fact]
+    public async Task Run_ApplicationWrittenMeanwhile_IsReadAgainAndFilled()
+    {
+        var id = await MigratedWithoutHistoryAsync();
+
+        var result = await Backfill(WrittenMeanwhile(id, writes: 1)).RunAsync(Ct);
+
+        Assert.Equal(new StatusHistoryBackfillResult(1, 0, 0), result);
+        Assert.NotEmpty(Details(await CurrentAsync(id)).ApplicationOverseasSites[0].InterimSites[0].StatusHistory);
+    }
+
+    [Fact]
+    public async Task Run_ApplicationWrittenOnEveryAttempt_IsCountedAsAConflict()
+    {
+        var id = await MigratedWithoutHistoryAsync();
+
+        var result = await Backfill(WrittenMeanwhile(id, writes: 3)).RunAsync(Ct);
 
         Assert.Equal(new StatusHistoryBackfillResult(0, 1, 0), result);
     }

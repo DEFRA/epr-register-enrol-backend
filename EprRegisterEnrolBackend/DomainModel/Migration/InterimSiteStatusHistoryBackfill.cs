@@ -25,6 +25,8 @@ public sealed class InterimSiteStatusHistoryBackfill(
     ILogger<InterimSiteStatusHistoryBackfill> logger
 )
 {
+    private const int MaxAttempts = 3;
+
     // Where a legacy document can hold a history: its sites and its saved site versions, each of which holds
     // the interim site list and the older single interim site.
     private static readonly string[] s_historyPaths =
@@ -46,14 +48,14 @@ public sealed class InterimSiteStatusHistoryBackfill(
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (await FillAsync(id, cancellationToken))
+                if (await FillWithRetryAsync(id, cancellationToken))
                 {
                     filled++;
                 }
             }
             catch (VersionConflictException)
             {
-                // Someone wrote it meanwhile; dual-write gave that version the history.
+                // Written meanwhile on every attempt; the next startup picks it up.
                 conflicts++;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -93,6 +95,25 @@ public sealed class InterimSiteStatusHistoryBackfill(
             .Project(Builders<BsonDocument>.Projection.Include("_id"))
             .ToListAsync(cancellationToken);
         return documents.ConvertAll(d => d["_id"].AsObjectId);
+    }
+
+    // Whoever wrote the version meanwhile need not have added the history (the created-at backfill does not), so it is
+    // read again. FillAsync does nothing when the history is already there.
+    private async Task<bool> FillWithRetryAsync(ObjectId id, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt < MaxAttempts; attempt++)
+        {
+            try
+            {
+                return await FillAsync(id, cancellationToken);
+            }
+            catch (VersionConflictException)
+            {
+                // Try again on the newer version.
+            }
+        }
+
+        return await FillAsync(id, cancellationToken);
     }
 
     private async Task<bool> FillAsync(ObjectId id, CancellationToken cancellationToken)

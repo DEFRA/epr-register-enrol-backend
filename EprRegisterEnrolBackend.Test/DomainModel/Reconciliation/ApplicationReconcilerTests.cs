@@ -455,7 +455,8 @@ public sealed class ApplicationReconcilerTests : IDisposable
 
         var report = await _reconciler.RunAsync(Ct);
 
-        report.DifferencesByField.Keys.Should().NotContain(field => field.EndsWith("statusHistory"));
+        report.DifferencesByField.Should().BeEmpty();
+        report.Matching.Should().Be(1);
     }
 
     [Fact]

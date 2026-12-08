@@ -19,6 +19,8 @@ public sealed class ApplicationCreatedAtBackfill(
     ILogger<ApplicationCreatedAtBackfill> logger
 )
 {
+    private const int MaxAttempts = 3;
+
     public async Task<CreatedAtBackfillResult> RunAsync(CancellationToken cancellationToken)
     {
         var candidates = await applications.Versions.FindAllCurrentAsync(
@@ -52,14 +54,10 @@ public sealed class ApplicationCreatedAtBackfill(
 
             try
             {
-                candidate.CreatedAt = source.CreatedAt;
-                await applications.UpdateAsync<AccreditationDetails>(
-                    candidate,
-                    candidate.Version,
-                    new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
-                    cancellationToken: cancellationToken
-                );
-                filled++;
+                if (await FillAsync(candidate, source.CreatedAt, cancellationToken))
+                {
+                    filled++;
+                }
             }
             catch (VersionConflictException)
             {
@@ -79,6 +77,43 @@ public sealed class ApplicationCreatedAtBackfill(
         }
 
         return new CreatedAtBackfillResult(filled, missing, conflicts);
+    }
+
+    // Whoever wrote the version meanwhile need not have set createdAt (the status history backfill does not), so it is
+    // read again. False when it turns out to be set already.
+    private async Task<bool> FillAsync(
+        ApplicationEntity application,
+        DateTime createdAt,
+        CancellationToken cancellationToken
+    )
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            application.CreatedAt = createdAt;
+            try
+            {
+                await applications.UpdateAsync<AccreditationDetails>(
+                    application,
+                    application.Version,
+                    new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
+                    cancellationToken: cancellationToken
+                );
+                return true;
+            }
+            catch (VersionConflictException) when (attempt < MaxAttempts)
+            {
+                var current = await applications.Versions.GetCurrentAsync(
+                    application.EntityId,
+                    cancellationToken: cancellationToken
+                );
+                if (current is null || current.CreatedAt is not null)
+                {
+                    return false;
+                }
+
+                application = current;
+            }
+        }
     }
 }
 

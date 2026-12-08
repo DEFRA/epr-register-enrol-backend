@@ -9,6 +9,7 @@ using EprRegisterEnrolBackend.Test.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using NSubstitute;
 
 namespace EprRegisterEnrolBackend.Test.DomainModel.Migration;
 
@@ -148,6 +149,43 @@ public sealed class ApplicationCreatedAtBackfillTests : IDisposable
         var after = (await CurrentAsync(legacy))!;
         Assert.Equal(before.Version, after.Version);
         Assert.Null(after.CreatedAt);
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Run_VersionWrittenMeanwhile_IsReadAgain(bool theOtherWriteSetCreatedAt, int filled)
+    {
+        var application = await MigratedWithoutCreatedAtAsync();
+        var id = application.Id!.Value;
+        var legacy = Substitute.For<IAccreditationApplicationPersistence>();
+        legacy
+            .GetByIdAsync(ReExOrganisationId, id.ToString())
+            .Returns(async _ =>
+            {
+                // Another write lands between the backfill reading the version and updating it.
+                var current = (await CurrentAsync(application))!;
+                current.PaymentReference = "written meanwhile";
+                current.CreatedAt = theOtherWriteSetCreatedAt ? Created : null;
+                await _applications.UpdateAsync<AccreditationDetails>(
+                    current,
+                    current.Version,
+                    new ChangeInfo { Reason = ChangeReason.ApplicationEdited },
+                    cancellationToken: Ct
+                );
+                return application;
+            });
+
+        var result = await new ApplicationCreatedAtBackfill(
+            _applications,
+            legacy,
+            NullLogger<ApplicationCreatedAtBackfill>.Instance
+        ).RunAsync(Ct);
+
+        Assert.Equal(new CreatedAtBackfillResult(filled, 0, 0), result);
+        var after = (await CurrentAsync(application))!;
+        Assert.Equal(Created, after.CreatedAt);
+        Assert.Equal("written meanwhile", after.PaymentReference);
     }
 
     // Only accreditation applications have a legacy document to take it from.
