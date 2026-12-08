@@ -99,8 +99,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Theory]
     [InlineData("accreditations", 2)]
     [InlineData("applications", 6)]
-    [InlineData("registrations", 2)]
-    [InlineData("organisations", 3)]
+    [InlineData("registrations", 3)]
+    [InlineData("organisations", 4)]
     [InlineData("overseas-sites", 2)]
     public async Task WithNoSearchOrFilters_EveryCurrentRecordIsListed_WithTheDefaults(string type, int current)
     {
@@ -158,10 +158,11 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}"))
             .Should().Equal(_world.IdsOf("AnnualChargeApplication,OrsChangeApplication,ApplicationA"));
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationB}"))
-            .Should().Equal(_world.IdsOf("NewRegistrationApplication,TonnageChangeApplication"));
+            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
         (await Ids($"{Base}/applications?reExOrganisationId=reex-org-b"))
-            .Should().Equal(_world.IdsOf("NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB"));
-        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-c")).Should().BeEmpty();
+            .Should().Equal(_world.IdsOf("TonnageChangeApplication,DraftApplicationB"));
+        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-d"))
+            .Should().Equal(_world.IdsOf("NewRegistrationApplication"));
         (await Ids($"{Base}/applications?caseManagementWorkItemId={World.TonnageChangeWorkItem}"))
             .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
         (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}&applicationType=OrsChange"))
@@ -198,13 +199,15 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("material=NotKnown&material=NotKnown", "DraftApplicationB")]
     // With real values: either (RA-753 AC07).
     [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
-    [InlineData("nation=Scotland&nation=NotKnown", "NoNation,NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB")]
+    [InlineData("nation=Scotland&nation=NotKnown", "NoNation,TonnageChangeApplication,DraftApplicationB")]
     // Both filters: both must hold, as for any two filters.
     [InlineData("material=NotKnown&nation=NotKnown", "DraftApplicationB")]
     [InlineData("material=Paper&nation=NotKnown", "NoNation")]
     // Real values alone still match only through a registration that holds one.
     [InlineData("material=Paper", "NoNation")]
     [InlineData("nation=England", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    // A new registration's registration holds its material and nation from the start, so real values find it.
+    [InlineData("material=Wood&nation=NorthernIreland", "NewRegistrationApplication")]
     public async Task NotKnown_FindsTheApplicationsMaterialOrNationCannotOtherwiseMatch(string query, string expected)
     {
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
@@ -350,12 +353,12 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var all = await Ids($"{Base}/organisations");
 
         var second = await Page($"{Base}/organisations?limit=1&pageNumber=2");
-        second.GetProperty("totalItems").GetInt32().Should().Be(3);
+        second.GetProperty("totalItems").GetInt32().Should().Be(4);
         second.GetProperty("limit").GetInt32().Should().Be(1);
         second.GetProperty("items")[0].GetProperty("id").GetString().Should().Be(all[1]);
 
         var past = await Page($"{Base}/organisations?limit=100&pageNumber=2");
-        past.GetProperty("totalItems").GetInt32().Should().Be(3);
+        past.GetProperty("totalItems").GetInt32().Should().Be(4);
         past.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
@@ -409,7 +412,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Theory]
     [InlineData("OrsChangeApplication", "OrsChange", "AP27OC500112ABPL", "Submitted", "RegistrationA", 9)]
     [InlineData("TonnageChangeApplication", "TonnageChange", "AP27TC500390ABGL", "Queried", "RegistrationB", 10)]
-    [InlineData("NewRegistrationApplication", "NewRegistration", null, "Saved", "RegistrationB", 11)]
+    [InlineData("NewRegistrationApplication", "NewRegistration", null, "Saved", "RegistrationC", 11)]
     [InlineData("AnnualChargeApplication", "AnnualCharge", "AP27AC500112ABPL", "Approved", "RegistrationA", 12)]
     public async Task AnApplicationRowOfAnotherType_HasItsTypeReferenceStatusOrganisationAndLastChange_AndNoAccreditationNumberOrYear(
         string application,
@@ -438,8 +441,11 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             item.GetProperty("registrationId").GetString().Should().Be(_world.IdsOf(registration)[0]);
         switch (type)
         {
-            case "TonnageChange" or "NewRegistration":
+            case "TonnageChange":
                 AssertOrganisation(item, _world.OrganisationB, "Delta Green Recycling", 500390);
+                break;
+            case "NewRegistration":
+                AssertOrganisation(item, _world.OrganisationD, "Northgate Timber Ltd", 500777);
                 break;
             default:
                 AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
@@ -539,9 +545,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("q=AP27TC500390ABGL", "TonnageChangeApplication")]
     [InlineData("q=A27ER5001120018PL", "ApplicationA")]
     [InlineData("q=R25ER5001120018PL", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
-    [InlineData("q=R25SR5003900021GL", "NewRegistrationApplication,TonnageChangeApplication")]
+    [InlineData("q=R25SR5003900021GL", "TonnageChangeApplication")]
     [InlineData("q=500112", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
-    [InlineData("q=500390", "NewRegistrationApplication,TonnageChangeApplication,DraftApplicationB")]
+    [InlineData("q=500390", "TonnageChangeApplication,DraftApplicationB")]
     [InlineData("q=500112&applicationType=OrsChange&applicationType=AnnualCharge", "AnnualChargeApplication,OrsChangeApplication")]
     [InlineData("q=500112&applicationType=Accreditation", "ApplicationA")]
     [InlineData("q=500390&applicationType=OrsChange", "")]
@@ -581,7 +587,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     [Theory]
     [InlineData("accreditations", 1)]
-    [InlineData("applications", 3)]
+    [InlineData("applications", 2)]
     [InlineData("registrations", 1)]
     [InlineData("organisations", 1)]
     [InlineData("overseas-sites", 1)]
@@ -640,7 +646,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("?q=%20%20")]
     public async Task AnEmptyQ_IsTheSameAsNone(string query)
     {
-        (await Page($"{Base}/organisations{query}")).GetProperty("totalItems").GetInt32().Should().Be(3);
+        (await Page($"{Base}/organisations{query}")).GetProperty("totalItems").GetInt32().Should().Be(4);
     }
 
     // ---- AC07, AC08: filters ----
@@ -657,19 +663,19 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("applications?status=Approved", 1)]
     [InlineData("applications?applicationType=Accreditation&year=2027", 1)]
     [InlineData("applications?material=Plastic", 3)]
-    [InlineData("applications?material=Glass", 2)]
+    [InlineData("applications?material=Glass", 1)]
     [InlineData("applications?material=Glass&applicationType=Accreditation", 0)]
-    [InlineData("applications?nation=England&nation=Scotland", 5)]
+    [InlineData("applications?nation=England&nation=Scotland", 4)]
     [InlineData("applications?nation=Scotland&applicationType=TonnageChange", 1)]
-    [InlineData("registrations?status=Created", 1)]
+    [InlineData("registrations?status=Created", 2)]
     [InlineData("registrations?material=Glass&material=Plastic", 2)]
     [InlineData("registrations?nation=Scotland", 1)]
     [InlineData("registrations?nation=Wales", 0)]
     [InlineData("organisations?nation=Scotland", 1)]
     [InlineData("organisations?nation=England&nation=Scotland", 2)]
-    [InlineData("organisations?hasRegistration=true", 2)]
+    [InlineData("organisations?hasRegistration=true", 3)]
     [InlineData("organisations?hasRegistration=false", 1)]
-    [InlineData("organisations?hasRegistration=true&hasRegistration=false", 3)]
+    [InlineData("organisations?hasRegistration=true&hasRegistration=false", 4)]
     [InlineData("overseas-sites?status=Proposed", 1)]
     [InlineData("overseas-sites?country=Germany&country=Netherlands", 2)]
     [InlineData("overseas-sites?country=germany", 0)]
@@ -744,7 +750,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         var all = await Ids($"{Base}/registrations");
 
-        (await Ids($"{Base}/registrations?searchFields=registrationNumber")).Should().Equal(all).And.HaveCount(2);
+        (await Ids($"{Base}/registrations?searchFields=registrationNumber")).Should().Equal(all).And.HaveCount(3);
         await AssertProblem(
             await Get($"{Base}/registrations?searchFields=siteName"),
             HttpStatusCode.BadRequest,
@@ -770,7 +776,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
         var body = await Page(path);
         body.GetProperty("pageNumber").GetInt32().Should().Be(int.MaxValue);
-        body.GetProperty("totalItems").GetInt32().Should().Be(2);
+        body.GetProperty("totalItems").GetInt32().Should().Be(3);
         body.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
@@ -1013,8 +1019,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         public ObjectId OrganisationA { get; } = ObjectId.GenerateNewId();
         public ObjectId OrganisationB { get; } = ObjectId.GenerateNewId();
         public ObjectId OrganisationC { get; } = ObjectId.GenerateNewId();
+        public ObjectId OrganisationD { get; } = ObjectId.GenerateNewId();
         public ObjectId RegistrationA { get; } = ObjectId.GenerateNewId();
         public ObjectId RegistrationB { get; } = ObjectId.GenerateNewId();
+        public ObjectId RegistrationC { get; } = ObjectId.GenerateNewId();
         public ObjectId AccreditationA { get; } = ObjectId.GenerateNewId();
         public ObjectId AccreditationB { get; } = ObjectId.GenerateNewId();
         public ObjectId ApplicationA { get; } = ObjectId.GenerateNewId();
@@ -1067,6 +1075,15 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                         Name = "Empty Holdings (UK) Ltd.",
                         UpdatedAt = T0.AddMinutes(3),
                     },
+                    // Applying for its first registration.
+                    new OrganisationEntity
+                    {
+                        Id = OrganisationD,
+                        ReExOrganisationId = "reex-org-d",
+                        OrganisationNumber = 500777,
+                        Name = "Northgate Timber Ltd",
+                        UpdatedAt = T0.AddMinutes(4),
+                    },
                 ]);
 
             await mongo
@@ -1076,6 +1093,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Registration(RegistrationA, OrganisationA, "R24OLD5001120018PL", RegistrationStatus.Created, MaterialType.Plastic, Nation.England, T0, current: false, version: 1),
                     Registration(RegistrationA, OrganisationA, "R25ER5001120018PL", RegistrationStatus.Approved, MaterialType.Plastic, Nation.England, T0.AddHours(1), current: true, version: 2),
                     Registration(RegistrationB, OrganisationB, "R25SR5003900021GL", RegistrationStatus.Created, MaterialType.Glass, Nation.Scotland, T0.AddHours(2), current: true, version: 1),
+                    // A new registration's, created when its journey starts: no number until it is approved.
+                    Registration(RegistrationC, OrganisationD, null, RegistrationStatus.Created, MaterialType.Wood, Nation.NorthernIreland, T0.AddMinutes(150), current: true, version: 1),
                 ]);
 
             await mongo
@@ -1112,7 +1131,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Typed(TonnageChangeApplication, RegistrationB, "reex-org-b", "AP27TC500390ABGL", ApplicationStatus.Queried, T0.AddHours(10),
                         new TonnageChangeDetails { TargetAccreditationId = AccreditationB, FromBand = TonnageBand.Over10000, ToBand = TonnageBand.UpTo5000 },
                         TonnageChangeWorkItem),
-                    Typed(NewRegistrationApplication, RegistrationB, "reex-org-b", null, ApplicationStatus.Saved, T0.AddHours(11), new NewRegistrationDetails()),
+                    Typed(NewRegistrationApplication, RegistrationC, "reex-org-d", null, ApplicationStatus.Saved, T0.AddHours(11), new NewRegistrationDetails()),
                     Typed(AnnualChargeApplication, RegistrationA, "reex-org-a", "AP27AC500112ABPL", ApplicationStatus.Approved, T0.AddHours(12),
                         new AnnualChargeDetails { ChargeYear = 2027 }),
                 ]);
@@ -1128,7 +1147,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         }
 
         public static RegistrationEntity Registration(
-            ObjectId entityId, ObjectId organisationId, string number, RegistrationStatus status,
+            ObjectId entityId, ObjectId organisationId, string? number, RegistrationStatus status,
             MaterialType material, Nation? nation, DateTime validFrom, bool current, long version
         ) =>
             new()
