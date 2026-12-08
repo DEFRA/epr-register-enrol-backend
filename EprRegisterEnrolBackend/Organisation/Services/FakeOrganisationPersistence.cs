@@ -1,4 +1,5 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.Organisation.Models;
 using MongoDB.Bson;
@@ -71,6 +72,7 @@ public class FakeOrganisationPersistence
     // is dated as each read returns it, not at construction, so a process running across 1 January
     // reports the new year's number.
     private readonly TimeProvider _clock;
+    private readonly IConfiguration? _configuration;
     private readonly bool _includeDevExporters;
 
     public FakeOrganisationPersistence()
@@ -80,9 +82,15 @@ public class FakeOrganisationPersistence
     /// Whether to include the dedicated exporters (<see cref="DevExporterOrg"/>: orgs 50018 to 50022, 50025 for RA-682, and 50026 to 50029 for RA-765), which only
     /// DevExporterAccreditationSeedService accredits.
     /// </param>
-    public FakeOrganisationPersistence(TimeProvider clock, bool includeDevExporters)
+    /// <param name="configuration">For the current year override (<see cref="CurrentYear"/>), as the dev seeds use it.</param>
+    public FakeOrganisationPersistence(
+        TimeProvider clock,
+        bool includeDevExporters,
+        IConfiguration? configuration = null
+    )
     {
         _clock = clock;
+        _configuration = configuration;
         _includeDevExporters = includeDevExporters;
 
         _store.Add(
@@ -720,6 +728,8 @@ public class FakeOrganisationPersistence
             _store.Add(DevExporterOrganisation(DevExporterOrg.NoChangeRequests, ["902001", "902002"]));
             _store.Add(DevExporterOrganisation(DevExporterOrg.RegistrationOnly, []));
             _store.Add(DevExporterOrganisation(DevExporterOrg.NoOverseasSites, []));
+            // RA-812: decided ORS withdrawals, one granted and one refused.
+            _store.Add(DevExporterOrganisation(DevExporterOrg.WithdrawnOrs, ["905001", "905002"]));
             // The in-year ORS update journey's org.
             _store.Add(
                 DevExporterOrganisation(
@@ -814,7 +824,8 @@ public class FakeOrganisationPersistence
     // RA-425 orgs: a dedicated exporter, 50018 for the material dashboard pages (/manage) and
     // their ra-425 e2e journey (also a glass reprocessor for RA-697), 50019 for RA-492's in-year
     // add-ORS journey, 50020 for RA-697's empty change-request pages, 50021 for RA-697's registration-only
-    // manage pages (registered, never accredited), 50022 for their empty overseas-sites tabs (no ORSs either).
+    // manage pages (registered, never accredited), 50022 for their empty overseas-sites tabs (no ORSs either),
+    // 50050 for RA-812's decided ORS withdrawals.
     // DevExporterAccreditationSeedService gives each registration an Approved current-year
     // accreditation with ORSs. Each is its own org because many specs change the shared exporter
     // orgs, and an Approved current-year application on one of them would change its 2027
@@ -1172,7 +1183,7 @@ public class FakeOrganisationPersistence
     {
         if (!_includeDevExporters)
             return null;
-        var clockYear = _clock.GetUtcNow().Year;
+        var clockYear = CurrentRegistrationYear();
         foreach (var org in DevExporterOrg.All)
         {
             if (string.Equals(org.RegistrationId.ToString(), registrationId, StringComparison.OrdinalIgnoreCase))
@@ -1195,11 +1206,12 @@ public class FakeOrganisationPersistence
 
         var dated = organisation.ShallowCopy();
         dated.CompanyDetails = organisation.CompanyDetails?.ShallowCopy() ?? new();
-        dated.CompanyDetails.RegistrationNumber = exporter.RegistrationNumberFor(
-            _clock.GetUtcNow().Year
-        );
+        dated.CompanyDetails.RegistrationNumber = exporter.RegistrationNumberFor(CurrentRegistrationYear());
         return dated;
     }
+
+    private int CurrentRegistrationYear() =>
+        _configuration is null ? _clock.GetUtcNow().Year : CurrentYear.Now(_clock, _configuration);
 
     public Task<bool> CreateAsync(OrganisationModel organisation)
     {

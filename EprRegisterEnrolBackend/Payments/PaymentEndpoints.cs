@@ -25,6 +25,7 @@ public static class PaymentEndpoints
 {
     private const string NothingToPay = "This request has no charge to pay.";
     private const string NotAvailable = "Card payment through GOV.UK Pay is only available for the Environment Agency and Natural Resources Wales.";
+    private const string NotConfigured = "Card payment is not available right now, so it must be paid by bank transfer.";
     private const string OverLimit = "The total charge is over the card payment limit, so it must be paid by bank transfer.";
     private const string AlreadyPaid = "This request has already been paid.";
     private const string InProgress = "A payment for this request is already in progress.";
@@ -109,6 +110,8 @@ public static class PaymentEndpoints
         var amount = charged.Sum(s => s.ChargePence!.Value);
         if (amount > config.CardLimitPence)
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
+        if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
+            return notConfigured;
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
@@ -123,30 +126,36 @@ public static class PaymentEndpoints
             payments.Clock.GetUtcNow().UtcDateTime
         );
         payment.Description = description;
-        payment.GovUkPay = new GovUkPayDetails { Account = config.Account, ReturnTokenHash = Hash(token) };
+        payment.GovUkPay = new GovUkPayDetails
+        {
+            Service = regulator.Code,
+            Account = config.Account,
+            ReturnTokenHash = Hash(token),
+        };
 
         // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
         if (!await payments.Payments.InsertAsync(payment, ct))
             return Problem(InProgress, StatusCodes.Status409Conflict);
 
-        var returnUrl =
-            $"{config.FrontendBaseUrl.TrimEnd('/')}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
+        var returnUrl = ReturnUrl(config.FrontendBaseUrl, applicationId, token);
 
         GovPayResponse response;
         try
         {
             response = await payments.GovPay.CreatePaymentAsync(
-                amount,
-                reference,
-                description,
-                returnUrl,
-                GovPayLanguage(language),
+                regulator.Code,
+                new NewGovPayPayment(amount, reference, description, returnUrl, GovPayLanguage(language)),
                 ct
             );
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            logger.LogError(ex, "GOV.UK Pay could not be reached to create payment {PaymentId}", payment.PaymentId);
+            logger.LogError(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) could not be reached to create payment {PaymentId}",
+                regulator.Code,
+                payment.PaymentId
+            );
             await payments.Lifecycle.FailAsync(payment, null);
             return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
         }
@@ -154,7 +163,8 @@ public static class PaymentEndpoints
         if (!response.IsSuccess || response.PaymentId is null || response.NextUrl is null)
         {
             logger.LogError(
-                "GOV.UK Pay refused payment {PaymentId}: HTTP {Status}",
+                "GOV.UK Pay ({GovUkPayService}) refused payment {PaymentId}: HTTP {Status}",
+                regulator.Code,
                 payment.PaymentId,
                 response.HttpStatus
             );
@@ -181,6 +191,14 @@ public static class PaymentEndpoints
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
     }
 
+    /// <summary>
+    /// Where GOV.UK Pay sends the operator back to. RA-659: the accreditation-keyed address, not the manage path's
+    /// page for the change request. The frontend serves it both before and after the change application moved to the
+    /// manage path (after, by redirecting there), so the backend and frontend can deploy in either order.
+    /// </summary>
+    internal static string ReturnUrl(string frontendBaseUrl, string applicationId, string token) =>
+        $"{frontendBaseUrl.TrimEnd('/')}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
+
     // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
     // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
     private static async Task<IResult?> OpenAttemptRefusalAsync(
@@ -194,6 +212,20 @@ public static class PaymentEndpoints
         return previous.Exists(p => !p.Finished && p.GovUkPay?.PaymentId is not null)
             ? Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle)
             : null;
+    }
+
+    // RA-860: an agency whose GOV.UK Pay key isn't set takes no card payments: the rule CardAvailableAsync gives the
+    // frontend. Asked last, so a paid, in-progress or over-limit request gets that answer instead. Nothing is saved.
+    private static IResult? NotConfiguredRefusal(PaymentRegulator regulator, GovPayConfig config, ILogger logger)
+    {
+        if (config.TakesCardsFor(regulator))
+            return null;
+        logger.LogWarning(
+            "Card payment refused for {RegulatorCode}: {Secret} is not set",
+            regulator.Code,
+            GovPayConfig.ApiKeySecretName(regulator.Code)
+        );
+        return Problem(NotConfigured, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
     }
 
     // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
@@ -265,7 +297,7 @@ public static class PaymentEndpoints
         ).FirstOrDefault(r => r.RequestId == requestId && r.Status == ChangeRequestStatus.Submitted);
         if (request is null)
             return Results.NotFound();
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
         return Results.Ok(
             await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, verify == true, changes.CancellationToken)
         );
@@ -279,7 +311,7 @@ public static class PaymentEndpoints
     )
     {
         var requests = await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken);
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes);
+        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
         var views = new List<RequestPaymentView>();
         foreach (var request in requests.Where(r => r.Status == ChangeRequestStatus.Submitted))
             views.Add(
@@ -288,10 +320,12 @@ public static class PaymentEndpoints
         return Results.Ok(views);
     }
 
+    // RA-860: an agency part way through set-up, with no GOV.UK Pay key yet, is offered bank transfer instead.
     private static async Task<bool> CardAvailableAsync(
         string organisationId,
         string applicationId,
-        AccreditationChangeEndpoints.ChangeServices changes
+        AccreditationChangeEndpoints.ChangeServices changes,
+        GovPayConfig config
     )
     {
         var (_, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
@@ -299,7 +333,7 @@ public static class PaymentEndpoints
             applicationId,
             changes
         );
-        return PaymentRules.RegulatorFor(accreditation?.Nation) is not null;
+        return config.TakesCardsFor(PaymentRules.RegulatorFor(accreditation?.Nation));
     }
 
     private static IResult Problem(string detail, int status, string? title = null) =>

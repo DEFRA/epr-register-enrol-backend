@@ -119,6 +119,12 @@ public class GovUkPayDetails
 {
     public string? PaymentId { get; set; }
 
+    /// <summary>
+    /// RA-860: the GOV.UK Pay service, by agency (EA or NRW), the attempt was sent to; its status is asked of the same
+    /// one. Null on payments made before it was recorded, until <see cref="GovUkPayServiceBackfill"/> sets it.
+    /// </summary>
+    public string? Service { get; set; }
+
     /// <summary>test or live: which kind of key created the payment.</summary>
     public required string Account { get; set; }
 

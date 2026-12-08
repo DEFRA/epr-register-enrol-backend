@@ -40,11 +40,13 @@ public static class SiteIdAllocation
     /// AccreditationApplicationModel each year, so RegistrationId (not the non-nullable OrganisationId) is what
     /// actually identifies "this registration" across every year's application. RA-516: GetOrsIdsByRegistrationAsync
     /// filters by RegistrationId server-side. Every OrsId string is included regardless of Selected status or origin
-    /// (operator-added or ReEx-seeded): a deselected site keeps its id permanently. When RegistrationId is null there
-    /// is by definition no cross-year history to scope against, so this falls back to the application's own sites.
+    /// (operator-added or ReEx-seeded): a deselected site keeps its id permanently. RA-659: the scope is
+    /// <see cref="RegistrationOrsIds"/>, which a new registered ORS's submission reads too. When RegistrationId is
+    /// null there is by definition no cross-year history to scope against, so this falls back to the application's
+    /// own sites.
     /// </summary>
     public static async Task<IEnumerable<string?>> OrsIdScopeAsync(
-        IAccreditationApplicationPersistence persistence,
+        RegistrationOrsIds orsIds,
         AccreditationApplicationModel application,
         IClientSessionHandle? session
     )
@@ -52,7 +54,13 @@ public static class SiteIdAllocation
         if (application.RegistrationId is null)
             return (application.OverseasSites?.Sites ?? []).Select(s => s.OrsId);
 
-        return await persistence.GetOrsIdsByRegistrationAsync(application.RegistrationId, session);
+        return await orsIds.TakenAsync(
+            application.OrganisationId,
+            application.RegistrationId,
+            application.MaterialType,
+            session,
+            CancellationToken.None
+        );
     }
 
     /// <summary>

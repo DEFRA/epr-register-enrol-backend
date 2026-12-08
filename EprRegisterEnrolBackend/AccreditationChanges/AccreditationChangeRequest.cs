@@ -29,31 +29,38 @@ public class AccreditationChangeRequest
     public const string WithdrawOverseasSiteChangeType = "withdraw-overseas-site";
     public const string UpgradeTonnageBandChangeType = "upgrade-tonnage-band";
 
+    /// <summary>
+    /// RA-659: the type of an item adding a brand-new ORS to the registration (RA-681's typeId). Registration-only: it
+    /// belongs to no accreditation.
+    /// </summary>
+    public const string AddNewOverseasSiteChangeType = "add-new-overseas-site";
+
     [BsonId]
     public string RequestId { get; set; } = Guid.NewGuid().ToString();
-
-    /// <summary>
-    /// RA-682: what the request changes as a whole: an add-ORS request when it adds any ORS (it is charged), an update
-    /// when it only changes ORS details. Set from the items at submit; until then the view derives it
-    /// (<see cref="ChangeRequestRules.RequestChangeType"/>), so a draft's stored value may be the default. Each item
-    /// carries its own type, which is what Case Management is sent.
-    /// </summary>
-    public string ChangeType { get; set; } = AddOverseasSiteChangeType;
 
     public required string OrganisationId { get; set; }
 
     /// <summary>
-    /// The Approved accreditation application this request changes. RA-697: null for a registration-only request,
-    /// which is read by organisation, registration, material and year instead.
+    /// The Approved accreditation application this request's accreditation items change. RA-659: a request holds at
+    /// most one, and it is null while the request holds no accreditation item (a registration-only request). Each
+    /// item carries its own (<see cref="ChangeRequestItem.AccreditationApplicationId"/>), which is what Case
+    /// Management is sent.
     /// </summary>
     public string? ApplicationId { get; set; }
 
-    /// <summary>The ReEx registration id; what a registration-only request is keyed by.</summary>
+    /// <summary>
+    /// The ReEx registration id. RA-659: every request is scoped by organisation, registration and material, so one
+    /// draft holds registration-only and accreditation items alike.
+    /// </summary>
     public string? RegistrationId { get; set; }
 
     [BsonRepresentation(BsonType.String)]
     public required MaterialType MaterialType { get; set; }
 
+    /// <summary>
+    /// The year of the accreditation its accreditation items belong to (the current accreditation year). RA-659: not
+    /// part of the request's scope, as a registration has no year.
+    /// </summary>
     public required int Year { get; set; }
 
     public string? AccreditationReference { get; set; }
@@ -62,6 +69,33 @@ public class AccreditationChangeRequest
     public ChangeRequestStatus Status { get; set; } = ChangeRequestStatus.InProgress;
 
     public List<ChangeRequestSite> Sites { get; set; } = [];
+
+    /// <summary>
+    /// RA-659: the ORS ids of new ORSs removed from the draft after submit gave them one. ORS ids are never reused, so
+    /// they stay used up (<see cref="AccreditationApplication.Services.RegistrationOrsIds"/>), and a draft holding any
+    /// is kept when its last item is removed.
+    /// </summary>
+    public List<string> RetiredOrsIds { get; set; } = [];
+
+    /// <summary>
+    /// RA-659: removes a site item from the draft, retiring the ORS id a new ORS was given at submit. Returns whether
+    /// the draft can now be deleted: it holds no item and no retired ORS id.
+    /// </summary>
+    public bool RemoveSite(ChangeRequestSite item)
+    {
+        Sites.Remove(item);
+        if (item.IsNewSite && !string.IsNullOrWhiteSpace(item.OrsId))
+            RetiredOrsIds.Add(item.OrsId);
+        return IsEmpty && RetiredOrsIds.Count == 0;
+    }
+
+    /// <summary>
+    /// RA-659: a request holding no item. A draft kept only for its <see cref="RetiredOrsIds"/> is one: outside
+    /// storage it reads as no draft, and the next item added takes it up again.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsEmpty => !Items.Any();
 
     /// <summary>A tonnage band upgrade request's single item; such a request has no sites.</summary>
     public TonnageBandUpgradeItem? TonnageBandUpgrade { get; set; }
@@ -142,6 +176,53 @@ public class AccreditationChangeRequest
             site.ChargePence = null;
     }
 
+    /// <summary>
+    /// RA-659: whether items of this type belong to an accreditation: adding a registered ORS to it, updating or
+    /// withdrawing (RA-676) an approved ORS, and a tonnage band upgrade. Any other type (a new registered ORS) belongs
+    /// to the registration only.
+    /// </summary>
+    public static bool IsAccreditationChangeType(string changeType) =>
+        changeType
+            is AddOverseasSiteChangeType
+                or UpdateOverseasSiteChangeType
+                or WithdrawOverseasSiteChangeType
+                or UpgradeTonnageBandChangeType;
+
+    /// <summary>
+    /// RA-659: the accreditation application an item belongs to: its own, or for an accreditation item stored before
+    /// items carried one, the request's (it then held nothing else). Null for a registration-only item. RA-697's
+    /// registration-only ORS updates are of an accreditation type but carry none; they are only ever seeded, and
+    /// submitted, so their request never takes an accreditation to be misread as theirs.
+    /// </summary>
+    public string? AccreditationApplicationIdOf(ChangeRequestItem item) =>
+        item.AccreditationApplicationId
+        ?? (IsAccreditationChangeType(item.ChangeType) && item is not ChangeRequestSite { IsRegisteredUpdate: true }
+            ? ApplicationId
+            : null);
+
+    /// <summary>
+    /// RA-659: makes the request the accreditation's, when it holds none yet. False if it already holds another
+    /// accreditation: a request holds at most one.
+    /// </summary>
+    public bool TryHoldAccreditation(string applicationId, string? accreditationReference, int year)
+    {
+        if (ApplicationId is not null)
+            return ApplicationId == applicationId;
+        ApplicationId = applicationId;
+        AccreditationReference = accreditationReference;
+        Year = year;
+        return true;
+    }
+
+    /// <summary>RA-659: lets go of the request's accreditation once none of its items belongs to it.</summary>
+    public void ReleaseAccreditationIfUnused()
+    {
+        if (Items.Any(item => AccreditationApplicationIdOf(item) is not null))
+            return;
+        ApplicationId = null;
+        AccreditationReference = null;
+    }
+
     /// <summary>Moves every item with the request: to Submitted on submit, back to InProgress on reopen.</summary>
     public void SetItemStatuses(ChangeItemStatus status)
     {
@@ -166,6 +247,13 @@ public abstract class ChangeRequestItem
 
     [BsonRepresentation(BsonType.String)]
     public ChangeItemStatus Status { get; set; } = ChangeItemStatus.InProgress;
+
+    /// <summary>
+    /// RA-659: the Approved accreditation application an accreditation item belongs to, sent to Case Management with
+    /// the item. Null on a registration-only item, and on an accreditation item stored before RA-659: read it through
+    /// <see cref="AccreditationChangeRequest.AccreditationApplicationIdOf"/>.
+    /// </summary>
+    public string? AccreditationApplicationId { get; set; }
 
     /// <summary>When a granted change took effect.</summary>
     public DateTime? ValidFrom { get; set; }
@@ -229,15 +317,59 @@ public class ChangeRequestSite : ChangeRequestItem
     /// </summary>
     public int? ChargePence { get; set; }
 
+    /// <summary>
+    /// RA-659: what the item does, from its <see cref="ChangeRequestItem.ChangeType"/>: the one place a site's change
+    /// type maps to a kind, which the rules, the grant and the Case Management payload switch on.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public SiteChangeKind Kind =>
+        ChangeType switch
+        {
+            AccreditationChangeRequest.AddOverseasSiteChangeType => SiteChangeKind.AddToAccreditation,
+            AccreditationChangeRequest.UpdateOverseasSiteChangeType => SiteChangeKind.Update,
+            AccreditationChangeRequest.WithdrawOverseasSiteChangeType => SiteChangeKind.Withdrawal,
+            AccreditationChangeRequest.AddNewOverseasSiteChangeType => SiteChangeKind.NewSite,
+            _ => SiteChangeKind.Unknown,
+        };
+
     /// <summary>RA-682: an update-overseas-site item changes an accredited ORS's details rather than adding it.</summary>
     [BsonIgnore]
     [JsonIgnore]
-    public bool IsUpdate => ChangeType == AccreditationChangeRequest.UpdateOverseasSiteChangeType;
+    public bool IsUpdate => Kind == SiteChangeKind.Update;
+
+    /// <summary>
+    /// RA-683: an update of a registered (not approved) ORS's details. It is on the registration draft, belongs to no
+    /// accreditation, and is never charged. Marked by <see cref="Selected"/> being false, which an accredited update
+    /// never has.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsRegisteredUpdate => IsUpdate && Selected == false;
+
+    /// <summary>RA-659: an add-new-overseas-site item adds a brand-new ORS, whose details are all in <see cref="Answers"/>.</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsNewSite => Kind == SiteChangeKind.NewSite;
 
     /// <summary>RA-676: a withdraw-overseas-site item withdraws an approved ORS. It has no answers, evidence or charge.</summary>
     [BsonIgnore]
     [JsonIgnore]
-    public bool IsWithdrawal => ChangeType == AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
+    public bool IsWithdrawal => Kind == SiteChangeKind.Withdrawal;
+
+    /// <summary>
+    /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
+    /// ORS" / "New registered ORS" label follows (RA-681). False for every new ORS until RA-667; null on other types,
+    /// which take theirs from the ORS.
+    /// </summary>
+    public bool? Selected { get; set; }
+
+    /// <summary>
+    /// RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to. Null on
+    /// any other item. It is the caseworker's date as entered, from 00:00 UTC, as an ORS update's interim sites are
+    /// withdrawn from its approval date (RA-767, RA-782): the ORS is not accredited on that day itself.
+    /// </summary>
+    public DateTime? ValidTo { get; set; }
 
     /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,
@@ -260,9 +392,10 @@ public class ChangeRequestSite : ChangeRequestItem
 }
 
 /// <summary>
-/// RA-682: the ORS details an operator may change in year. Country, coordinates, recycling operations, Basel
-/// codes, conditions of export and BES are locked (AC02), so they are not here. The ORS holds no state or
-/// postcode, so neither is here either.
+/// RA-682: the ORS details an operator may change in year. An accredited ORS's country, coordinates, recycling
+/// operations, Basel codes, conditions of export and BES are locked (AC02), so they are null here. RA-683: a
+/// registered ORS's update changes every one but the last three, so it holds the state or region, postcode,
+/// country, coordinates and recycling operations too.
 /// </summary>
 public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
 {
@@ -274,6 +407,40 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
     public string? ContactEmail { get; init; }
     public string? ContactPhone { get; init; }
     public string? RepatriatedLoads { get; init; }
+    public string? StateOrRegion { get; init; }
+    public string? Postcode { get; init; }
+    public string? Country { get; init; }
+    public string? Coordinates { get; init; }
+
+    /// <summary>RA-683: null for an accredited update, which cannot change them.</summary>
+    public List<string>? OperationCodes { get; init; }
+
+    // A record compares lists by reference; two sets of details are the same when their codes are, in any order.
+    public bool Equals(OverseasSiteDetails? other) =>
+        other is not null
+        && (SiteName, AddressLine1, AddressLine2, TownOrCity, ContactName, ContactEmail, ContactPhone, RepatriatedLoads)
+            == (other.SiteName, other.AddressLine1, other.AddressLine2, other.TownOrCity, other.ContactName, other.ContactEmail, other.ContactPhone, other.RepatriatedLoads)
+        && (StateOrRegion, Postcode, Country, Coordinates)
+            == (other.StateOrRegion, other.Postcode, other.Country, other.Coordinates)
+        && SameCodes(OperationCodes, other.OperationCodes);
+
+    public override int GetHashCode() => HashCode.Combine(SiteName, AddressLine1, TownOrCity, ContactEmail);
+
+    internal OverseasSiteDetails WithCodes(List<string>? codes) => this with { OperationCodes = codes };
+
+    internal static bool SameCodes(IEnumerable<string>? a, IEnumerable<string>? b) =>
+        a is null || b is null ? a is null && b is null : a.ToHashSet(StringComparer.Ordinal).SetEquals(b);
+
+    /// <summary>RA-683: every detail of a registered ORS, which an update of it can change.</summary>
+    public static OverseasSiteDetails FromRegistered(OverseasSiteModel site) =>
+        From(site) with
+        {
+            StateOrRegion = site.StateOrRegion,
+            Postcode = site.Postcode,
+            Country = site.Country,
+            Coordinates = site.Coordinates,
+            OperationCodes = [.. site.OperationCodes],
+        };
 
     /// <summary>The details as an ORS, a PATCH body or another set of details holds them.</summary>
     public static OverseasSiteDetails From(IOverseasSiteDetailsFields fields) =>
@@ -295,17 +462,23 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
     /// </summary>
     internal static IReadOnlyList<DetailField> Fields { get; } =
     [
-        new(d => d.SiteName, (d, v) => d with { SiteName = v }),
-        new(d => d.AddressLine1, (d, v) => d with { AddressLine1 = v }),
-        new(d => d.AddressLine2, (d, v) => d with { AddressLine2 = v }, Optional: true),
-        new(d => d.TownOrCity, (d, v) => d with { TownOrCity = v }),
-        new(d => d.ContactName, (d, v) => d with { ContactName = v }),
-        new(d => d.ContactEmail, (d, v) => d with { ContactEmail = v }),
-        new(d => d.ContactPhone, (d, v) => d with { ContactPhone = v }, Optional: true),
-        new(d => d.RepatriatedLoads, (d, v) => d with { RepatriatedLoads = v }),
+        new(nameof(OverseasSiteDetails.SiteName), d => d.SiteName, (d, v) => d with { SiteName = v }),
+        new(nameof(OverseasSiteDetails.AddressLine1), d => d.AddressLine1, (d, v) => d with { AddressLine1 = v }),
+        new(nameof(OverseasSiteDetails.AddressLine2), d => d.AddressLine2, (d, v) => d with { AddressLine2 = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.TownOrCity), d => d.TownOrCity, (d, v) => d with { TownOrCity = v }),
+        new(nameof(OverseasSiteDetails.ContactName), d => d.ContactName, (d, v) => d with { ContactName = v }),
+        new(nameof(OverseasSiteDetails.ContactEmail), d => d.ContactEmail, (d, v) => d with { ContactEmail = v }),
+        new(nameof(OverseasSiteDetails.ContactPhone), d => d.ContactPhone, (d, v) => d with { ContactPhone = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.RepatriatedLoads), d => d.RepatriatedLoads, (d, v) => d with { RepatriatedLoads = v }),
+        // RA-683: only a registered ORS's update holds these; an accredited one's are null, so they never change.
+        new(nameof(OverseasSiteDetails.StateOrRegion), d => d.StateOrRegion, (d, v) => d with { StateOrRegion = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.Postcode), d => d.Postcode, (d, v) => d with { Postcode = v }, Optional: true),
+        new(nameof(OverseasSiteDetails.Country), d => d.Country, (d, v) => d with { Country = v }),
+        new(nameof(OverseasSiteDetails.Coordinates), d => d.Coordinates, (d, v) => d with { Coordinates = v }),
     ];
 
     internal sealed record DetailField(
+        string Name,
         Func<OverseasSiteDetails, string?> Get,
         Func<OverseasSiteDetails, string?, OverseasSiteDetails> Set,
         bool Optional = false
@@ -314,6 +487,28 @@ public sealed record OverseasSiteDetails : IOverseasSiteDetailsFields
         /// <summary>A sent value as it is kept: trimmed, and a blank optional one cleared.</summary>
         public string? Clean(string value) => Optional && string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
+}
+
+/// <summary>
+/// RA-659: what a site item does, read from its stored change type (<see cref="ChangeRequestSite.Kind"/>). Never
+/// stored or sent: the change type is.
+/// </summary>
+public enum SiteChangeKind
+{
+    /// <summary>A change type this service doesn't know, which has no rules or grant.</summary>
+    Unknown,
+
+    /// <summary>RA-492: adds a registered ORS to the accreditation. The only charged kind.</summary>
+    AddToAccreditation,
+
+    /// <summary>RA-682: changes an accredited ORS's details.</summary>
+    Update,
+
+    /// <summary>RA-676: withdraws an approved ORS from the accreditation.</summary>
+    Withdrawal,
+
+    /// <summary>RA-659: adds a brand-new ORS to the registration.</summary>
+    NewSite,
 }
 
 /// <summary>
@@ -553,6 +748,27 @@ public class PatchQueriedSiteRequest
     public List<string>? OperationCodes { get; set; }
     public List<string>? BaselCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
+}
+
+/// <summary>
+/// RA-659: a new ORS's details, as each step of the operator's journey sends them: POST starts the ORS with its name,
+/// and PATCH sends a step's fields. A null property leaves the stored answer unchanged; an optional one sent blank is
+/// cleared.
+/// </summary>
+public class NewOverseasSiteRequest
+{
+    public string? SiteName { get; set; }
+    public string? AddressLine1 { get; set; }
+    public string? AddressLine2 { get; set; }
+    public string? TownOrCity { get; set; }
+    public string? StateOrRegion { get; set; }
+    public string? Postcode { get; set; }
+    public string? Country { get; set; }
+    public string? Coordinates { get; set; }
+    public string? ContactName { get; set; }
+    public string? ContactEmail { get; set; }
+    public string? ContactPhone { get; set; }
+    public List<string>? OperationCodes { get; set; }
 }
 
 /// <summary>RA-698: Case Management's query on an item, pushed by ManagementBe.</summary>

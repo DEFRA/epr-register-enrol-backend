@@ -44,6 +44,23 @@ public sealed class OverseasSiteVersionStore(
                 & Builders<OverseasSiteEntity>.Filter.Eq(x => x.Status, OverseasSiteStatus.Active),
             cancellationToken: cancellationToken
         );
+
+    /// <summary>
+    /// RA-659: the ORS ids of every ORS the registration has (current versions), whatever its status: a discarded or
+    /// withdrawn ORS keeps its id, so it is never given out again.
+    /// </summary>
+    public async Task<List<string?>> FindOrsIdsByRegistrationAsync(
+        ObjectId registrationEntityId,
+        CancellationToken cancellationToken
+    ) =>
+        [
+            .. (
+                await Versions.FindAllCurrentAsync(
+                    Builders<OverseasSiteEntity>.Filter.Eq(x => x.RegistrationId, registrationEntityId),
+                    cancellationToken: cancellationToken
+                )
+            ).Select(ors => ors.OrsId),
+        ];
 }
 
 public static class OverseasSiteVersionStoreServiceCollectionExtensions

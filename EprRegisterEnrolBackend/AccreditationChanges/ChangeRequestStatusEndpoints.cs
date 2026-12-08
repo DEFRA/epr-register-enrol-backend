@@ -18,7 +18,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// its approval date, which Case Management sends as <c>effectiveDate</c> (the UK date the update was determined). A
 /// push without one, from a Case Management that predates it, falls back to the UK date of <c>occurredAt</c>.
 /// RA-676: <c>approved</c> for a withdraw-ORS item must carry the <c>effectiveDate</c> the caseworker entered, which the
-/// site is withdrawn from, like an add.
+/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held from 00:00 UTC as entered,
+/// as an update's date is (RA-767, RA-782): the ORS is valid up to the start of that day.
 /// </summary>
 public static class ChangeRequestStatusEndpoints
 {
@@ -123,11 +124,18 @@ public static class ChangeRequestStatusEndpoints
             if (RejectMissingEffectiveDate(logger, known, push) is { } missingEffectiveDate)
                 return missingEffectiveDate;
 
+            var unitApplicationId = await UnitApplicationIdAsync(
+                known,
+                push,
+                applications,
+                httpContext.RequestServices.GetRequiredService<IConfiguration>(),
+                httpContext.RequestServices.GetRequiredService<TimeProvider>()
+            );
             try
             {
                 var result = await unitOfWork.RunAsync(
                     Operation,
-                    known.ApplicationId ?? "",
+                    unitApplicationId,
                     (session, token) => ApplyPushAsync(stores, logger, push, session, token),
                     cancellationToken
                 );
@@ -168,6 +176,34 @@ public static class ChangeRequestStatusEndpoints
             detail: "The change request was being changed at the same time. Try again.",
             statusCode: StatusCodes.Status503ServiceUnavailable
         );
+    }
+
+    // The accreditation application the unit of work migrates and syncs: the pushed item's own accreditation. RA-659:
+    // a registration-only item has none, but the grant of a new registered ORS also adds it to the registration's
+    // current Approved accreditation application, when there is one, so the unit of work syncs that.
+    private static async Task<string> UnitApplicationIdAsync(
+        AccreditationChangeRequest known,
+        Push push,
+        IAccreditationApplicationPersistence applications,
+        IConfiguration configuration,
+        TimeProvider clock
+    )
+    {
+        if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
+            return "";
+        if (known.AccreditationApplicationIdOf(pushed) is { } applicationId)
+            return applicationId;
+        if (!(pushed.IsNewSite || pushed.IsRegisteredUpdate) || push.MappedStatus != ChangeItemStatus.Approved)
+            return "";
+        var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
+            applications,
+            configuration,
+            clock,
+            known,
+            Decision(push.Request).EffectiveDate,
+            session: null
+        );
+        return accreditation?.ApplicationId ?? "";
     }
 
     // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-676: a
@@ -257,7 +293,11 @@ public static class ChangeRequestStatusEndpoints
                 );
                 return refused;
             }
-            item.ValidFrom = decision.ValidFrom;
+            // RA-812: a withdrawn ORS is valid to the date the caseworker entered; anything else is valid from it.
+            if (item.IsWithdrawal)
+                item.ValidTo = decision.EffectiveDate;
+            else
+                item.ValidFrom = decision.EffectiveDate;
         }
 
         if (push.MappedStatus is { } status)
@@ -275,18 +315,30 @@ public static class ChangeRequestStatusEndpoints
     // landed here (a lost reply, or a failed write on its side). Accepting a repeat with another date would let it
     // commit that date while the site stays accredited from this one, so it is a 409. Null when the dates agree, the
     // push is not an approval, the item holds no date to compare, or (RA-782) the item is an update, whose date is
-    // the day it was determined, which a caseworker doesn't correct.
+    // the day it was determined, which a caseworker doesn't correct. RA-659: nor a new ORS, which Case Management
+    // dates from its confirm contact, so a retry on a later day names a later date, and which no caseworker corrects.
+    // It stays registered from the first date. RA-812: a withdrawal's date is its ValidTo, or its ValidFrom if granted
+    // before ValidTo existed.
     private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
     {
-        if (push.MappedStatus != ChangeItemStatus.Approved || item.IsUpdate || item.ValidFrom is not { } grantedFrom)
+        var granted = item.IsWithdrawal ? item.ValidTo ?? item.ValidFrom : item.ValidFrom;
+        if (
+            push.MappedStatus != ChangeItemStatus.Approved
+            || item.IsUpdate
+            || item.IsNewSite
+            || granted is not { } grantedDate
+        )
             return null;
 
-        var grantedOn = DateOnly.FromDateTime(grantedFrom);
+        var grantedOn = DateOnly.FromDateTime(grantedDate);
         if (push.Request.EffectiveDate == grantedOn)
             return null;
 
+        // A withdrawal's date is the one it is valid to; anything else's, the one it is valid from.
+        var dateKind = item.IsWithdrawal ? "valid to" : "valid from";
         logger.LogWarning(
-            "Change request status push: item already Approved from {GrantedFrom} and cannot take effectiveDate={EffectiveDate} for workItemId={WorkItemId} correlationId={CorrelationId}",
+            "Change request status push: item already Approved, {DateKind} {GrantedOn}, and cannot take effectiveDate={EffectiveDate} for workItemId={WorkItemId} correlationId={CorrelationId}",
+            dateKind,
             grantedOn,
             push.Request.EffectiveDate,
             push.WorkItemId,
@@ -294,7 +346,7 @@ public static class ChangeRequestStatusEndpoints
         );
         return Results.Conflict(
             FormattableString.Invariant(
-                $"The change request item is already Approved from {grantedOn:yyyy-MM-dd} and cannot take a different effectiveDate."
+                $"The change request item is already Approved, {dateKind} {grantedOn:yyyy-MM-dd}, and cannot take a different effectiveDate."
             )
         );
     }

@@ -23,7 +23,7 @@ public static class ChangeRequestRules
     public const string BesEvidence = "besEvidence";
 
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages =
-        new Dictionary<string, string>
+        new Dictionary<string, string>(NewOverseasSiteRules.MissingFieldMessages)
         {
             [Country] = "Enter the country of the overseas reprocessing site.",
             [Coordinates] = "Enter the coordinates of the overseas reprocessing site.",
@@ -214,36 +214,33 @@ public static class ChangeRequestRules
     public static int ChargeableSites(AccreditationChangeRequest request) => request.Sites.Count(IsChargeable);
 
     /// <summary>
-    /// RA-682: the request's own type, from its items: add-ORS when it adds any ORS (so it is charged), an update when
-    /// it only changes ORS details.
+    /// RA-767: the type of a submission holding these sites. Any add to the accreditation makes it an add-ORS
+    /// submission, the only charged one. Otherwise, RA-659: only new ORSs is a new-ORS submission; RA-676: only
+    /// withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is an update. None of those is
+    /// charged.
     /// </summary>
-    public static string RequestChangeType(AccreditationChangeRequest request)
+    public static string SitesChangeType(IReadOnlyCollection<ChangeRequestSite> sites)
     {
-        // A registration-only request (RA-697) keeps its stored type, and so does a tonnage band upgrade, which has
-        // no sites.
-        if (request.ApplicationId is null || request.Sites.Count == 0)
-            return request.ChangeType;
-        // RA-676: a request holding only withdrawals is a withdrawal; one holding only withdrawals and updates is an
-        // update. Neither is charged.
-        if (request.Sites.All(s => s.IsWithdrawal))
-            return AccreditationChangeRequest.WithdrawOverseasSiteChangeType;
-        if (request.Sites.All(s => s.IsUpdate || s.IsWithdrawal))
-            return AccreditationChangeRequest.UpdateOverseasSiteChangeType;
-        // A request without adds that was reopened and then had an ORS added is an add-ORS request now.
-        return request.ChangeType
-            is AccreditationChangeRequest.UpdateOverseasSiteChangeType
-                or AccreditationChangeRequest.WithdrawOverseasSiteChangeType
-            ? AccreditationChangeRequest.AddOverseasSiteChangeType
-            : request.ChangeType;
+        if (sites.Any(IsChargeable))
+            return AccreditationChangeRequest.AddOverseasSiteChangeType;
+        if (sites.Count > 0 && sites.All(s => s.IsNewSite))
+            return AccreditationChangeRequest.AddNewOverseasSiteChangeType;
+        return sites.All(s => s.IsWithdrawal)
+            ? AccreditationChangeRequest.WithdrawOverseasSiteChangeType
+            : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
-    {
-        if (requestSite.IsUpdate)
-            return UpdateOverseasSiteRules.MissingFields(site, requestSite);
-        if (requestSite.IsWithdrawal)
-            return WithdrawOverseasSiteRules.MissingFields(site);
+    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite) =>
+        requestSite.Kind switch
+        {
+            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
+            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite),
+            SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
+            _ => AddToAccreditationMissingFields(site, requestSite),
+        };
 
+    private static List<string> AddToAccreditationMissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    {
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
         if (string.IsNullOrWhiteSpace(effective.Country))
@@ -333,6 +330,13 @@ public static class ChangeRequestRules
         );
     }
 
+    /// <summary>
+    /// RA-659: whether the item's ORS is approved (selected) or only registered, which its RA-681 label follows: a new
+    /// ORS's own flag, an update's ORS's, and false for adding a registered ORS to an accreditation.
+    /// </summary>
+    public static bool Selected(ChangeRequestSite item, OverseasSiteModel? site) =>
+        item.Selected ?? (item.IsUpdate && site?.Selected == true);
+
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation
@@ -372,14 +376,16 @@ public static class ChangeRequestRules
                     requestSite.InterimSiteChanges,
                     !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
-                    requestSite.WithdrawnInterimSiteIds
+                    request.AccreditationApplicationIdOf(requestSite),
+                    Selected(requestSite, site),
+                    requestSite.WithdrawnInterimSiteIds,
+                    requestSite.ValidTo
                 );
             })
             .ToList();
 
         return new ChangeRequestView(
             request.RequestId,
-            RequestChangeType(request),
             request.Status,
             request.CreatedAt,
             request.UpdatedAt,
@@ -420,8 +426,14 @@ public sealed record ChangeRequestSiteView(
     // and OECD, conditions of export not met) and Case Management can't hold the item. On an add or an update.
     bool BesEvidenceUploadAllowed = false,
     QueryDetailsView? Query = null,
+    // RA-659: the accreditation application the item belongs to; null for a registration-only item.
+    string? AccreditationApplicationId = null,
+    // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
+    bool Selected = false,
     // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
-    List<int>? WithdrawnInterimSiteIds = null
+    List<int>? WithdrawnInterimSiteIds = null,
+    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    DateTime? ValidTo = null
 );
 
 /// <summary>
@@ -456,7 +468,6 @@ public sealed record InterimSiteEditView(
 /// </summary>
 public sealed record ChangeRequestView(
     string RequestId,
-    string ChangeType,
     ChangeRequestStatus Status,
     DateTime CreatedAt,
     DateTime UpdatedAt,

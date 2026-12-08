@@ -5,9 +5,10 @@ using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
-// In-memory IChangeRequestPersistence with the same contract as the Mongo one: one InProgress
-// request per accreditation (none for registration-only requests) and optimistic concurrency on Version. Stores deep copies so a test
-// can't pass by mutating the object an endpoint handed back.
+// In-memory IChangeRequestPersistence with the same contract as the Mongo one: one InProgress request per
+// organisation, registration and material (RA-659; a request without a registration id is outside the rule) and
+// optimistic concurrency on Version. Stores deep copies so a test can't pass by mutating the object an endpoint handed
+// back.
 public class FakeChangeRequestPersistence : IChangeRequestPersistence
 {
     private readonly Lock _lock = new();
@@ -26,6 +27,12 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
     {
         lock (_lock)
             _requests.Add(Copy(request));
+    }
+
+    public void Clear()
+    {
+        lock (_lock)
+            _requests.Clear();
     }
 
     public Task<AccreditationChangeRequest?> GetDraftAsync(
@@ -65,7 +72,6 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year,
         CancellationToken ct = default
     )
     {
@@ -76,14 +82,43 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
                         r.OrganisationId == organisationId
                         && r.RegistrationId == registrationId
                         && r.MaterialType == materialType
-                        && r.Year == year
-                        && r.ApplicationId is null
                     )
                     .OrderByDescending(r => r.CreatedAt)
                     .Select(Copy)
                     .ToList()
             );
     }
+
+    public Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        CancellationToken ct = default
+    )
+    {
+        lock (_lock)
+        {
+            var draft = _requests.Find(r =>
+                r.OrganisationId == organisationId
+                && r.RegistrationId == registrationId
+                && r.MaterialType == materialType
+                && r.Status == ChangeRequestStatus.InProgress
+            );
+            return Task.FromResult(draft is null ? null : Copy(draft));
+        }
+    }
+
+    // The one-draft index: another InProgress request for the same organisation, registration and material.
+    private bool AnotherDraftFor(AccreditationChangeRequest request) =>
+        request.Status == ChangeRequestStatus.InProgress
+        && request.RegistrationId is not null
+        && _requests.Exists(r =>
+            r.RequestId != request.RequestId
+            && r.OrganisationId == request.OrganisationId
+            && r.RegistrationId == request.RegistrationId
+            && r.MaterialType == request.MaterialType
+            && r.Status == ChangeRequestStatus.InProgress
+        );
 
     public Task<AccreditationChangeRequest?> GetByCaseManagementWorkItemIdAsync(
         Guid workItemId,
@@ -104,17 +139,7 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
     {
         lock (_lock)
         {
-            // As the one-draft index: unique among the accreditation's InProgress requests only, so a request that is
-            // already submitted can be inserted beside the draft.
-            if (
-                request.ApplicationId is not null
-                && request.Status == ChangeRequestStatus.InProgress
-                && _requests.Exists(r =>
-                    r.OrganisationId == request.OrganisationId
-                    && r.ApplicationId == request.ApplicationId
-                    && r.Status == ChangeRequestStatus.InProgress
-                )
-            )
+            if (AnotherDraftFor(request))
                 return Task.FromResult(false);
             _requests.Add(Copy(request));
             return Task.FromResult(true);
@@ -147,16 +172,7 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
             );
             if (index < 0)
                 return Task.FromResult(false);
-            if (
-                request.Status == ChangeRequestStatus.InProgress
-                && request.ApplicationId is not null
-                && _requests.Exists(r =>
-                    r.RequestId != request.RequestId
-                    && r.OrganisationId == request.OrganisationId
-                    && r.ApplicationId == request.ApplicationId
-                    && r.Status == ChangeRequestStatus.InProgress
-                )
-            )
+            if (AnotherDraftFor(request))
                 return Task.FromResult(false);
             request.Version++;
             request.UpdatedAt = DateTime.UtcNow;

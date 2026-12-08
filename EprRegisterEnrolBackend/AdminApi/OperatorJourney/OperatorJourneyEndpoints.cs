@@ -97,7 +97,7 @@ public static class OperatorJourneyEndpoints
             return badText;
         if (ParseSearchFields(query, recordType, out var fields) is { } badFields)
             return badFields;
-        if (ParseFilters(query, recordType, out var filters) is { } badFilter)
+        if (ParseFilters(query, recordType, loggerFactory, out var filters) is { } badFilter)
             return badFilter;
         if (AdminApiEndpoints.ParsePaging(query, out var pageNumber, out var limit) is { } badPaging)
             return badPaging;
@@ -227,8 +227,8 @@ public static class OperatorJourneyEndpoints
         );
 
     // These paths take no query parameters. A refusal is the caller's mistake, such as a mistyped id, so it is logged
-    // at Warning, as a trail but not an alert (the 5xx and Errors alert fires on any error-level line); the other
-    // admin 400s are not logged at all.
+    // at Warning, as a trail but not an alert (the 5xx and Errors alert fires on any error-level line), as a refused
+    // search filter is (RA-755); the other admin 400s are not logged at all.
     private static ServiceProblemResult? ParseNoParameters(
         HttpContext http,
         IOperatorJourneyRecordType recordType,
@@ -257,11 +257,18 @@ public static class OperatorJourneyEndpoints
     }
 
     // Only the lengths of what was sent are logged: the values are the caller's, not ours to put in a log line.
-    private static void LogRefused(ILoggerFactory loggerFactory, IOperatorJourneyRecordType recordType, string code, string lengths) =>
+    private static void LogRefused(
+        ILoggerFactory loggerFactory,
+        IOperatorJourneyRecordType recordType,
+        string code,
+        string lengths,
+        string action = "read"
+    ) =>
         loggerFactory
             .CreateLogger(typeof(OperatorJourneyEndpoints).FullName!)
             .LogWarning(
-                "Admin Operator journey read ({RecordTypePath}) refused with {Code}: length(s) of what was sent {Lengths}",
+                "Admin Operator journey {Action} ({RecordTypePath}) refused with {Code}: length(s) of what was sent {Lengths}",
+                action,
                 recordType.Path,
                 code,
                 lengths
@@ -332,9 +339,12 @@ public static class OperatorJourneyEndpoints
         return null;
     }
 
+    // A refused filter value is logged at Warning, as a refused read is (RA-755): the id filters are set from ids
+    // the Admin UI read in a stored document, so a refusal there points at bad stored data or a caller defect.
     private static ServiceProblemResult? ParseFilters(
         IQueryCollection query,
         IOperatorJourneyRecordType recordType,
+        ILoggerFactory loggerFactory,
         out Dictionary<string, IReadOnlyList<string>> filters
     )
     {
@@ -345,7 +355,17 @@ public static class OperatorJourneyEndpoints
             if (values.Count == 0)
                 continue;
             if (values.Any(value => value is null || !filter.Accepts(value)))
+            {
+                LogRefused(
+                    loggerFactory,
+                    recordType,
+                    filter.ErrorCode,
+                    string.Join(", ", values.Select(value => value?.Length ?? 0)),
+                    "search"
+                );
                 return AdminApiEndpoints.Bad(filter.ErrorCode, filter.Rule);
+            }
+
             filters[filter.Name] = values.Select(value => value!).ToList();
         }
 

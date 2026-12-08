@@ -13,6 +13,12 @@ public static class FeatureFlags
     /// </summary>
     public const string InYearChangesEnabledKey = "FeatureFlags:InYearChangesEnabled";
 
+    /// <summary>
+    /// For testing only, refused in CDP prod: a year to treat as the current accreditation year while it is ahead of
+    /// the clock. Not on/off but a year; see <see cref="CurrentYear"/>.
+    /// </summary>
+    public const string CurrentYearOverrideKey = "FeatureFlags:CurrentYearOverride";
+
     private const string DualWriteKey = $"{DomainModelConfig.SectionName}:{nameof(DomainModelConfig.DualWrite)}";
 
     /// <summary>

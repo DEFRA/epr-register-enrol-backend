@@ -184,6 +184,14 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     builder.Services.AddRegistrationVersionStore();
     // RA-697: and their ORS versions, for the registration-only change requests view and the dev seed.
     builder.Services.AddOverseasSiteVersionStore();
+    // RA-659: the ORS ids a registration has given out, read by both ORS id allocators. The change-request store
+    // exists only with in-year changes on.
+    builder.Services.AddSingleton(sp => new RegistrationOrsIds(
+        sp.GetRequiredService<IAccreditationApplicationPersistence>(),
+        sp.GetService<IChangeRequestPersistence>(),
+        sp.GetRequiredService<RegistrationVersionStore>(),
+        sp.GetRequiredService<OverseasSiteVersionStore>()
+    ));
 
     // RA-448: registration/accreditation number generation
     builder.Services.AddSingleton<
@@ -288,6 +296,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         testOrganisationsConfig.Enabled,
         TestOrganisationsConfig.ReadCdpEnvironment()
     );
+    CurrentYear.EnsureNotSetInProduction(builder.Configuration, TestOrganisationsConfig.ReadCdpEnvironment());
 
     builder.Services.AddSingleton<ICaseManagementAuthNonceStore, CaseManagementAuthNonceStore>();
     builder.Services.Configure<CaseManagementAuthConfig>(config =>
@@ -390,7 +399,7 @@ static void ConfigureDevelopmentServices(WebApplicationBuilder builder)
         builder.Services.AddHostedService<DevRegistrationSeedService>();
     }
 
-    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and 50026 to 50029 for RA-765). Also seedable on their own,
+    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682, 50026 to 50029 for RA-765 and 50050 for RA-812). Also seedable on their own,
     // for the fe-tests stack, whose other specs must not see the Delta Green data above. The same check
     // decides whether the stub ReEx registry has the orgs (see ReExApiAdapterRegistration).
     if (DevExporterAccreditationSeedService.IsEnabled(builder.Configuration, builder.Environment))
@@ -458,14 +467,19 @@ static WebApplication SetupApplication(WebApplication app)
             "CASE_MANAGEMENT_API_SHARED_SECRET is not configured — outbound case working API calls will be unsigned."
         );
     var govPayCfg = app
-        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EprRegisterEnrolBackend.Payments.GovPayConfig>>()
+        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GovPayConfig>>()
         .Value;
     if (string.IsNullOrWhiteSpace(govPayCfg.FrontendBaseUrl))
         startupLogger.LogWarning(
             "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
         );
-    if (string.IsNullOrWhiteSpace(govPayCfg.ApiKey))
-        startupLogger.LogWarning("GOV_PAY__API_KEY is not configured — card payments cannot be started.");
+    // RA-860: one key per agency's GOV.UK Pay service; a service without one takes no card payments.
+    foreach (var service in PaymentRules.CardRegulatorCodes.Where(s => govPayCfg.ApiKeyFor(s) is null))
+        startupLogger.LogWarning(
+            "{Secret} is not configured — {Service} card payments are not offered and cannot be checked.",
+            GovPayConfig.ApiKeySecretName(service),
+            service
+        );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
@@ -557,6 +571,8 @@ static WebApplication SetupApplication(WebApplication app)
     {
         app.UseRegistrationStatusEndpoints();
         app.UseAccreditationChangeEndpoints();
+        // RA-659: the registration-keyed change requests: the registration's draft, its new ORSs and its submission.
+        app.UseRegistrationChangeEndpoints();
         // RA-495: Case Management's status pushes for the work items change requests raise.
         app.UseChangeRequestStatusEndpoints();
         // RA-600: pay a submitted change request through GOV.UK Pay.

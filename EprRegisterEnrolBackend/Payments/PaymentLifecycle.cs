@@ -31,20 +31,47 @@ public sealed class PaymentLifecycle(
         CancellationToken ct
     )
     {
+        // RA-860: a card payment with no service can't be asked: guessing would send another agency's key, or name the
+        // wrong service for a refund. GovUkPayServiceBackfill records it on payments made before RA-860.
+        if (payment.GovUkPay?.Service is not { } service)
+        {
+            logger.LogError(
+                "Card payment {PaymentId} has no GOV.UK Pay service recorded, so it could not be checked",
+                payment.PaymentId
+            );
+            return null;
+        }
         GovPayResponse response;
         try
         {
-            response = await govPay.GetPaymentAsync(payment.GovUkPay!.PaymentId!, ct);
+            response = await govPay.GetPaymentAsync(service, payment.GovUkPay.PaymentId!, ct);
+        }
+        // RA-860: a service with no API key set can't be asked; the other service's payments still are.
+        catch (GovPayNotConfiguredException ex)
+        {
+            logger.LogError(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) is not configured, so payment {PaymentId} could not be checked",
+                service,
+                payment.PaymentId
+            );
+            return null;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            logger.LogWarning(ex, "GOV.UK Pay could not be reached to check payment {PaymentId}", payment.PaymentId);
+            logger.LogWarning(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) could not be reached to check payment {PaymentId}",
+                service,
+                payment.PaymentId
+            );
             return null;
         }
         if (!response.IsSuccess)
         {
             logger.LogWarning(
-                "GOV.UK Pay answered HTTP {Status} checking payment {PaymentId}",
+                "GOV.UK Pay ({GovUkPayService}) answered HTTP {Status} checking payment {PaymentId}",
+                service,
                 response.HttpStatus,
                 payment.PaymentId
             );
@@ -226,30 +253,38 @@ public sealed class PaymentLifecycle(
     }
 
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
-    // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied.
+    // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
+    // names the GOV.UK Pay service, which is where a refund is made.
     private void LogOutcome(PaymentRecord payment)
     {
         if (!payment.Finished)
             return;
         var state = payment.GovUkPay?.State;
+        var service = payment.GovUkPay?.Service ?? "not recorded";
         if (payment.Paid)
             logger.LogInformation(
-                "Card payment {PaymentId} succeeded for submission {SubmissionReference} on attempt {Attempt}",
+                "Card payment {PaymentId} succeeded in GOV.UK Pay ({GovUkPayService}) "
+                    + "for submission {SubmissionReference} on attempt {Attempt}",
                 payment.PaymentId,
+                service,
                 payment.SubmissionReference,
                 payment.Attempt
             );
         else if (PaymentRecords.MoneyTaken(payment))
             logger.LogError(
-                "Card payment {PaymentId} for submission {SubmissionReference} took the money but wasn't applied ({Status}); it needs a refund",
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "took the money but wasn't applied ({Status}); it needs a refund",
                 payment.PaymentId,
+                service,
                 payment.SubmissionReference,
                 payment.Status
             );
         else
             logger.LogWarning(
-                "Card payment {PaymentId} for submission {SubmissionReference} ended {Status} on attempt {Attempt}: {GovUkPayCode} {GovUkPayMessage}",
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "ended {Status} on attempt {Attempt}: {GovUkPayCode} {GovUkPayMessage}",
                 payment.PaymentId,
+                service,
                 payment.SubmissionReference,
                 payment.Status,
                 payment.Attempt,
