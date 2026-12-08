@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
@@ -42,7 +43,7 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
 //
-// The year comes from the clock at startup. Idempotent: each application's id is fixed for its
+// The year is the current year (CurrentYear, so a test override counts) at startup. Idempotent: each application's id is fixed for its
 // year, so it is inserted once and left alone after that, including any changes a tester
 // makes to it; a registration that already has a current version is left alone.
 public class DevExporterAccreditationSeedService(
@@ -50,6 +51,7 @@ public class DevExporterAccreditationSeedService(
     RegistrationVersionStore registrations,
     OverseasSiteVersionStore overseasSites,
     TimeProvider clock,
+    IConfiguration configuration,
     ILogger<DevExporterAccreditationSeedService> logger
 ) : DevSeedService(logger)
 {
@@ -99,7 +101,7 @@ public class DevExporterAccreditationSeedService(
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
-        var year = clock.GetUtcNow().Year;
+        var year = CurrentYear.Now(clock, configuration);
         foreach (var org in DevExporterOrg.All)
         {
             foreach (var application in org.Applications)

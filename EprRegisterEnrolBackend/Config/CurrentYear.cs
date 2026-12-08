@@ -13,15 +13,21 @@ namespace EprRegisterEnrolBackend.Config;
 /// </remarks>
 public static class CurrentYear
 {
-    /// <summary>The accreditation year a real date falls in.</summary>
-    public static int Of(DateTime date, IConfiguration configuration) => Of(date.Year, configuration);
+    /// <summary>
+    /// The accreditation year a real date falls in. The override counts only while the clock is behind it, so once
+    /// the real year reaches it a late-2026 date is 2026 again.
+    /// </summary>
+    public static int Of(DateTime date, TimeProvider clock, IConfiguration configuration) =>
+        ActiveOverride(clock, configuration) is { } year ? Math.Max(date.Year, year) : date.Year;
 
     /// <summary>The current accreditation year by the clock.</summary>
     public static int Now(TimeProvider clock, IConfiguration configuration) =>
-        Of(clock.GetUtcNow().Year, configuration);
+        Of(clock.GetUtcNow().UtcDateTime, clock, configuration);
 
-    private static int Of(int realYear, IConfiguration configuration) =>
-        Math.Max(realYear, configuration.GetValue<int>(FeatureFlags.CurrentYearOverrideKey));
+    private static int? ActiveOverride(TimeProvider clock, IConfiguration configuration) =>
+        configuration.GetValue<int>(FeatureFlags.CurrentYearOverrideKey) is var year && year > clock.GetUtcNow().Year
+            ? year
+            : null;
 
     /// <summary>Startup guard: in prod the override would show operators the wrong accreditation year.</summary>
     public static void EnsureNotSetInProduction(IConfiguration configuration, string? cdpEnvironment)

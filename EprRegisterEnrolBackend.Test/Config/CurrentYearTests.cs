@@ -21,14 +21,14 @@ public class CurrentYearTests
     public void WithoutAnOverride_IsTheClocksYear(string? overrideYear)
     {
         CurrentYear.Now(ClockAt(2026), Settings(overrideYear)).Should().Be(2026);
-        CurrentYear.Of(new DateTime(2026, 5, 20, 0, 0, 0, DateTimeKind.Utc), Settings(overrideYear)).Should().Be(2026);
+        CurrentYear.Of(new DateTime(2026, 5, 20, 0, 0, 0, DateTimeKind.Utc), ClockAt(2026), Settings(overrideYear)).Should().Be(2026);
     }
 
     [Fact]
     public void WithAnOverrideAheadOfTheClock_IsTheOverride()
     {
         CurrentYear.Now(ClockAt(2026), Settings("2027")).Should().Be(2027);
-        CurrentYear.Of(new DateTime(2026, 5, 20, 0, 0, 0, DateTimeKind.Utc), Settings("2027")).Should().Be(2027);
+        CurrentYear.Of(new DateTime(2026, 5, 20, 0, 0, 0, DateTimeKind.Utc), ClockAt(2026), Settings("2027")).Should().Be(2027);
     }
 
     [Theory]
@@ -37,6 +37,16 @@ public class CurrentYearTests
     public void OnceTheClockReachesTheOverride_IsTheClocksYear(int clockYear, int expected)
     {
         CurrentYear.Now(ClockAt(clockYear, 1, 1), Settings("2027")).Should().Be(expected);
+    }
+
+    // A change decided in 2027 but effective on a late-2026 date belongs to 2026 once the override is behind the clock.
+    [Fact]
+    public void OnceTheClockReachesTheOverride_ADateIsItsOwnYear()
+    {
+        CurrentYear
+            .Of(new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc), ClockAt(2027, 1, 5), Settings("2027"))
+            .Should()
+            .Be(2026);
     }
 
     [Theory]

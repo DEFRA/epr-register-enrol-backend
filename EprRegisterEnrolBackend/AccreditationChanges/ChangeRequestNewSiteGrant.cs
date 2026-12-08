@@ -39,6 +39,7 @@ internal static class ChangeRequestNewSiteGrant
     public static async Task<AccreditationApplicationModel?> AccreditationAsync(
         IAccreditationApplicationPersistence applications,
         IConfiguration configuration,
+        TimeProvider clock,
         AccreditationChangeRequest changeRequest,
         DateTime validFrom,
         IClientSessionHandle? session
@@ -57,7 +58,7 @@ internal static class ChangeRequestNewSiteGrant
             );
             return live is { ApplicationStatus: ApplicationStatus.Approved } ? live : null;
         }
-        return await ApprovedForAsync(CurrentYear.Of(validFrom, configuration));
+        return await ApprovedForAsync(CurrentYear.Of(validFrom, clock, configuration));
     }
 
     /// <summary>
@@ -101,6 +102,7 @@ internal static class ChangeRequestNewSiteGrant
         var accreditation = await AccreditationAsync(
             applications,
             services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<TimeProvider>(),
             changeRequest,
             validFrom,
             session
