@@ -110,8 +110,13 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
 
     // An accredited operator's accreditation (by default the grant year's), with one approved and one registered ORS,
     // migrated into the model as any earlier write would.
-    private async Task<AccreditationApplicationModel> AccreditationAsync(int year = 2026)
+    private async Task<AccreditationApplicationModel> AccreditationAsync(
+        int year = 2026,
+        Action<OverseasSiteModel>? arrangeApprovedSite = null
+    )
     {
+        var approvedSite = Site(1, "001", selected: true);
+        arrangeApprovedSite?.Invoke(approvedSite);
         var suffix = year % 100;
         var created = (
             await Applications.CreateAsync(
@@ -131,7 +136,7 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
                     AccreditationReference = $"A{suffix}EX0500110001PL",
                     OverseasSites = new AccreditationApplicationOverseasSites
                     {
-                        Sites = [Site(1, "001", selected: true), Site(2, "002", selected: false)],
+                        Sites = [approvedSite, Site(2, "002", selected: false)],
                     },
                 }
             )
@@ -818,5 +823,102 @@ public sealed class ChangeRequestNewSiteGrantDualWriteTests : IAsyncDisposable
             (await AccreditationEntityAsync(application)).AccreditationOverseasSites,
             e => e.OrsId == NewOrsId
         );
+    }
+
+    // Nothing of a refused New approved ORS grant is anywhere: the item is still being assessed, and no ORS, legacy
+    // site, Accreditation entry or interim site was written.
+    private async Task AssertNewApprovedOrsNotGrantedAsync(
+        AccreditationApplicationModel application,
+        AccreditationEntity accreditationBefore,
+        IReadOnlyCollection<string> interimSiteNumbersBefore
+    )
+    {
+        var item = await ItemAsync();
+        Assert.Equal(ChangeItemStatus.DulyMade, item.Status);
+        Assert.Null(item.ValidFrom);
+        Assert.All(item.InterimSiteChanges, c => Assert.Null(c.InterimSiteId));
+        Assert.Empty(await OrssAsync(NewOrsId));
+        var sites = await LegacySitesAsync(application);
+        Assert.Equal(["001", "002"], sites.Select(s => s.OrsId));
+        Assert.Equal(
+            interimSiteNumbersBefore,
+            sites.SelectMany(InterimSiteSync.All).Select(i => i.SiteNumber).Order()
+        );
+        var accreditation = await AccreditationEntityAsync(application);
+        Assert.Equal(accreditationBefore.Version, accreditation.Version);
+        Assert.DoesNotContain(accreditation.AccreditationOverseasSites, e => e.OrsId == NewOrsId);
+        var orss = await Stores.OverseasSites.Versions.FindAllCurrentAsync(
+            Builders<OverseasSiteEntity>.Filter.Empty,
+            cancellationToken: Ct
+        );
+        Assert.Equal(["001", "002"], orss.Select(o => o.OrsId).Order());
+        Assert.Equal(
+            interimSiteNumbersBefore,
+            orss.SelectMany(o => o.InterimSites).Select(i => i.SiteNumber).Order()
+        );
+    }
+
+    // RA-667: a New approved ORS is approved on the accreditation its item names. With none recorded, or one that no
+    // longer exists, the grant is refused with a 409 before anything is written, and a retry would fail the same way.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("6512a0f0c0ffee00000000ff")]
+    public async Task Approved_NewApprovedOrsWithNoAccreditationToBeApprovedOn_Returns409AndWritesNothing(
+        string? accreditationApplicationId
+    )
+    {
+        var application = await AccreditationAsync();
+        await SubmittedNewSiteAsync(approvedOn: application, interimSiteNames: ["Vigo Depot"]);
+        var request = (await Requests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct))!;
+        request.Sites.Single().AccreditationApplicationId = accreditationApplicationId;
+        Assert.True(await Requests.UpdateAsync(request, Ct));
+        var accreditationBefore = await AccreditationEntityAsync(application);
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("no accreditation to be approved on", await response.Content.ReadAsStringAsync(Ct));
+        await AssertNewApprovedOrsNotGrantedAsync(application, accreditationBefore, []);
+    }
+
+    // RA-667 task 012: the registration has one interim site number left (998 is taken, on ORS 001) and the New approved
+    // ORS adds two interim sites. The grant refuses with SiteIdAllocation's 422 before anything is written, so the ORS
+    // is not left registered or approved without them.
+    [Fact]
+    public async Task Approved_NewApprovedOrsWithMoreInterimSitesThanNumbersLeft_Returns422AndWritesNothing()
+    {
+        var application = await AccreditationAsync(
+            arrangeApprovedSite: site =>
+            {
+                site.InterimSites =
+                [
+                    SiteIdAllocation.BuildInterimSite(
+                        11,
+                        "998",
+                        new InterimSiteDetails
+                        {
+                            Country = "France",
+                            SiteName = "Last but one",
+                            AddressLine1 = "1 Quai",
+                            TownOrCity = "Lyon",
+                            ContactName = "Alex Morgan",
+                            ContactEmail = "alex@example.com",
+                            ContactPhone = "07700 900789",
+                            OperationCodes = ["R3"],
+                        },
+                        SubmittedAt.AddDays(-5)
+                    ),
+                ];
+                InterimSiteSync.SyncMirror(site);
+            }
+        );
+        await SubmittedNewSiteAsync(approvedOn: application, interimSiteNames: ["Vigo Depot", "Porto Depot"]);
+        var accreditationBefore = await AccreditationEntityAsync(application);
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5), effectiveDate: EnteredValidFrom);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Contains("maximum of 999 interim sites", await response.Content.ReadAsStringAsync(Ct));
+        await AssertNewApprovedOrsNotGrantedAsync(application, accreditationBefore, ["998"]);
     }
 }

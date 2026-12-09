@@ -95,8 +95,10 @@ internal static class ChangeRequestGrant
             site = application!.OverseasSites!.Sites.Find(s => IsItemSite(s, item))!;
         }
 
+        List<InterimSiteModel> restored = [];
         if (!site.Selected)
         {
+            restored = RestoreLegacyWithdrawnInterimSites(site, item, accreditedFrom);
             site.Selected = true;
             site.ValidFrom = validFrom;
             // RA-676 Q9: an ORS added again after a withdrawal is accredited again, so it holds no end date.
@@ -115,8 +117,7 @@ internal static class ChangeRequestGrant
             await GrantInModelAsync(
                 services.GetRequiredService<ApplicationGroupStores>(),
                 application,
-                site,
-                item.Answers,
+                new GrantedAdd(site, item.Answers, restored),
                 accreditedFrom,
                 session,
                 cancellationToken
@@ -124,6 +125,43 @@ internal static class ChangeRequestGrant
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Legacy-data compatibility (RA-676 AC05): an ORS withdrawn under the withdrawal grant from before RA-667 had its
+    /// active interim sites withdrawn with it, recorded in <see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>.
+    /// RA-667's withdrawal leaves interim sites alone, so only such an ORS has any to restore: added again, it gets
+    /// back those interim sites, under their own numbers, from the date it is accredited from, and the list is cleared
+    /// so a replay restores nothing. One the add itself removes stays removed; one withdrawn any other way (not in
+    /// the list) stays withdrawn. Returns the interim sites it restored, for the model.
+    /// </summary>
+    internal static List<InterimSiteModel> RestoreLegacyWithdrawnInterimSites(
+        OverseasSiteModel site,
+        ChangeRequestSite item,
+        DateTime at
+    )
+    {
+        if (site.WithdrawnInterimSiteIds.Count == 0)
+            return [];
+
+        var removedByTheAdd = item
+            .InterimSiteChanges.Where(c => c.Action == InterimSiteChangeAction.Remove)
+            .Select(c => c.InterimSiteId)
+            .ToHashSet();
+        InterimSiteSync.Normalise(site);
+        var restored = InterimSiteSync
+            .All(site)
+            .Where(i =>
+                site.WithdrawnInterimSiteIds.Contains(i.SiteId)
+                && i.RemovedAt is not null
+                && !removedByTheAdd.Contains(i.SiteId)
+            )
+            .ToList();
+        foreach (var interim in restored)
+            InterimSiteStatusHistory.Restore(interim, at);
+        site.WithdrawnInterimSiteIds = [];
+        InterimSiteSync.SyncMirror(site);
+        return restored;
     }
 
     // The add-ORS item's site on the accreditation.
@@ -364,16 +402,24 @@ internal static class ChangeRequestGrant
         }
     }
 
+    // The accreditation's site an add-ORS grant accredits, the answers the operator supplied, and the interim sites the
+    // legacy grant restored for an ORS withdrawn before RA-667: what the model's grant writes.
+    private sealed record GrantedAdd(
+        OverseasSiteModel Site,
+        ChangeRequestSiteAnswers Answers,
+        IReadOnlyCollection<InterimSiteModel> Restored
+    );
+
     private static async Task GrantInModelAsync(
         ApplicationGroupStores stores,
         AccreditationApplicationModel application,
-        OverseasSiteModel site,
-        ChangeRequestSiteAnswers answers,
+        GrantedAdd granted,
         DateTime accreditedFrom,
         IClientSessionHandle session,
         CancellationToken cancellationToken
     )
     {
+        var (site, answers, restored) = granted;
         var applicationId = application.Id!.Value;
         var (entity, ors) = await FindInModelAsync(stores, applicationId, site.OrsId, session, cancellationToken);
         var accreditation =
@@ -387,6 +433,15 @@ internal static class ChangeRequestGrant
         // the site is served as validFrom: that is the Accreditation entry's, below (3bb.43).
         ApplySuppliedAnswers(ors, answers, site);
         // RA-667: a withdrawal leaves the ORS's interim sites alone, so an ORS added again has nothing to restore.
+        // Legacy-data compatibility: the interim sites the legacy grant just restored for an ORS withdrawn under the
+        // pre-RA-667 withdrawal grant are active again in the model too, under their own numbers; only those the model
+        // still holds as withdrawn.
+        foreach (
+            var interim in restored.Where(i =>
+                LegacySiteMapper.FindInterim(ors, i.SiteNumber) is { Status: InterimSiteStatus.Withdrawn }
+            )
+        )
+            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Active);
         if (ors.FirstApprovedAt is null)
             ors.RecordFirstApproval(accreditedFrom, FirstApprovalSource.ChangeRequest);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);

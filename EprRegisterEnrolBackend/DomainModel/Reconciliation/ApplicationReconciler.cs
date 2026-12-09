@@ -188,6 +188,9 @@ public sealed class ApplicationReconciler(
         {
             InterimSiteSync.Normalise(site);
             NormaliseApprovalDate(site);
+            // Legacy-data compatibility (pre-RA-667): which interim sites an old withdrawal took is legacy bookkeeping
+            // for the restore on a re-add; the model holds the result, each interim site's own status.
+            site.WithdrawnInterimSiteIds = [];
 
             foreach (
                 var interim in site.InterimSites.Append(site.InterimSite).OfType<InterimSiteModel>()

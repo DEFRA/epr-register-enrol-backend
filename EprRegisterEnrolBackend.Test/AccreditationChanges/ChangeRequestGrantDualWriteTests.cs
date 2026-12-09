@@ -1379,6 +1379,139 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // --- legacy data: an ORS withdrawn under the pre-RA-667 withdrawal grant ----------------------------------------
+
+    private static readonly DateTime WithdrawnOn = new(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    // Registered ORS 002, withdrawn on 1 March with its three interim sites withdrawn that day: 001 and 002 with the
+    // ORS by the withdrawal grant from before RA-667 (recorded in WithdrawnInterimSiteIds when given), 003 by an update.
+    private static OverseasSiteModel WithdrawnBeforeRa667(params int[] withdrawnWithTheOrs)
+    {
+        var site = Site(2, GrantedOrsId, selected: false);
+        site.ValidFrom = "2026-01-01T00:00:00.000Z";
+        site.ValidTo = SiteApprovalDate.Format(WithdrawnOn);
+        site.InterimSites = [Interim(21, "001", "Lyon Hub"), Interim(22, "002", "Lille Hub"), Interim(23, "003", "Old Hub")];
+        foreach (var interim in site.InterimSites)
+            InterimSiteStatusHistory.Withdraw(interim, WithdrawnOn);
+        site.WithdrawnInterimSiteIds = [.. withdrawnWithTheOrs];
+        InterimSiteSync.SyncMirror(site);
+        return site;
+    }
+
+    // Legacy-data compatibility: added again, an ORS withdrawn under the pre-RA-667 grant gets back the interim sites
+    // that withdrawal took, under their own numbers, in legacy and the model alike, and the list is cleared; 003,
+    // withdrawn another way on the same day, stays withdrawn. Approved again, the grant writes nothing more.
+    [Fact]
+    public async Task ApprovedAdd_OfAnOrsWithdrawnBeforeRa667_RestoresTheInterimSitesItsWithdrawalTook()
+    {
+        var application = await AccreditationAsync(registeredSite: WithdrawnBeforeRa667(21, 22));
+        await SubmittedRequestAsync(application);
+        await MigrateAsync(application);
+        var withdrawn = await OrsAsync(GrantedOrsId);
+        Assert.All(withdrawn.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
+
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+
+        var site = await LegacySiteAsync(application, 2);
+        Assert.True(site.Selected);
+        Assert.Null(site.ValidTo);
+        Assert.Empty(site.WithdrawnInterimSiteIds);
+        Assert.Equal(["001", "002", "003"], site.InterimSites.Select(i => i.SiteNumber));
+        Assert.All(
+            site.InterimSites.Where(i => i.SiteId != 23),
+            i =>
+            {
+                Assert.Null(i.RemovedAt);
+                Assert.Equal(InterimSiteStatusHistory.Approved, i.StatusHistory[^1].Status);
+                Assert.Equal(AccreditedFrom, i.StatusHistory[^1].RecordedAt);
+            }
+        );
+        Assert.Equal(WithdrawnOn, site.InterimSites.Single(i => i.SiteId == 23).RemovedAt);
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
+        Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        Assert.Null(ModelInterim(ors, "001").RemovedAt);
+        Assert.Empty(await ReconciliationDifferencesAsync());
+
+        // A replay finds the ORS added and the list cleared: nothing more is written.
+        var legacy = await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!);
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt.AddMinutes(5))).StatusCode);
+        Assert.Equal(
+            legacy!.Version,
+            (await Applications.GetByIdAsync(OrganisationId, application.Id.ToString()!))!.Version
+        );
+        Assert.Equal(ors.Version, (await OrsAsync(GrantedOrsId)).Version);
+    }
+
+    // The restore commits with the rest of the grant or not at all: a failed sync rolls it back, list included, and the
+    // retry restores the interim sites once.
+    [Fact]
+    public async Task ApprovedAdd_OfAnOrsWithdrawnBeforeRa667_RolledBackThenRetried_RestoresThemOnce()
+    {
+        var application = await AccreditationAsync(registeredSite: WithdrawnBeforeRa667(21, 22));
+        await SubmittedRequestAsync(application);
+        await MigrateAsync(application);
+        _switches.FailSync = true;
+
+        Assert.Equal(HttpStatusCode.InternalServerError, (await PushAsync("approved", DecidedAt)).StatusCode);
+
+        var site = await LegacySiteAsync(application, 2);
+        Assert.False(site.Selected);
+        Assert.Equal([21, 22], site.WithdrawnInterimSiteIds);
+        Assert.All(site.InterimSites, i => Assert.Equal(WithdrawnOn, i.RemovedAt));
+
+        _switches.FailSync = false;
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt.AddMinutes(5))).StatusCode);
+
+        site = await LegacySiteAsync(application, 2);
+        Assert.Empty(site.WithdrawnInterimSiteIds);
+        Assert.All(
+            site.InterimSites.Where(i => i.SiteId != 23),
+            i =>
+            {
+                Assert.Null(i.RemovedAt);
+                Assert.Single(i.StatusHistory, h => h.RecordedAt == AccreditedFrom);
+            }
+        );
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
+        Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
+        Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // RA-667: a withdrawn ORS with no WithdrawnInterimSiteIds (withdrawn by RA-667's grant, which records none) keeps
+    // its interim sites exactly as they were when added again, withdrawn ones included, in legacy and the model.
+    [Fact]
+    public async Task ApprovedAdd_OfAWithdrawnOrsWithNoWithdrawnInterimSiteIds_LeavesItsInterimSitesAlone()
+    {
+        var application = await AccreditationAsync(registeredSite: WithdrawnBeforeRa667());
+        await SubmittedRequestAsync(application);
+        await MigrateAsync(application);
+        var before = await OrsAsync(GrantedOrsId);
+
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", DecidedAt)).StatusCode);
+
+        var site = await LegacySiteAsync(application, 2);
+        Assert.True(site.Selected);
+        Assert.All(
+            site.InterimSites,
+            i =>
+            {
+                Assert.Equal(WithdrawnOn, i.RemovedAt);
+                Assert.Equal(InterimSiteStatusHistory.Withdrawn, i.StatusHistory[^1].Status);
+            }
+        );
+        var ors = await OrsAsync(GrantedOrsId);
+        Assert.All(ors.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
+        Assert.Equal(
+            before.InterimSites.Select(i => (i.SiteNumber, i.Status, i.RemovedAt)),
+            ors.InterimSites.Select(i => (i.SiteNumber, i.Status, i.RemovedAt))
+        );
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
     // --- RA-667: an add's interim site changes ------------------------------------------------------------------
 
     // Registered ORS 002 with interim sites 001 and 002, added to the accreditation by a request that renames 001,

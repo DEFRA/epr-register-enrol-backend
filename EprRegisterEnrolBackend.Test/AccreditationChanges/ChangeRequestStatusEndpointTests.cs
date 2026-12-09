@@ -758,6 +758,122 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         LegacySite(DelhiSiteId).BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("bes-1", "bes-2");
     }
 
+    // ---------------------------------------------------------------- legacy data: pre-RA-667 withdrawals
+
+    private static readonly DateTime WithdrawnOn = new(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    // Lyon (ORS 005) withdrawn on 1 March with three interim sites, each withdrawn that day: under the withdrawal grant
+    // from before RA-667, 901991 and 901992 with the ORS (recorded in WithdrawnInterimSiteIds when given), 901993 by an
+    // earlier update.
+    private void SeedWithdrawnLyon(params int[] withdrawnWithTheOrs)
+    {
+        var application = Legacy();
+        var site = application.OverseasSites!.Sites.Single(s => s.SiteId == SiteId);
+        site.Selected = false;
+        site.ValidFrom = "2026-01-01T00:00:00.000Z";
+        site.ValidTo = SiteApprovalDate.Format(WithdrawnOn);
+        site.InterimSites =
+        [
+            WithdrawnInterim(901991, "091", "Lyon Hub"),
+            WithdrawnInterim(901992, "092", "Lille Hub"),
+            WithdrawnInterim(901993, "093", "Old Hub"),
+        ];
+        site.WithdrawnInterimSiteIds = [.. withdrawnWithTheOrs];
+        InterimSiteSync.SyncMirror(site);
+        _factory.FakePersistence.UpdateAsync(application).Wait(Ct);
+    }
+
+    private static InterimSiteModel WithdrawnInterim(int siteId, string siteNumber, string siteName)
+    {
+        var interim = new InterimSiteModel
+        {
+            SiteId = siteId,
+            SiteNumber = siteNumber,
+            Country = "France",
+            SiteName = siteName,
+            AddressLine1 = "1 Quai",
+            TownOrCity = "Lyon",
+            ContactName = "Alex Morgan",
+            ContactEmail = "alex@example.com",
+            ContactPhone = "07700 900789",
+            OperationCodes = ["R3"],
+        };
+        InterimSiteStatusHistory.Withdraw(interim, WithdrawnOn);
+        return interim;
+    }
+
+    // Legacy-data compatibility: an ORS withdrawn under the pre-RA-667 withdrawal grant, added again, gets back the
+    // interim sites that withdrawal took, under their own numbers, and the list is cleared. One withdrawn another way,
+    // even on the same day, stays withdrawn.
+    [Fact]
+    public async Task ApprovedAdd_OfAnOrsWithdrawnBeforeRa667_RestoresTheInterimSitesItsWithdrawalTook()
+    {
+        SeedWithdrawnLyon(901991, 901992);
+        SeedSubmittedRequest(ChangeItemStatus.DulyMade, Watermark);
+
+        (await Push("approved", Watermark.AddMinutes(5))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var site = LegacySite(SiteId);
+        site.Selected.Should().BeTrue();
+        site.ValidTo.Should().BeNull();
+        site.WithdrawnInterimSiteIds.Should().BeEmpty();
+        foreach (var restored in site.InterimSites.Where(i => i.SiteId != 901993))
+        {
+            restored.RemovedAt.Should().BeNull();
+            restored.StatusHistory.Select(h => (h.Status, h.RecordedAt)).Should().Equal(
+                (InterimSiteStatusHistory.Approved, WithdrawnOn),
+                (InterimSiteStatusHistory.Withdrawn, WithdrawnOn),
+                (InterimSiteStatusHistory.Approved, AccreditedFrom)
+            );
+        }
+        site.InterimSites.Select(i => i.SiteNumber).Should().Equal("091", "092", "093");
+        site.InterimSites.Single(i => i.SiteId == 901993).RemovedAt.Should().Be(WithdrawnOn);
+        site.InterimSite!.SiteId.Should().Be(901991);
+    }
+
+    // A grant replayed after its item write was lost finds the ORS already added and the list cleared: it restores
+    // nothing again.
+    [Fact]
+    public async Task ApprovedAdd_OfAnOrsWithdrawnBeforeRa667_Replayed_RestoresTheInterimSitesOnce()
+    {
+        SeedWithdrawnLyon(901991, 901992);
+        SeedSubmittedRequest(ChangeItemStatus.DulyMade, Watermark);
+        var runs = 0;
+        _factory.FakeChangeRequests.LoseUpdateWhen = _ => Interlocked.Increment(ref runs) == 1;
+
+        (await Push("approved", Watermark.AddMinutes(5))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var granted = Legacy();
+        (await Push("approved", Watermark.AddMinutes(10))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        runs.Should().Be(2);
+        Item().Status.Should().Be(ChangeItemStatus.Approved);
+        Legacy().Version.Should().Be(granted.Version);
+        var site = LegacySite(SiteId);
+        site.WithdrawnInterimSiteIds.Should().BeEmpty();
+        site.InterimSites.Where(i => i.SiteId != 901993).Should().AllSatisfy(i =>
+        {
+            i.RemovedAt.Should().BeNull();
+            i.StatusHistory.Should().HaveCount(3);
+        });
+    }
+
+    // RA-667: a withdrawal now leaves interim sites alone and records none, so an ORS added again with no list keeps
+    // its interim sites exactly as they were, a withdrawn one included.
+    [Fact]
+    public async Task ApprovedAdd_OfAWithdrawnOrsWithNoWithdrawnInterimSiteIds_LeavesItsInterimSitesAlone()
+    {
+        SeedWithdrawnLyon();
+        SeedSubmittedRequest(ChangeItemStatus.DulyMade, Watermark);
+        var before = LegacySite(SiteId).InterimSites;
+
+        (await Push("approved", Watermark.AddMinutes(5))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var site = LegacySite(SiteId);
+        site.Selected.Should().BeTrue();
+        site.InterimSites.Should().BeEquivalentTo(before);
+        site.InterimSites.Should().AllSatisfy(i => i.RemovedAt.Should().Be(WithdrawnOn));
+    }
+
     // ---------------------------------------------------------------- concurrency
 
     // Sibling items share the request document, so their pushes can race: a lost version check is read again.
