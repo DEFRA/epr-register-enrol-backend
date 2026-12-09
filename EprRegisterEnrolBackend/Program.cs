@@ -77,7 +77,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
             "DefaultClient",
             client => client.Timeout = TimeSpan.FromSeconds(15)
         )
-        .AddHeaderPropagation();
+        .AddHttpMessageHandler<TraceHeaderHandler>();
 
     // Proxy HTTP Client
     builder.Services.AddTransient<ProxyHttpMessageHandler>();
@@ -85,15 +85,9 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         .Services.AddHttpClient("proxy")
         .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();
 
-    // Propagate trace header.
-    builder.Services.AddHeaderPropagation(options =>
-    {
-        var traceHeader = builder.Configuration.GetValue<string>("TraceHeader");
-        if (!string.IsNullOrWhiteSpace(traceHeader))
-        {
-            options.Headers.Add(traceHeader);
-        }
-    });
+    // Propagate trace header. RA-720: our own handler, not ASP.NET's header propagation, which throws on a call made
+    // outside a request (the card payment follow-up), so Case Management was never told.
+    builder.Services.AddTransient<TraceHeaderHandler>();
 
     // Set up the MongoDB client. Config and credentials are injected automatically at runtime.
     // Guard against duplicate registration when the factory is instantiated multiple times in tests.
@@ -530,7 +524,6 @@ static WebApplication SetupApplication(WebApplication app)
     );
 
     app.UseExceptionHandler();
-    app.UseHeaderPropagation();
     app.UseRouting();
     // RA-702: a 404 or 405 under /v1 (and RA-740 /admin) in the service API's problem format, like its other errors.
     app.UseServiceApiProblems();
