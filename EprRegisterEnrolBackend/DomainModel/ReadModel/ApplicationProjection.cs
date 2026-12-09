@@ -186,7 +186,7 @@ public static class ApplicationProjection
             // cause alone: the cause is WithParentOrs only while this application has the ORS withdrawn and has not
             // added it back (a re-add rebuilds this application's entries and clears it). It must not also test the
             // projected RemovedAt, which for an application with no overlay comes from the shared ORS and so would
-            // reflect another application's re-add (RA-869 review). Empty while this application's ORS is accredited.
+            // reflect another application's re-add. Empty while this application's ORS is accredited.
             WithdrawnInterimSiteIds = entry
                 .InterimSites.Where(interim =>
                     interim.WithdrawalCause is InterimWithdrawalCause.WithParentOrs

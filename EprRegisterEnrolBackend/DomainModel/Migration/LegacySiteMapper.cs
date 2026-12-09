@@ -134,6 +134,12 @@ public static class LegacySiteMapper
     /// <see cref="InterimWithdrawalCause.None"/>. The one place the model's withdrawal cause is decided, so the
     /// migration, the dual-write sync and the change-request grants cannot drift on it.
     /// </summary>
+    /// <remarks>
+    /// <see cref="InterimSiteModel.RemovedAt"/> decides it first: an interim site with no <c>RemovedAt</c> is
+    /// <see cref="InterimWithdrawalCause.None"/> even if its id is in
+    /// <see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/> (inconsistent legacy data). The projection then omits
+    /// it, so reconciliation would report a persistent difference for that application until the legacy data is fixed.
+    /// </remarks>
     public static InterimWithdrawalCause WithdrawalCause(OverseasSiteModel ors, InterimSiteModel interim)
     {
         if (interim.RemovedAt is null)

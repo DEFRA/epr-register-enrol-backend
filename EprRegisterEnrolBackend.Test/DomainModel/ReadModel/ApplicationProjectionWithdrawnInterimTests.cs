@@ -6,10 +6,10 @@ using MongoDB.Bson;
 namespace EprRegisterEnrolBackend.Test.DomainModel.ReadModel;
 
 /// <summary>
-/// RA-869 (PR #338 review, ayshashaikh): the ORS entity is shared across the registration's applications, but which
-/// interim sites a withdrawal took is per-application. The projection's <c>WithdrawnInterimSiteIds</c> must therefore
-/// come from each application's own interim entries, not from the shared ORS — otherwise one application's withdrawal
-/// leaks onto another that holds the same ORS.
+/// RA-869: the ORS entity is shared across the registration's applications, but which interim sites a withdrawal took
+/// is per-application. The projection's <c>WithdrawnInterimSiteIds</c> must therefore come from each application's own
+/// interim entries, not from the shared ORS — otherwise one application's withdrawal leaks onto another that holds the
+/// same ORS.
 /// </summary>
 public class ApplicationProjectionWithdrawnInterimTests
 {
@@ -35,9 +35,9 @@ public class ApplicationProjectionWithdrawnInterimTests
         Assert.Empty(SiteOf(sharing).WithdrawnInterimSiteIds);
     }
 
-    // RA-869 review (item 4): the list must rely on the per-application cause alone, not on the projected RemovedAt.
-    // If A and B share an ORS, both withdraw it and B adds it back, the shared ORS interim is active again, so A — with
-    // no overlay — projects RemovedAt as null; but A has not added it back, so A must still list it.
+    // RA-869: the list must rely on the per-application cause alone, not on the projected RemovedAt. If A and B share
+    // an ORS, both withdraw it and B adds it back, the shared ORS interim is active again, so A — with no overlay —
+    // projects RemovedAt as null; but A has not added it back, so A must still list it.
     [Fact]
     public void WithdrawnInterimSiteIds_RelyOnTheCause_NotTheProjectedRemovedAt()
     {
