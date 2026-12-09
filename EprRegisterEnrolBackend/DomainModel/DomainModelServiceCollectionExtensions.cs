@@ -174,6 +174,9 @@ public static class DomainModelServiceCollectionExtensions
         // RA-868: backfill interim sites' status history from legacy documents
         services.AddSingleton<InterimSiteStatusHistoryBackfill>();
         services.AddHostedService<InterimSiteStatusHistoryBackfillService>();
+        // RA-869: backfill the per-application interim-site withdrawal cause from legacy documents
+        services.AddSingleton<WithdrawalCauseBackfill>();
+        services.AddHostedService<WithdrawalCauseBackfillService>();
         // RA-870: backfill organisation numbers from legacy applications
         services.AddSingleton<OrganisationNumberBackfill>();
         services.AddHostedService<OrganisationNumberBackfillService>();
