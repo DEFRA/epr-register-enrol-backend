@@ -56,6 +56,7 @@ public sealed class WithdrawalCauseBackfill(
                 // One bad document must not stop the rest. Ids and the error kind only: no personal data.
                 failed++;
                 logger.LogError(
+                    ex,
                     "WithdrawalCauseBackfill failed: application {ApplicationId}, error {Error}",
                     id,
                     MongoErrors.Describe(ex)
@@ -201,6 +202,7 @@ public sealed class WithdrawalCauseBackfillService(
         catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
         {
             logger.LogError(
+                ex,
                 "WithdrawalCauseBackfill stopped: error {Error}",
                 MongoErrors.Describe(ex)
             );
