@@ -51,6 +51,9 @@ public class ApplicationEntity : VersionedEntityBase
 
     public DateTime? CaseManagementStatusUpdatedAt { get; set; }
 
+    /// <summary>RA-854: the date the approved accreditation starts, as Case Management sent it.</summary>
+    public DateOnly? AccreditedFrom { get; set; }
+
     /// <summary>
     /// Held while the application is open, so a second open application with the same key is refused by the
     /// <c>exclusivityKey_current_u</c> index; see <see cref="ExclusivityKeys"/>. Nothing writes it yet, and known
