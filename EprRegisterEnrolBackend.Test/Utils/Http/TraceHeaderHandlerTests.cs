@@ -127,4 +127,23 @@ public sealed class TraceHeaderHandlerTests
             .Should()
             .Be($"{AccreditationChangeTestFactory.CaseManagementUrl}/work-items/{workItemId}/card-payment");
     }
+
+    // The app's own wiring: a call made while handling a request carries that request's trace header to Case Management.
+    [Fact]
+    public async Task The_app_passes_the_trace_header_to_Case_Management_within_a_request()
+    {
+        using var managementBe = new Recorder();
+        using var factory = new AccreditationChangeTestFactory(caseManagement: managementBe);
+        var adapter = factory.Services.GetRequiredService<ICaseWorkingApiAdapter>();
+        factory.Services.GetRequiredService<IHttpContextAccessor>().HttpContext = RequestWith("trace-123");
+
+        var told = await adapter.RecordCardPaymentAsync(
+            Guid.NewGuid(),
+            new CardPaymentNotice(32800, 65600, "PR/PK/EXP/50038", DateTime.UtcNow, "govpay123"),
+            Ct
+        );
+
+        told.Should().Be(CardPaymentNoticeResult.Recorded);
+        managementBe.Requests.Single().Headers.GetValues(Header).Should().Equal("trace-123");
+    }
 }
