@@ -15,7 +15,8 @@ public enum InterimWithdrawalCause
     None,
 
     /// <summary>
-    /// Withdrawn as part of its parent ORS's withdrawal (RA-676): restored when that ORS is added back.
+    /// Withdrawn as part of its parent ORS's withdrawal under the pre-RA-667 grant (RA-676): restored when that ORS
+    /// is added back. Legacy data only, as RA-667's withdrawal leaves the interim sites as they were.
     /// </summary>
     WithParentOrs,
 

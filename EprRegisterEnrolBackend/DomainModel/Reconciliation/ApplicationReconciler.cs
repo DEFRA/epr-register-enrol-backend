@@ -190,9 +190,10 @@ public sealed class ApplicationReconciler(
         {
             InterimSiteSync.Normalise(site);
             NormaliseApprovalDate(site);
-            // RA-869: which interim sites a withdrawal took (only one under the pre-RA-667 grant; RA-667's takes none) is now stored on the model too (each interim entry's
-            // WithdrawalCause) and rebuilt by the projection, so it is compared, not blanked. It is a set, so sort
-            // both sides (see the projected loop in Differences) to compare it order-insensitively.
+            // RA-869: which interim sites an ORS withdrawal took is now stored on the model too (each interim entry's
+            // WithdrawalCause) and rebuilt by the projection, so it is compared, not blanked. Only the pre-RA-667
+            // grant recorded any; RA-667's leaves the list empty. It is a set, so sort both sides (see the projected
+            // loop in Differences) to compare it order-insensitively.
             site.WithdrawnInterimSiteIds.Sort();
 
             foreach (
