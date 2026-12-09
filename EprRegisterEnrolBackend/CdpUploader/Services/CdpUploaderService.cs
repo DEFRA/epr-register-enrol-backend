@@ -167,9 +167,9 @@ public class CdpUploaderService(
         CancellationToken cancellationToken = default
     )
     {
-        // Plain client, not "DefaultClient": that one carries header propagation, which
-        // requires an active HTTP request context. This is polled from a BackgroundService
-        // with no ambient request, so header propagation would throw.
+        // Plain client, not "DefaultClient": this is polled from a BackgroundService, so there is
+        // no request trace header to pass on, and it keeps HttpClient's default timeout rather
+        // than DefaultClient's 15s submit budget.
         var client = httpClientFactory.CreateClient();
 
         HttpResponseMessage response;
