@@ -39,6 +39,8 @@ public static class RegisteredSiteMapper
             AddressLine1 = ors.Address?.Line1,
             AddressLine2 = ors.Address?.Line2,
             TownOrCity = ors.Address?.TownOrCity,
+            StateOrRegion = ors.Address?.Region,
+            Postcode = ors.Address?.Postcode,
             Country = ors.Country,
             Coordinates = ors.Coordinates,
             ContactName = ors.Contact?.FullName,

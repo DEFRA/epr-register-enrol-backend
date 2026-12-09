@@ -14,16 +14,23 @@ public static class StatusHistoryBuilder
 {
     public static List<StatusHistoryEntryDto> Build(
         IEnumerable<(string Status, DateTime RecordedAt)> changes,
-        int accreditationYear
+        int accreditationYear,
+        DateOnly? approvedFrom = null
     )
     {
         var startOfYear = new DateOnly(accreditationYear, 1, 1);
-        var dated = changes.Select(change =>
-            (
-                change.Status,
-                change.RecordedAt,
-                From: Later(startOfYear, UkCalendar.ToUkDate(change.RecordedAt))
-            )
+        // RA-854: where the regulator named the date, the first change (the approval) applies from it, and no
+        // later change applies from before it.
+        DateOnly? approval = approvedFrom is { } named ? Later(startOfYear, named) : null;
+        var dated = changes.Select(
+            (change, index) =>
+                (
+                    change.Status,
+                    change.RecordedAt,
+                    From: index == 0 && approval is { } first
+                        ? first
+                        : Later(approval ?? startOfYear, UkCalendar.ToUkDate(change.RecordedAt))
+                )
         );
         var ordered = InPrecedenceOrder(dated, change => change.From, change => change.RecordedAt)
             .ToList();

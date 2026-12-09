@@ -1,12 +1,17 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 
-/// <summary>RA-753: the five record types of AC02, with the filters the ticket lists for each (AC07).</summary>
+/// <summary>
+/// The six Operator journey record types: RA-753's five of AC02, with the filters the ticket lists for each (AC07),
+/// and RA-823's migration conflicts. RA-755 adds the exact id filters that find the records linking back to one, for
+/// the Admin UI's Linked records panels.
+/// </summary>
 public static class OperatorJourneyRecordTypes
 {
     public static IReadOnlyList<IOperatorJourneyRecordType> All { get; } =
@@ -16,6 +21,7 @@ public static class OperatorJourneyRecordTypes
         new RegistrationRecordType(),
         new OrganisationRecordType(),
         new OverseasSiteRecordType(),
+        new MigrationConflictRecordType(),
     ];
 
     // Search field and filter names shared by several types.
@@ -28,8 +34,18 @@ public static class OperatorJourneyRecordTypes
     internal const string Material = "material";
     internal const string Nation = "nation";
 
+    // RA-755: the exact links back to a record, for the Admin UI's Linked records panels.
+    internal const string RegistrationId = "registrationId";
+    internal const string ReExOrganisationId = "reExOrganisationId";
+
     internal static SearchFilter MaterialFilter => SearchFilter.EnumNames<MaterialType>(Material, "invalid_material");
     internal static SearchFilter NationFilter => SearchFilter.EnumNames<Nation>(Nation, "invalid_nation");
+    internal static SearchFilter RegistrationIdFilter =>
+        SearchFilter.ObjectIds(RegistrationId, "invalid_registration_id");
+
+    // Not an ObjectId: the stored ReEx ids are text, so one is taken as the country filter takes a country.
+    internal static SearchFilter ReExOrganisationIdFilter =>
+        SearchFilter.ExactText(ReExOrganisationId, "invalid_re_ex_organisation_id");
 
     /// <summary>
     /// The entity ids of the registrations <c>q</c> reaches through the registration number or the
@@ -76,6 +92,8 @@ public static class OperatorJourneyRecordTypes
 internal sealed class AccreditationRecordType : VersionedRecordType<AccreditationEntity>
 {
     private const string TonnageBand = "tonnageBand";
+    private const string ApplicationId = "applicationId";
+    private const string OverseasSiteId = "overseasSiteId";
 
     public override string Path => "accreditations";
     public override string EndpointName => "SearchOperatorJourneyAccreditations";
@@ -94,6 +112,9 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
         SearchFilter.EnumNames<AccreditationStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.Year(),
         SearchFilter.JsonNames<TonnageBand>(TonnageBand, "invalid_tonnage_band"),
+        OperatorJourneyRecordTypes.RegistrationIdFilter,
+        SearchFilter.ObjectIds(ApplicationId, "invalid_application_id"),
+        SearchFilter.ObjectIds(OverseasSiteId, "invalid_overseas_site_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.AccreditationVersions;
@@ -129,6 +150,18 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
         {
             var names = SearchFilter.JsonNamesOf<TonnageBand>();
             filter &= Filter.In(a => a.TonnageBand, bandNames.Select(n => (TonnageBand?)names[n]).Distinct());
+        }
+
+        if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
+            filter &= Filter.In(a => a.RegistrationId, linkedRegistrationIds);
+        if (search.ObjectIds(ApplicationId) is { Count: > 0 } applicationIds)
+            filter &= Filter.In(a => a.ApplicationId, applicationIds.Select(id => (ObjectId?)id));
+        if (search.ObjectIds(OverseasSiteId) is { Count: > 0 } siteIds)
+        {
+            filter &= Filter.ElemMatch(
+                a => a.AccreditationOverseasSites,
+                Builders<AccreditationOverseasSiteEntry>.Filter.In(e => e.OverseasSiteId, siteIds)
+            );
         }
 
         return filter;
@@ -172,6 +205,7 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
 internal sealed class AccreditationApplicationRecordType : VersionedRecordType<ApplicationEntity>
 {
     private const string ApplicationReference = "applicationReference";
+    private const string CaseManagementWorkItemId = "caseManagementWorkItemId";
     private const string DetailsYear = "details.year";
 
     public override string Path => "accreditation-applications";
@@ -193,6 +227,9 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
         SearchFilter.Year(),
         OperatorJourneyRecordTypes.MaterialFilter,
         OperatorJourneyRecordTypes.NationFilter,
+        OperatorJourneyRecordTypes.RegistrationIdFilter,
+        OperatorJourneyRecordTypes.ReExOrganisationIdFilter,
+        SearchFilter.Guids(CaseManagementWorkItemId, "invalid_case_management_work_item_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.ApplicationVersions;
@@ -226,6 +263,13 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
             );
             filter &= Filter.In(a => a.RegistrationId, registrationIds.Select(id => (ObjectId?)id));
         }
+
+        if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
+            filter &= Filter.In(a => a.RegistrationId, linkedRegistrationIds.Select(id => (ObjectId?)id));
+        if (search.Values(OperatorJourneyRecordTypes.ReExOrganisationId) is { Count: > 0 } reExOrganisationIds)
+            filter &= Filter.In(a => a.ReExOrganisationId, reExOrganisationIds.Distinct(StringComparer.Ordinal));
+        if (search.Guids(CaseManagementWorkItemId) is { Count: > 0 } workItemIds)
+            filter &= Filter.In(a => a.CaseManagementWorkItemId, workItemIds.Select(id => (Guid?)id));
 
         return filter;
     }
@@ -327,11 +371,14 @@ internal sealed class RegistrationRecordType : VersionedRecordType<RegistrationE
         OperatorJourneyRecordTypes.OrganisationName,
     ];
 
+    private const string OrganisationId = "organisationId";
+
     public override IReadOnlyList<SearchFilter> Filters { get; } =
     [
         SearchFilter.EnumNames<RegistrationStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         OperatorJourneyRecordTypes.MaterialFilter,
         OperatorJourneyRecordTypes.NationFilter,
+        SearchFilter.ObjectIds(OrganisationId, "invalid_organisation_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.RegistrationVersions;
@@ -362,6 +409,8 @@ internal sealed class RegistrationRecordType : VersionedRecordType<RegistrationE
 
         if (search.Values<RegistrationStatus>(OperatorJourneyRecordTypes.Status) is { Count: > 0 } statuses)
             filter &= Filter.In(r => r.Status, statuses);
+        if (search.ObjectIds(OrganisationId) is { Count: > 0 } organisationIds)
+            filter &= Filter.In(r => r.OrganisationId, organisationIds);
         return filter
             & OperatorJourneyRecordTypes.RegistrationsOf(
                 search.Values<MaterialType>(OperatorJourneyRecordTypes.Material),
@@ -420,6 +469,7 @@ internal sealed class OrganisationRecordType : OperatorJourneyRecordType<Organis
     [
         OperatorJourneyRecordTypes.NationFilter,
         SearchFilter.TrueOrFalse(HasRegistration, "invalid_has_registration"),
+        OperatorJourneyRecordTypes.ReExOrganisationIdFilter,
     ];
 
     public override string CollectionName => DomainModelCollections.Organisations;
@@ -473,6 +523,9 @@ internal sealed class OrganisationRecordType : OperatorJourneyRecordType<Organis
                     : Filter.Nin(o => o.Id, withRegistrations);
         }
 
+        if (search.Values(OperatorJourneyRecordTypes.ReExOrganisationId) is { Count: > 0 } reExOrganisationIds)
+            filter &= Filter.In(o => o.ReExOrganisationId, reExOrganisationIds.Distinct(StringComparer.Ordinal));
+
         return filter;
     }
 
@@ -500,6 +553,8 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
 {
     private const string OrsId = "orsId";
     private const string Country = "country";
+    private const string ProposedByApplicationId = "proposedByApplicationId";
+    private const string InterimSiteProposedByApplicationId = "interimSiteProposedByApplicationId";
 
     public override string Path => "overseas-sites";
     public override string EndpointName => "SearchOperatorJourneyOverseasSites";
@@ -517,6 +572,9 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
     [
         SearchFilter.EnumNames<OverseasSiteStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.ExactText(Country, "invalid_country"),
+        OperatorJourneyRecordTypes.RegistrationIdFilter,
+        SearchFilter.ObjectIds(ProposedByApplicationId, "invalid_proposed_by_application_id"),
+        SearchFilter.ObjectIds(InterimSiteProposedByApplicationId, "invalid_interim_site_proposed_by_application_id"),
     ];
 
     public override string CollectionName => DomainModelCollections.OverseasSiteVersions;
@@ -548,6 +606,23 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             filter &= Filter.In(s => s.Status, statuses);
         if (search.Values(Country) is { Count: > 0 } countries)
             filter &= Filter.In(s => s.Country, countries.Distinct(StringComparer.Ordinal));
+        if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
+            filter &= Filter.In(s => s.RegistrationId, linkedRegistrationIds);
+        if (search.ObjectIds(ProposedByApplicationId) is { Count: > 0 } applicationIds)
+            filter &= Filter.In(s => s.ProposedByApplicationId, applicationIds.Select(id => (ObjectId?)id));
+
+        // The site's own proposer is the filter above; this one is any of its interim sites' proposers.
+        if (search.ObjectIds(InterimSiteProposedByApplicationId) is { Count: > 0 } interimApplicationIds)
+        {
+            filter &= Filter.ElemMatch(
+                s => s.InterimSites,
+                Builders<InterimSiteEntry>.Filter.In(
+                    e => e.ProposedByApplicationId,
+                    interimApplicationIds.Select(id => (ObjectId?)id)
+                )
+            );
+        }
+
         return filter;
     }
 
@@ -583,4 +658,111 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             )
             .ToList();
     }
+}
+
+/// <summary>
+/// RA-823: the conflicts the Operator journey migration recorded in <c>migrationConflicts</c> (design doc §6.1). One
+/// document per conflict, never versioned, and no organisation to look up: the row is the conflict's own ids. Every
+/// <c>q</c> field is matched whole (AC02: "every conflict that names that ID"), each by its own index: the ReEx
+/// registration and ORS ids as stored text, case included, and the three ObjectIds as 24 hex characters in either case.
+/// </summary>
+internal sealed class MigrationConflictRecordType : OperatorJourneyRecordType<MigrationConflict>
+{
+    private const string ReExRegistrationId = "reExRegistrationId";
+    private const string ApplicationId = "applicationId";
+    private const string OrsId = "orsId";
+    private const string Kind = "kind";
+
+    public override string Path => "migration-conflicts";
+    public override string EndpointName => "SearchOperatorJourneyMigrationConflicts";
+
+    public override IReadOnlyList<string> SearchFields { get; } =
+    [
+        OperatorJourneySearch.IdField,
+        ReExRegistrationId,
+        OperatorJourneyRecordTypes.RegistrationId,
+        ApplicationId,
+        OrsId,
+    ];
+
+    public override IReadOnlyList<SearchFilter> Filters { get; } =
+        [SearchFilter.EnumNames<MigrationConflictKind>(Kind, "invalid_kind")];
+
+    public override string CollectionName => DomainModelCollections.MigrationConflicts;
+
+    // Conflicts are not versioned: every one is searched.
+    protected override FilterDefinition<MigrationConflict> Scope => Filter.Empty;
+
+    // Most recently recorded first (AC04). The conflicts' recordedAt_id index holds this order.
+    protected override SortDefinition<MigrationConflict> Order =>
+        Builders<MigrationConflict>.Sort.Descending(c => c.RecordedAt).Descending(c => c.Id);
+
+    protected override Task<FilterDefinition<MigrationConflict>> MatchAsync(
+        OperatorJourneySearch search,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var filter = Filter.Empty;
+        if (search.Text is { } text)
+        {
+            var matches = new List<FilterDefinition<MigrationConflict>>();
+            AddIdMatch(search, c => c.Id, matches);
+            if (search.Searches(ReExRegistrationId))
+                matches.Add(Filter.Eq(c => c.ReExRegistrationId, text));
+            if (search.Searches(OrsId))
+                matches.Add(Filter.Eq(c => c.OrsId, text));
+            if (ObjectId.TryParse(text, out var id))
+            {
+                if (search.Searches(OperatorJourneyRecordTypes.RegistrationId))
+                    matches.Add(Filter.Eq(c => c.RegistrationId, id));
+
+                // A conflict names an application whether it lists it or kept its values.
+                if (search.Searches(ApplicationId))
+                {
+                    matches.Add(Filter.AnyEq(c => c.ApplicationIds, id));
+                    matches.Add(Filter.Eq(c => c.WinnerApplicationId, id));
+                }
+            }
+
+            filter &= AnyOf(matches);
+        }
+
+        if (search.Values<MigrationConflictKind>(Kind) is { Count: > 0 } kinds)
+            filter &= Filter.In(c => c.Kind, kinds);
+
+        return Task.FromResult(filter);
+    }
+
+    protected override Task<IReadOnlyList<object>> RowsAsync(
+        IReadOnlyList<MigrationConflict> page,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult<IReadOnlyList<object>>(
+            page.Select(conflict =>
+                    (object)
+                        new OperatorJourneyMigrationConflictDto(
+                            conflict.Id.ToString(),
+                            conflict.Kind,
+                            conflict.ReExRegistrationId,
+                            conflict.RegistrationId?.ToString(),
+                            conflict.OrsId,
+                            conflict.SiteNumber,
+                            ApplicationCount(conflict),
+                            conflict.RecordedAt
+                        )
+                )
+                .ToList()
+        );
+
+    /// <summary>
+    /// The applications concerned (AC04): those listed and the one whose values were kept, which a details conflict
+    /// does not list (<see cref="MigrationConflict.ApplicationIds"/>). Each counted once, however it is held.
+    /// </summary>
+    internal static int ApplicationCount(MigrationConflict conflict) =>
+        conflict
+            .ApplicationIds.Concat(conflict.WinnerApplicationId is { } winner ? [winner] : [])
+            .Distinct()
+            .Count();
 }

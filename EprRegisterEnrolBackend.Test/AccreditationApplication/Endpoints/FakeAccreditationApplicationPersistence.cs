@@ -801,6 +801,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
             WithdrawalReason = src.WithdrawalReason,
             DateSent = src.DateSent,
             CaseManagementStatusUpdatedAt = src.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = src.AccreditedFrom,
             DateLastEdited = src.DateLastEdited,
             CreatedAt = src.CreatedAt,
             UpdatedAt = src.UpdatedAt,

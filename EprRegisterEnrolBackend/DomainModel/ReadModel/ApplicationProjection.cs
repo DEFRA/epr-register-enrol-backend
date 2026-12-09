@@ -61,6 +61,7 @@ public static class ApplicationProjection
             WithdrawalReason = application.WithdrawalReason,
             DateSent = application.DateSent,
             CaseManagementStatusUpdatedAt = application.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = application.AccreditedFrom,
             DateLastEdited = application.DateLastEdited,
             Prns = ToPrns(details.Prns),
             BusinessPlan = Convert<AccreditationApplicationBusinessPlan>(details.BusinessPlan)!,
@@ -215,6 +216,11 @@ public static class ApplicationProjection
             RemovedAt = fields["removedAt"] is BsonDateTime removedAt
                 ? removedAt.ToUniversalTime()
                 : null,
+            StatusHistory = entry.StatusHistory.ConvertAll(change => new InterimSiteStatusChange
+            {
+                Status = change.Status,
+                RecordedAt = change.RecordedAt,
+            }),
         };
     }
 

@@ -1117,6 +1117,19 @@ db.accreditationVersions.find({ entityId: id }).sort({ version: 1 })
   `partialFilterExpression: {isCurrent: true}` (`validFrom_entityId_current`), the order the admin Operator journey
   search pages through current versions in. `organisations` gets `{updatedAt: -1, _id: -1}` (`updatedAt_id`) for the
   same search's organisation results. Without them every search would sort all its matches in memory.
+- **Accredited site lookup (RA-755).** `accreditationVersions` gets `{"accreditationOverseasSites.overseasSiteId": 1}`
+  with `partialFilterExpression: {isCurrent: true}` (`accreditationOverseasSites.overseasSiteId_current`), for the
+  admin search's `overseasSiteId` filter, which lists the accreditations an overseas site is accredited on.
+  `overseasSiteVersions` gets `{proposedByApplicationId: 1}` with the same partial filter
+  (`proposedByApplicationId_current`), for the `proposedByApplicationId` filter, which lists the sites an
+  application proposed, and `{"interimSites.proposedByApplicationId": 1}` with the same partial filter
+  (`interimSites.proposedByApplicationId_current`), for the `interimSiteProposedByApplicationId` filter, which lists
+  the sites with an interim site an application proposed. The search's other link filters (`registrationId`, `applicationId`, `organisationId`,
+  `reExOrganisationId`, `caseManagementWorkItemId`) use the indexes above.
+- **Migration conflicts search (RA-823).** `migrationConflicts` gets `{recordedAt: -1, _id: -1}` (`recordedAt_id`), the
+  order the admin search lists conflicts in, most recently recorded first, and `{registrationId: 1}`, `{winnerApplicationId: 1}`
+  and `{orsId: 1}` for the ids its `q` matches exactly. Its `reExRegistrationId` and `applicationIds` indexes, which
+  the migration already reads by, hold the other two, so no branch of the search scans the collection.
 
 #### Validator on `applicationVersions` (v6.9)
 
@@ -1748,7 +1761,7 @@ none exist when it runs (v4, D4).
 | R15 | **Test-environment results do not prove production data shapes (accepted, Q34).** We have no access to production data because of data-protection rules. A clean survey, migration or reconciliation in test environments proves the code on test data only. This has caused production surprises before, and there is currently nothing we can do to remove it | Accepted, and reduced rather than removed: (1) dual-write is **fatal** (D9), so a surprising production document fails and rolls back that one write instead of silently corrupting the model; (2) phases 3 and 4 run in production with reads still on legacy, so the first production exposure costs a rolled-back write, not wrong data served; (3) the known legacy shapes are **required fixtures** in B7 and B10; (4) the reconciliation job reports any document it cannot project as a conflict and never skips it; (5) a data-shape surprise can reach users from phase 3 as a failed write, because first touch runs the migration routine (§6.2), and turning `DualWrite` off is the rollback; (6) phase 5, the first point where one could reach users as wrong data, goes live behind one flag for every read (v6.12), so one flag-off returns every read to legacy at once; that rollback is rehearsed |
 | R16 | **Site volume is untested.** One Accreditation can have hundreds of ORSs. The seed and first touch write sites one at a time in one transaction, against MongoDB's default 60-second limit, and the 100-application cap doesn't count sites. A first touch that runs out of time fails the write, and the registration stays blocked until that is fixed; a seed only logs and counts it | Test both at 1,000 ORSs on one registration, then batch the writes or change the limits if the results need it |
 | R17 | **`proposedChanges` can be out of date.** An in-flight application's overlay is recalculated only on its own next write, so a seed or approval that changes the ORS leaves it calculated against the old details until then | Corrects itself on the next write, and nothing reads the overlay in production yet. Fix where the ORS changes, or settle this when deciding whether to keep the overlay |
-| R18 | **Limited visibility of production.** System access is highly restricted, so problems after go-live have to be seen without reading the database. Failed dual-writes and failed seed writes are logged at Error with ids, the error kind and the method that threw only. Each `migrationConflicts` row from first touch or a seed is logged at Warning once its transaction commits, with ids, ORS ids, site numbers and the conflict kind only. So is a seed changing an issued registration number, with both numbers | Monitor and alert through logs. A basic admin tool that can report on this is hoped for by the read cutover (phase 5), and this is still being discussed |
+| R18 | **Limited visibility of production.** System access is highly restricted, so problems after go-live have to be seen without reading the database. Failed dual-writes and failed seed writes are logged at Error with ids, the error kind and the method that threw only. Each `migrationConflicts` row from first touch or a seed is logged at Warning once its transaction commits, with ids, ORS ids, site numbers and the conflict kind only. So is a seed changing an issued registration number, with both numbers | Monitor and alert through logs. The Admin UI lists and shows the recorded `migrationConflicts` (RA-823, `GET /admin/operator-journey/migration-conflicts`) |
 
 ---
 

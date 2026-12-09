@@ -402,6 +402,37 @@ public class StubReExApiAdapter(
         );
     }
 
+    // RA-816: the fixture registration's raw status, as GetAccreditationAsync reads it: an organisation with no
+    // fixture holds a made-up approved registration, and a fixture organisation's registration must be in its fixture.
+    public async Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+        string organisationId,
+        string registrationId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (int.TryParse(organisationId, out var orgIdInt))
+        {
+            var org = await fakeOrgs.GetByOrgIdAsync(orgIdInt);
+            if (org is not null)
+            {
+                var registration = org.Registrations?.FirstOrDefault(r =>
+                    r.Id.ToString() == registrationId
+                );
+                return registration is null
+                    ? ReExResult<string?>.Fail(
+                        new ReExError(
+                            ReExErrorKind.NotFound,
+                            $"Registration {registrationId} not found"
+                        ),
+                        404
+                    )
+                    : ReExResult<string?>.Success(registration.Status, 200);
+            }
+        }
+
+        return ReExResult<string?>.Success("approved", 200);
+    }
+
     public async Task<ReExResult<Nation>> GetNationAsync(
         string organisationId,
         string registrationId,

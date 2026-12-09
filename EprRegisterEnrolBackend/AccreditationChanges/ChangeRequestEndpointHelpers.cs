@@ -35,11 +35,18 @@ internal static class ChangeRequestEndpointHelpers
         AccreditationChangeRequest draft,
         IAccreditationApplicationPersistence applications,
         IConfiguration configuration,
-        DateTime now
+        TimeProvider clock
     ) =>
         draft.Status == ChangeRequestStatus.InProgress
         && draft.Sites.Exists(NewOverseasSiteRules.IsUnanswered)
-        && await ChangeRequestNewSiteGrant.AccreditationAsync(applications, configuration, draft, now, null) is not null;
+        && await ChangeRequestNewSiteGrant.AccreditationAsync(
+            applications,
+            configuration,
+            clock,
+            draft,
+            clock.GetUtcNow().UtcDateTime,
+            null
+        ) is not null;
 
     // The header with its sites, active request, requests and pending ORS ids, from the requests (newest first).
     // RA-667 po9.19: accreditationQuestionApplies as AccreditationQuestionAppliesAsync says of the draft.
@@ -161,6 +168,7 @@ internal static class ChangeRequestEndpointHelpers
 
         if (applicant.Accreditation is { } accreditation)
             RebaseUpdatesOnCurrent(accreditation, draft);
+        RebaseRegisteredUpdatesOnCurrent(orsSites, draft);
 
         var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft, accreditationQuestionApplies);
         if (incomplete.Count > 0)
@@ -190,7 +198,7 @@ internal static class ChangeRequestEndpointHelpers
         AccreditationChangeRequest draft
     )
     {
-        foreach (var update in draft.Sites.Where(s => s.IsUpdate && !draft.IsFixed(s)))
+        foreach (var update in draft.Sites.Where(s => s.IsUpdate && !s.IsRegisteredUpdate && !draft.IsFixed(s)))
         {
             if (ChangeRequestRules.FindSite(accreditation, update.SiteId) is { } current)
                 UpdateOverseasSiteRules.RebaseOnCurrent(update, current);
@@ -200,6 +208,20 @@ internal static class ChangeRequestEndpointHelpers
         {
             if (ChangeRequestRules.FindSite(accreditation, add.SiteId) is { } current)
                 UpdateOverseasSiteRules.RebaseInterimChanges(add, current);
+        }
+    }
+
+    // RA-683: a registered ORS update's previous details are the ORS's as it stands now, found among the ORSs the draft
+    // is read against (the registration's, or the accreditation's, which lists it unselected).
+    private static void RebaseRegisteredUpdatesOnCurrent(
+        IReadOnlyList<OverseasSiteModel> orsSites,
+        AccreditationChangeRequest draft
+    )
+    {
+        foreach (var update in draft.Sites.Where(s => s.IsRegisteredUpdate && !draft.IsFixed(s)))
+        {
+            if (orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(update, site)) is { } current)
+                UpdateOverseasSiteRules.RebaseOnCurrent(update, current);
         }
     }
 

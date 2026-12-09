@@ -482,7 +482,8 @@ public static class ChangeRequestRules
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site),
-                    NewOverseasSiteRules.IsAnswered(requestSite)
+                    NewOverseasSiteRules.IsAnswered(requestSite),
+                    requestSite.ValidTo
                 );
             })
             .ToList();
@@ -534,7 +535,9 @@ public sealed record ChangeRequestSiteView(
     // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
     bool Selected = false,
     // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
-    bool AccreditationAnswered = false
+    bool AccreditationAnswered = false,
+    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    DateTime? ValidTo = null
 );
 
 /// <summary>

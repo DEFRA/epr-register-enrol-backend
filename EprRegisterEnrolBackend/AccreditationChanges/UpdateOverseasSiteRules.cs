@@ -27,7 +27,11 @@ public static class UpdateOverseasSiteRules
     /// </summary>
     public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
     {
-        if (site is null || ChangeRequestRules.AccreditationStatus(site) != SiteAccreditationStatus.Approved)
+        // RA-683: a registered ORS's update is of a Registered ORS, which no field of it is locked on.
+        var expected = requestSite.IsRegisteredUpdate
+            ? SiteAccreditationStatus.Registered
+            : SiteAccreditationStatus.Approved;
+        if (site is null || ChangeRequestRules.AccreditationStatus(site) != expected)
             return [ChangeRequestRules.Site];
         if (!HasChanges(requestSite))
             return [ChangeRequestRules.Changes];
@@ -137,6 +141,39 @@ public static class UpdateOverseasSiteRules
     }
 
     /// <summary>
+    /// RA-683: a registered ORS update's proposed details with what a question page sent applied: each value
+    /// trimmed, a blank optional one cleared and anything not sent unchanged, as a new ORS's steps keep theirs.
+    /// </summary>
+    public static OverseasSiteDetails ApplyRegisteredDetails(OverseasSiteDetails proposed, NewOverseasSiteRequest sent)
+    {
+        var details = proposed with
+        {
+            OperationCodes = sent.OperationCodes is null ? proposed.OperationCodes : [.. sent.OperationCodes],
+        };
+        var values = new Dictionary<string, string?>
+        {
+            [nameof(OverseasSiteDetails.SiteName)] = sent.SiteName,
+            [nameof(OverseasSiteDetails.AddressLine1)] = sent.AddressLine1,
+            [nameof(OverseasSiteDetails.AddressLine2)] = sent.AddressLine2,
+            [nameof(OverseasSiteDetails.TownOrCity)] = sent.TownOrCity,
+            [nameof(OverseasSiteDetails.StateOrRegion)] = sent.StateOrRegion,
+            [nameof(OverseasSiteDetails.Postcode)] = sent.Postcode,
+            [nameof(OverseasSiteDetails.Country)] = sent.Country,
+            [nameof(OverseasSiteDetails.Coordinates)] = sent.Coordinates,
+            [nameof(OverseasSiteDetails.ContactName)] = sent.ContactName,
+            [nameof(OverseasSiteDetails.ContactEmail)] = sent.ContactEmail,
+            [nameof(OverseasSiteDetails.ContactPhone)] = sent.ContactPhone,
+        };
+        return OverseasSiteDetails.Fields.Aggregate(
+            details,
+            (current, field) =>
+                values.TryGetValue(field.Name, out var value) && value is not null
+                    ? field.Set(current, field.Clean(value))
+                    : current
+        );
+    }
+
+    /// <summary>
     /// RA-682: an update's proposed details with the details a PATCH sent applied. Absent means unchanged; an optional
     /// line (address line 2, phone) is cleared with a blank value.
     /// </summary>
@@ -209,6 +246,9 @@ public static class UpdateOverseasSiteRules
     // A detail the operator didn't change follows the ORS; one they did keeps their value.
     private static string? Follow(string? mine, string? was, string? now) => mine == was ? now : mine;
 
+    private static List<string>? FollowCodes(List<string>? mine, List<string>? was, List<string>? now) =>
+        OverseasSiteDetails.SameCodes(mine, was) ? now : mine;
+
     /// <summary>
     /// RA-782: the ORS's details once an approved update is granted on them: each detail the update changed takes its
     /// proposed value, and every other keeps the ORS's own, so a change made to it since the update was submitted
@@ -218,10 +258,13 @@ public static class UpdateOverseasSiteRules
     {
         var previous = item.Previous ?? current;
         var proposed = item.Proposed ?? previous;
-        return OverseasSiteDetails.Fields.Aggregate(
-            current,
-            (details, field) => field.Set(details, Follow(field.Get(proposed), field.Get(previous), field.Get(details)))
-        );
+        return OverseasSiteDetails
+            .Fields.Aggregate(
+                current,
+                (details, field) =>
+                    field.Set(details, Follow(field.Get(proposed), field.Get(previous), field.Get(details)))
+            )
+            .WithCodes(FollowCodes(proposed.OperationCodes, previous.OperationCodes, current.OperationCodes));
     }
 
     /// <summary>
@@ -232,13 +275,16 @@ public static class UpdateOverseasSiteRules
     /// </summary>
     public static void RebaseOnCurrent(ChangeRequestSite item, OverseasSiteModel site)
     {
-        var current = OverseasSiteDetails.From(site);
+        var current = item.IsRegisteredUpdate ? OverseasSiteDetails.FromRegistered(site) : OverseasSiteDetails.From(site);
         var before = item.Previous ?? current;
         var proposed = item.Proposed ?? before;
-        item.Proposed = OverseasSiteDetails.Fields.Aggregate(
-            proposed,
-            (details, field) => field.Set(details, Follow(field.Get(proposed), field.Get(before), field.Get(current)))
-        );
+        item.Proposed = OverseasSiteDetails
+            .Fields.Aggregate(
+                proposed,
+                (details, field) =>
+                    field.Set(details, Follow(field.Get(proposed), field.Get(before), field.Get(current)))
+            )
+            .WithCodes(FollowCodes(proposed.OperationCodes, before.OperationCodes, current.OperationCodes));
         item.Previous = current;
         RebaseInterimChanges(item, site);
     }

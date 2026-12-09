@@ -73,5 +73,20 @@ public class MigrationConflictPersistence(
                 builder.Ascending(x => x.ApplicationIds),
                 new CreateIndexOptions { Name = "applicationIds" }
             ),
+            // RA-823: the admin search's order, most recently recorded first, and the ids its q matches that the
+            // indexes above don't hold, so no search sorts or scans every conflict.
+            new(
+                builder.Descending(x => x.RecordedAt).Descending(x => x.Id),
+                new CreateIndexOptions { Name = "recordedAt_id" }
+            ),
+            new(
+                builder.Ascending(x => x.RegistrationId),
+                new CreateIndexOptions { Name = "registrationId" }
+            ),
+            new(
+                builder.Ascending(x => x.WinnerApplicationId),
+                new CreateIndexOptions { Name = "winnerApplicationId" }
+            ),
+            new(builder.Ascending(x => x.OrsId), new CreateIndexOptions { Name = "orsId" }),
         ];
 }

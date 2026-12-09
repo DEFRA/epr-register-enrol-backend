@@ -259,7 +259,8 @@ public class StatusChangedFromCaseManagementRequest
 
     // RA-495 AC6: the date a determination takes effect from (yyyy-MM-dd), sent only for a type that
     // records one. The change request route grants an add-ORS site from it, and refuses an approved push
-    // without it; the accreditation application route ignores it.
+    // without it. The accreditation application route stores it as AccreditedFrom (RA-854) and accepts an
+    // approved push without it.
     public DateOnly? EffectiveDate { get; set; }
 
     // RA-723: on a duly make, the payment date Case Management recorded (entered for a bank transfer, or the card

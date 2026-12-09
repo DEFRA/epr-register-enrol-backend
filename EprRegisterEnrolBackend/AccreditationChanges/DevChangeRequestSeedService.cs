@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using MongoDB.Bson;
 
@@ -19,16 +20,19 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 // Orgs 50019 (RA-492's) and 50020 (the empty states') get none. Org 50021 (registration only) gets five
 // registration-only ORS updates (no accreditation), one item each across its seeded ORS records, none In
 // progress. Only change requests are written: the accreditations' site data is not changed to match the items'
-// outcomes.
+// outcomes. RA-812: org 50050 gets two decided ORS withdrawals, one refused and one granted, whose grant
+// DevExporterAccreditationSeedService applies to the accreditation as Case Management would; nothing else sees them, and the
+// frontend stub does not have that org.
 //
 // The frontend stub (src/server/common/stub-change-request-seed.js) mirrors these requests; keep the two in step.
 //
-// The year comes from the clock at startup, and each request is keyed to that year's accreditation. Idempotent:
+// The year is the current year (CurrentYear, so a test override counts) at startup, and each request is keyed to that year's accreditation. Idempotent:
 // each request's id is fixed for the year, so it is inserted once and left alone after that, including any
 // change a tester makes to it. The draft is also refused while a tester's own draft is open.
 public class DevChangeRequestSeedService(
     IChangeRequestPersistence requests,
     TimeProvider clock,
+    IConfiguration configuration,
     ILogger<DevChangeRequestSeedService> logger
 ) : DevSeedService(logger)
 {
@@ -42,7 +46,8 @@ public class DevChangeRequestSeedService(
         PlannedTonnageBand? TonnageBand,
         ChangeItemStatus Status,
         (int Month, int Day)? ValidFrom,
-        (int Month, int Day)? WithdrawnAt
+        (int Month, int Day)? WithdrawnAt,
+        (int Month, int Day)? ValidTo = null
     );
 
     private sealed record RequestSeed(string ChangeType, int Month, int Day, ItemSeed[] Items);
@@ -51,8 +56,9 @@ public class DevChangeRequestSeedService(
         string orsId,
         ChangeItemStatus status,
         (int, int)? validFrom = null,
-        (int, int)? withdrawnAt = null
-    ) => new(orsId, null, status, validFrom, withdrawnAt);
+        (int, int)? withdrawnAt = null,
+        (int, int)? validTo = null
+    ) => new(orsId, null, status, validFrom, withdrawnAt, validTo);
 
     private static ItemSeed Band(
         PlannedTonnageBand band,
@@ -110,6 +116,24 @@ public class DevChangeRequestSeedService(
         new(Update, 8, 25, [Ors("001", ChangeItemStatus.Submitted)]),
     ];
 
+    // RA-812: org 50050's decided ORS withdrawals, oldest first: ORS 002's refused, which leaves it on the
+    // accreditation, and ORS 001's granted, valid to 30 September with no valid from date. Its grant took the ORS off
+    // the accreditation, which DevExporterAccreditationSeedService seeds as withdrawn on that date.
+    private static readonly RequestSeed[] WithdrawnOrsRequests =
+    [
+        new(Withdraw, 4, 20, [Ors("002", ChangeItemStatus.Rejected)]),
+        new(Withdraw, 9, 1, [Ors("001", ChangeItemStatus.Approved, validTo: WithdrawnOrsValidTo)]),
+    ];
+
+    private static (int Month, int Day) WithdrawnOrsValidTo => (9, 30);
+
+    /// <summary>RA-812: the date org 50050's granted withdrawal took effect, as Case Management's grant writes it.</summary>
+    internal static DateTime WithdrawnOrsValidToDate(int year) => WithdrawalDate(year, WithdrawnOrsValidTo);
+
+    // A granted withdrawal's date is the UK date the caseworker entered, at midnight UTC.
+    private static DateTime WithdrawalDate(int year, (int Month, int Day) date) =>
+        new(year, date.Month, date.Day, 0, 0, 0, DateTimeKind.Utc);
+
     private static readonly SubmittedByModel Submitter = new()
     {
         FullName = "Sam Patel",
@@ -119,7 +143,7 @@ public class DevChangeRequestSeedService(
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
-        var year = clock.GetUtcNow().Year;
+        var year = CurrentYear.Now(clock, configuration);
         var inserted = 0;
         var seeded = Requests(year);
         foreach (var request in seeded)
@@ -193,6 +217,11 @@ public class DevChangeRequestSeedService(
             ),
             .. Build(Accredited(DevExporterAccreditationSeedService.ReprocessorAccreditation(org, year)), 'b', ReprocessorRequests),
             .. Build(RegistrationOnly(DevExporterOrg.RegistrationOnly, year), 'a', RegistrationOnlyRequests),
+            .. Build(
+                Accredited(DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.WithdrawnOrs, year)),
+                'a',
+                WithdrawnOrsRequests
+            ),
         ];
     }
 
@@ -245,6 +274,7 @@ public class DevChangeRequestSeedService(
             Status = item.Status,
             ValidFrom = validFrom,
             WithdrawnAt = item.WithdrawnAt is { } at ? SeedDate(target.Year, at) : null,
+            ValidTo = item.ValidTo is { } to ? WithdrawalDate(target.Year, to) : null,
             // RA-698: a Queried item carries the regulator's note, as Case Management's query leaves it.
             Query = item.Status == ChangeItemStatus.Queried
                 ? new ItemQuery
@@ -276,7 +306,7 @@ public class DevChangeRequestSeedService(
         }
         var submittedAt = draft ? (DateTime?)null : createdAt.AddHours(2);
         var updatedAt = items
-            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt })
+            .SelectMany(i => new[] { i.ValidFrom, i.WithdrawnAt, (i as ChangeRequestSite)?.ValidTo })
             .Append(submittedAt)
             .Max() ?? createdAt;
         var request = new AccreditationChangeRequest

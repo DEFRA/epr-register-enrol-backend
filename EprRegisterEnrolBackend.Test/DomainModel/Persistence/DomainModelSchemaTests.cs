@@ -179,6 +179,65 @@ public sealed class DomainModelSchemaTests : IDisposable
         PlanNodes(plan).Select(n => n.GetValue("indexName", "").ToString()).Should().Contain("updatedAt_id");
     }
 
+    // RA-823: the admin search lists migration conflicts most recently recorded first, read from an index.
+    [Fact]
+    public async Task SearchOrder_MigrationConflictsMostRecentlyRecordedFirst_IsReadFromTheIndexWithoutSorting()
+    {
+        _ = new MigrationConflictPersistence(_factory, NullLoggerFactory.Instance);
+        await InsertAsync("migrationConflicts", Conflicts());
+
+        var plan = await WinningPlanAsync(
+            "migrationConflicts",
+            new BsonDocument(),
+            new BsonDocument { { "recordedAt", -1 }, { "_id", -1 } }
+        );
+
+        PlanNodes(plan).Select(n => n.GetValue("stage", "").ToString()).Should().NotContain("SORT");
+        PlanNodes(plan).Select(n => n.GetValue("indexName", "").ToString()).Should().Contain("recordedAt_id");
+    }
+
+    // RA-823: q matches a conflict by any of its ids, each held by an index, so no search scans every conflict.
+    [Fact]
+    public async Task MigrationConflictIdSearch_ReadsEachIdFromAnIndex_NeverScanningTheCollection()
+    {
+        _ = new MigrationConflictPersistence(_factory, NullLoggerFactory.Instance);
+        await InsertAsync("migrationConflicts", Conflicts());
+        var id = ObjectId.GenerateNewId();
+
+        var plan = await WinningPlanAsync(
+            "migrationConflicts",
+            new BsonDocument(
+                "$or",
+                new BsonArray
+                {
+                    new BsonDocument("_id", id),
+                    new BsonDocument("reExRegistrationId", "R25ER5001120018PL"),
+                    new BsonDocument("registrationId", id),
+                    new BsonDocument("applicationIds", id),
+                    new BsonDocument("winnerApplicationId", id),
+                    new BsonDocument("orsId", "ORS-0001"),
+                }
+            ),
+            new BsonDocument()
+        );
+
+        PlanNodes(plan).Select(n => n.GetValue("stage", "").ToString()).Should().NotContain("COLLSCAN");
+    }
+
+    private IEnumerable<BsonDocument> Conflicts() =>
+        Enumerable
+            .Range(0, 3)
+            .Select(i => new BsonDocument
+            {
+                { "kind", "OrsIdMissing" },
+                { "reExRegistrationId", $"R25ER500112001{i}PL" },
+                { "registrationId", ObjectId.GenerateNewId() },
+                { "applicationIds", new BsonArray { ObjectId.GenerateNewId() } },
+                { "winnerApplicationId", ObjectId.GenerateNewId() },
+                { "orsId", $"ORS-000{i}" },
+                { "recordedAt", _clock.GetUtcNow().UtcDateTime.AddDays(i) },
+            });
+
     private Task InsertAsync(string collection, IEnumerable<BsonDocument> documents) =>
         _factory
             .GetClient()

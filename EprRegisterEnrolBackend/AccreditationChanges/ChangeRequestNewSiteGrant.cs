@@ -37,20 +37,17 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// </remarks>
 internal static class ChangeRequestNewSiteGrant
 {
-    // TEMPORARY (RA-858), with FeatureFlags.InYearChanges2027FallbackEnabledKey: delete with the flag in January 2027.
-    private const int FallbackFromYear = 2026;
-    private const int FallbackToYear = 2027;
-
     /// <summary>
     /// The registration's current Approved accreditation application for the grant's year, which the site is also
     /// added to in legacy; null for a registration-only operator. It is the one the operator's /manage pages show, so
-    /// with the temporary 2027 fallback on, a 2026 grant with no Approved 2026 accreditation uses the 2027 one. The
+    /// its year is <see cref="CurrentYear.Of"/> the grant date, which a test environment's override can move on. The
     /// status push resolves it before the unit of work, so the unit of work migrates and syncs it, and the grant reads
     /// it again in the session.
     /// </summary>
     public static async Task<AccreditationApplicationModel?> AccreditationAsync(
         IAccreditationApplicationPersistence applications,
         IConfiguration configuration,
+        TimeProvider clock,
         AccreditationChangeRequest changeRequest,
         DateTime validFrom,
         IClientSessionHandle? session
@@ -69,14 +66,7 @@ internal static class ChangeRequestNewSiteGrant
             );
             return live is { ApplicationStatus: ApplicationStatus.Approved } ? live : null;
         }
-        var approved = await ApprovedForAsync(validFrom.Year);
-        if (
-            approved is null
-            && validFrom.Year == FallbackFromYear
-            && configuration.GetValue<bool>(FeatureFlags.InYearChanges2027FallbackEnabledKey)
-        )
-            return await ApprovedForAsync(FallbackToYear);
-        return approved;
+        return await ApprovedForAsync(CurrentYear.Of(validFrom, clock, configuration));
     }
 
     /// <summary>
@@ -103,7 +93,7 @@ internal static class ChangeRequestNewSiteGrant
         )
             return Results.Conflict("The change request has no submission date, ORS id or registration to grant it on.");
 
-        var validFrom = decision.ValidFrom;
+        var validFrom = decision.EffectiveDate;
         var site = LegacySite(item, validFrom);
 
         // Without dual-write there is no session and no model to write, as for every other write path.
@@ -133,6 +123,7 @@ internal static class ChangeRequestNewSiteGrant
             accreditation = await AccreditationAsync(
                 applications,
                 services.GetRequiredService<IConfiguration>(),
+                services.GetRequiredService<TimeProvider>(),
                 changeRequest,
                 validFrom,
                 session
@@ -250,9 +241,9 @@ internal static class ChangeRequestNewSiteGrant
         );
     }
 
-    private sealed record ModelGrant(RegistrationEntity Registration, OverseasSiteEntity? Ors);
+    internal sealed record ModelGrant(RegistrationEntity Registration, OverseasSiteEntity? Ors);
 
-    private static async Task<ModelGrant> ReadModelAsync(
+    internal static async Task<ModelGrant> ReadModelAsync(
         IServiceProvider services,
         string reExRegistrationId,
         string orsId,

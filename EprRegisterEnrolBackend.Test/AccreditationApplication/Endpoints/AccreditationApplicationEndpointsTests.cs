@@ -7215,6 +7215,49 @@ public class AccreditationApplicationEndpointsTests
         body!.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
     }
 
+    // RA-854: the valid from date is stored, an approval without one is still applied, and a repeated
+    // approval naming another date is refused.
+    [Theory]
+    [InlineData("2027-03-01", "2027-03-01", HttpStatusCode.OK)]
+    [InlineData("2027-03-01", "2027-05-03", HttpStatusCode.Conflict)]
+    [InlineData("2027-03-01", null, HttpStatusCode.OK)]
+    [InlineData(null, "2027-05-03", HttpStatusCode.OK)]
+    public async Task StatusChangedFromCaseManagement_Approved_StoresTheValidFromDate(
+        string? first,
+        string? repeat,
+        HttpStatusCode repeatStatus
+    )
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedApplication(
+            status: ApplicationStatus.Submitted,
+            configure: a => a.CaseManagementWorkItemId = workItemId
+        );
+        Task<HttpResponseMessage> Push(string? effectiveDate, DateTime occurredAt) =>
+            _client.PostAsJsonAsync(
+                $"/api/v1/accreditation-applications/case-management/{workItemId}/status",
+                new StatusChangedFromCaseManagementRequest
+                {
+                    ToStateId = "approved",
+                    ActionId = "approve",
+                    OccurredAt = occurredAt,
+                    EffectiveDate = effectiveDate is null ? null : DateOnly.Parse(effectiveDate),
+                },
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+        var now = DateTime.UtcNow;
+
+        var granted = await Push(first, now);
+        var repeated = await Push(repeat, now.AddMinutes(1));
+
+        granted.StatusCode.Should().Be(HttpStatusCode.OK);
+        repeated.StatusCode.Should().Be(repeatStatus);
+        var stored = await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString());
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        stored.AccreditedFrom.Should().Be(first is null ? null : DateOnly.Parse(first));
+    }
+
     [Fact]
     public async Task StatusChangedFromCaseManagement_Rejected_FromLegalStatus_Succeeds()
     {

@@ -267,7 +267,7 @@ public static class AccreditationChangeEndpoints
     // RA-697: only one change per ORS can be active. RA-659: across every request of the registration, whichever
     // accreditation (if any) it holds. The draft is the registration's one, so an ORS in it is not held elsewhere.
     // Null when the site is free.
-    private static IResult? HeldElsewhere(OverseasSiteModel site, List<AccreditationChangeRequest> requests) =>
+    internal static IResult? HeldElsewhere(OverseasSiteModel site, List<AccreditationChangeRequest> requests) =>
         requests.Exists(r => r.Status == ChangeRequestStatus.Submitted && HoldsActiveItemFor(r, site))
             ? Results.Conflict("This overseas site already has a change request waiting for a regulator decision.")
             : null;
@@ -940,7 +940,7 @@ public static class AccreditationChangeEndpoints
                 draft!,
                 services.Applications,
                 configuration,
-                clock.GetUtcNow().UtcDateTime
+                clock
             ),
             services,
             submit

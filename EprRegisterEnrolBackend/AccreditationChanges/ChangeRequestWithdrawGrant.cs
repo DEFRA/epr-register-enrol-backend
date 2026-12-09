@@ -63,10 +63,7 @@ internal static class ChangeRequestWithdrawGrant
 
         if (site.Selected)
         {
-            site.Selected = false;
-            site.ValidTo = validToText;
-            // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
-            site.BesEvidence = null;
+            WithdrawSite(site, validTo);
             if (await applications.UpdateAsync(application, session) is null)
                 throw new ChangeRequestWriteConflictException();
         }
@@ -84,6 +81,19 @@ internal static class ChangeRequestWithdrawGrant
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// What the grant does to the ORS in the legacy document: it is no longer selected and it is valid to the date;
+    /// its interim sites are left alone (RA-667). RA-812: the dev seed uses it too, so the seeded withdrawal cannot
+    /// drift from a real one.
+    /// </summary>
+    internal static void WithdrawSite(OverseasSiteModel site, DateTime validTo)
+    {
+        site.Selected = false;
+        site.ValidTo = SiteApprovalDate.Format(validTo);
+        // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
+        site.BesEvidence = null;
     }
 
     private static DateTime ToMilliseconds(DateTime instant)
