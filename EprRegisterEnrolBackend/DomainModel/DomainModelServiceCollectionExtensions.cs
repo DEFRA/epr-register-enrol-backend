@@ -174,6 +174,9 @@ public static class DomainModelServiceCollectionExtensions
         // RA-868: backfill interim sites' status history from legacy documents
         services.AddSingleton<InterimSiteStatusHistoryBackfill>();
         services.AddHostedService<InterimSiteStatusHistoryBackfillService>();
+        // RA-870: backfill organisation numbers from legacy applications
+        services.AddSingleton<OrganisationNumberBackfill>();
+        services.AddHostedService<OrganisationNumberBackfillService>();
     }
 
     // Phase 4: the projection the reads will switch to, and the report comparing it with the legacy documents.
