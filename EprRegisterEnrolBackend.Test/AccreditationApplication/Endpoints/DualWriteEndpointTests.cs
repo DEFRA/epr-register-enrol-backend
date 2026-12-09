@@ -462,36 +462,23 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         Assert.Equal(InterimSiteStatus.Proposed, interim.Status);
     }
 
+    // RA-667: removing an interim site this application added hard-deletes it, so the model discards the
+    // proposal and the application's entry drops it.
     [Fact]
-    public async Task WithdrawThenRestoreInterimSite_OwnProposal_IsWithdrawnThenProposedAgain()
+    public async Task RemoveInterimSite_OwnProposal_IsDiscarded()
     {
         var application = await ApplicationAsync(null, ReExSite());
         var added = await AddInterimSiteAsync(application);
 
-        var withdrawn = await _client.DeleteAsync(InterimUrl(application, $"/{added.SiteId}"), Ct);
+        var removed = await _client.DeleteAsync(InterimUrl(application, $"/{added.SiteId}"), Ct);
 
-        Assert.Equal(HttpStatusCode.NoContent, withdrawn.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.Equal(
-            InterimSiteStatus.Withdrawn,
+            InterimSiteStatus.Discarded,
             (await ModelInterimAsync(added.SiteNumber)).Status
         );
-
-        var restored = await _client.PostAsync(
-            InterimUrl(application, $"/{added.SiteId}/restore"),
-            null,
-            Ct
-        );
-
-        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
-        var interim = await ModelInterimAsync(added.SiteNumber);
-        Assert.Equal(InterimSiteStatus.Proposed, interim.Status);
-        Assert.Null(interim.RemovedAt);
-        // RA-868: the application's model entry keeps the withdrawal the restore followed.
-        var details = (AccreditationDetails)(await CurrentApplicationAsync(application))!.Details;
-        Assert.Equal(
-            ["approved", "withdrawn", "approved"],
-            details.ApplicationOverseasSites[0].InterimSites.Single().StatusHistory.Select(c => c.Status)
-        );
+        Assert.Empty(Assert.Single(await ApplicationSitesAsync(application)).InterimSites);
+        Assert.Empty((await LegacyAsync(application))!.OverseasSites!.Sites[0].InterimSites);
     }
 
     [Fact]
@@ -1156,12 +1143,14 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
             IsNewSite = true,
         };
 
-    // One application every route below can write to: a ReEx site (1) with an interim site (1) and a withdrawn one
-    // (2), a site it added (2), a ReEx site it promoted (3), a sampling-plan file and a registration number.
+    // One application every route below can write to: a ReEx site (1) with an interim site (1) and a previously
+    // approved one it removed (2), a site it added (2), a ReEx site it promoted (3), a sampling-plan file and a
+    // registration number.
     private async Task<AccreditationApplicationModel> EveryRouteWritableAsync()
     {
         var reEx = ReExSite();
         var withdrawn = StoredInterim(2, "002");
+        withdrawn.IsNewSite = false;
         withdrawn.RemovedAt = DateTime.UtcNow;
         reEx.InterimSites = [StoredInterim(1, "001"), withdrawn];
         InterimSiteSync.SyncMirror(reEx);

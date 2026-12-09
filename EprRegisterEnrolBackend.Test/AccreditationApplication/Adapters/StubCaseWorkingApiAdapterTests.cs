@@ -389,6 +389,22 @@ public class StubCaseWorkingApiAdapterTests
         result.Sites.Select(s => s.CaseReference).Should().OnlyHaveUniqueItems();
     }
 
+    // RA-659 / RA-667 task 015: a new ORS (New registered or New approved ORS) is an ORS change too, coded as
+    // ManagementBe's add-new-overseas-site type is, so a sandbox stack (stub case working) can submit one.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewOverseasSite_GetsAnOrsInYearChangeReference()
+    {
+        var result = await SubmitChange(
+            BuildSut(),
+            CreateChangeRequest(changeType: AccreditationChangeRequest.AddNewOverseasSiteChangeType)
+        );
+
+        result.SubmissionReference.Should().Be("SUB-2026-0001");
+        var site = result.Sites.Single();
+        site.CaseReference.Should().Be("IYC-ORS-2026-00001");
+        site.WorkItemId.Should().NotBeNull();
+    }
+
     [Fact]
     public async Task SubmitChangeRequestAsync_NumbersEachSiteInTurnFromOne_ZeroPaddedToFiveDigits()
     {

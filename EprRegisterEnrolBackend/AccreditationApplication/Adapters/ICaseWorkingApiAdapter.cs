@@ -172,10 +172,13 @@ public sealed record ChangeRequestQueryResponse(
     IReadOnlyList<string>? RemovedBesFileIds = null
 );
 
+// RA-667: an interim site the item adds has no siteId or siteNumber until it is granted, so it carries the ChangeId of
+// its add change (the item's interimSiteChanges entry case management holds) instead.
 public sealed record InterimSiteResponse(
-    int SiteId,
-    string SiteNumber,
-    IReadOnlyDictionary<string, string?> Changes
+    int? SiteId,
+    string? SiteNumber,
+    IReadOnlyDictionary<string, string?> Changes,
+    Guid? ChangeId = null
 );
 
 public sealed record NotificationStatusResult(string? NotificationStatus, DateTime? SlaDueDate);

@@ -248,8 +248,7 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
     }
 
     // RA-812: org 50050 has two decided ORS withdrawals and nothing else: ORS 002's refused, with neither date, and
-    // ORS 001's granted, valid to 30 September with no valid from date, recording the interim site it took as the
-    // grant does.
+    // ORS 001's granted, valid to 30 September with no valid from date.
     [Fact]
     public async Task SeedAsync_GivesTheWithdrawnOrsOrgARefusedAndAGrantedWithdrawal()
     {
@@ -266,10 +265,6 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         granted.OrsId.Should().Be("001");
         granted.ValidTo.Should().Be(new DateTime(Year, 9, 30, 0, 0, 0, DateTimeKind.Utc));
         granted.ValidFrom.Should().BeNull();
-        var site = DevExporterAccreditationSeedService
-            .ExporterAccreditation(DevExporterOrg.WithdrawnOrs, Year)
-            .OverseasSites!.Sites.Single(s => s.OrsId == "001");
-        granted.WithdrawnInterimSiteIds.Should().ContainSingle().And.Equal(site.WithdrawnInterimSiteIds);
     }
 
     // RA-812: the view the operator's pages read carries the granted withdrawal's valid to date.
@@ -532,9 +527,9 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
             )
             .Should()
             .Equal(
-                ("001", "Accredited", "Submitted"),
-                ("002", "Accredited", "Submitted"),
-                ("003", "Accredited", "Submitted"),
+                ("001", "Approved", "Submitted"),
+                ("002", "Approved", "Submitted"),
+                ("003", "Approved", "Submitted"),
                 ("004", "Registered", "InProgress")
             );
         view.GetProperty("pendingOrsIds").EnumerateArray().Select(e => e.GetString())

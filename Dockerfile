@@ -19,7 +19,14 @@ COPY . .
 WORKDIR "/src"
 
 # unit test and code coverage
-RUN dotnet test EprRegisterEnrolBackend.Test
+# SKIP_TESTS=true skips them, for a local fe-tests sandbox image only (see README). Never pass it
+# in CI or a PR check: the default build, and so every pipeline, runs them.
+ARG SKIP_TESTS=false
+RUN if [ "$SKIP_TESTS" = "true" ]; then \
+        echo "SKIP_TESTS=true: not running the unit tests (local fe-tests sandbox image only)"; \
+    else \
+        dotnet test EprRegisterEnrolBackend.Test; \
+    fi
 
 # Development image: runs `dotnet watch` for hot reload during local development.
 # Used by docker compose --watch via the `develop:` block in compose.yml.

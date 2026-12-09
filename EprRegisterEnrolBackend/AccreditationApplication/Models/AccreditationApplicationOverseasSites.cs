@@ -81,9 +81,11 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
     // ORS is added again. Null for an ORS never withdrawn.
     public string? ValidTo { get; set; }
 
-    // RA-676 AC05: the SiteIds of the interim sites the ORS's withdrawal took, set with ValidTo by the withdrawal's
-    // grant and cleared when the ORS is added again, which restores only these. An interim site an update withdrew
-    // earlier, even on the same date, is not in it and stays withdrawn. Server-owned: not taken from a request.
+    // Legacy-data compatibility (RA-676 AC05, pre-RA-667): the SiteIds of the interim sites a withdrawal grant from
+    // before RA-667 withdrew with the ORS. RA-667's withdrawal leaves interim sites alone and never sets it, but an ORS
+    // withdrawn earlier may still hold it: the add-ORS grant restores those interim sites when it adds the ORS again,
+    // then clears it (ChangeRequestGrant.RestoreLegacyWithdrawnInterimSites). Kept on the model so it is read from, and
+    // not dropped on the next write of, a document that holds it. Server-owned: not taken from a request.
     [JsonIgnore]
     public List<int> WithdrawnInterimSiteIds { get; set; } = [];
 

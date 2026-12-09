@@ -1,4 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Endpoints;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.CdpUploader.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.Config;
@@ -37,6 +40,27 @@ public static class RegistrationChangeEndpoints
         registration.MapPost("requests/current/new-sites", AddNewSite);
         registration.MapPatch("requests/current/new-sites/{itemId:guid}", PatchNewSite);
         registration.MapDelete("requests/current/new-sites/{itemId:guid}", RemoveNewSite);
+        // RA-667: a new approved ORS's BES evidence, keyed by its item.
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/bes-evidence/initiate", InitiateNewSiteBesUpload);
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/bes-evidence/files", AddNewSiteBesFile);
+        registration.MapDelete(
+            "requests/current/new-sites/{itemId:guid}/bes-evidence/files/{fileId}",
+            DeleteNewSiteBesFile
+        );
+        // RA-667: a new approved ORS's interim sites, keyed by its item. It has none of its own yet, so it only takes
+        // adds: added, edited and removed (the draft entry goes). The ORS-keyed routes never find it.
+        registration.MapPost("requests/current/new-sites/{itemId:guid}/interim-sites", AddNewSiteInterim);
+        registration.MapPatch(
+            "requests/current/new-sites/{itemId:guid}/interim-site-changes/{changeId:guid}",
+            EditNewSiteInterim
+        );
+        registration.MapDelete(
+            "requests/current/new-sites/{itemId:guid}/interim-site-changes/{changeId:guid}",
+            RemoveNewSiteInterim
+        );
+        // RA-667 task 013: the operator's response to a query on a new ORS, keyed by its item. A new ORS isn't on an
+        // accreditation until it is granted, so it is answered here rather than on the accreditation's item routes.
+        QueriedItemEndpoints.MapRegistration(registration);
         // RA-683: a registered ORS's details changed, by the ORS's id.
         registration.MapPost("requests/current/site-updates/{siteId:int}", AddSiteUpdate);
         registration.MapPatch("requests/current/site-updates/{siteId:int}", PatchSiteUpdate);
@@ -67,7 +91,7 @@ public static class RegistrationChangeEndpoints
     );
 
     /// <summary>RA-659: an Approved registration the organisation holds, with the organisation name ReEx gives it.</summary>
-    private sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
+    internal sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
 
     // RA-697: the registration's current version. 404 for an unknown registration, another material, or an
     // organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 409 if it is not Approved.
@@ -126,6 +150,7 @@ public static class RegistrationChangeEndpoints
         string registrationId,
         string materialType,
         IChangeRequestPersistence requestStore,
+        IAccreditationApplicationPersistence applications,
         [AsParameters] RegistrationServices services,
         CancellationToken cancellationToken
     )
@@ -148,6 +173,9 @@ public static class RegistrationChangeEndpoints
             registration.Material,
             cancellationToken
         );
+        var draft = requests.Find(r => r.Status == ChangeRequestStatus.InProgress);
+        var questionApplies =
+            draft is not null && await AccreditationQuestionAppliesAsync(draft, applications, services);
 
         return Results.Ok(
             ChangesView(
@@ -166,18 +194,40 @@ public static class RegistrationChangeEndpoints
                     []
                 ),
                 sites.Select(site => (site, SiteAccreditationStatus.Registered)).ToList(),
-                requests
+                requests,
+                questionApplies
             )
         );
     }
 
-    /// <summary>RA-659: the registration's draft and what it is read against.</summary>
-    private sealed record RegistrationDraft(
+    /// <summary>
+    /// RA-659: the registration's draft and what it is read against. RA-667 po9.19: and whether its new ORSs are asked
+    /// "add it to an existing accreditation?".
+    /// </summary>
+    internal sealed record RegistrationDraft(
         HeldRegistration Held,
         AccreditationChangeRequest Draft,
         AccreditationApplicationModel? Accreditation,
-        IReadOnlyList<OverseasSiteModel> Sites
-    );
+        IReadOnlyList<OverseasSiteModel> Sites,
+        bool AccreditationQuestionApplies
+    )
+    {
+        public ChangeRequestView View() => ChangeRequestRules.ToView(Draft, Sites, AccreditationQuestionApplies);
+    }
+
+    // RA-667 po9.19: whether the draft's new ORSs are asked "add it to an existing accreditation?", as the frontend
+    // asks it: the registration has the current-year approved accreditation a grant would add one to.
+    private static Task<bool> AccreditationQuestionAppliesAsync(
+        AccreditationChangeRequest draft,
+        IAccreditationApplicationPersistence applications,
+        RegistrationServices registrations
+    ) =>
+        ChangeRequestEndpointHelpers.AccreditationQuestionAppliesAsync(
+            draft,
+            applications,
+            registrations.Configuration,
+            registrations.Clock
+        );
 
     // RA-659: the registration's draft. A draft holding accreditation items is read against that accreditation's ORSs,
     // as its item steps are, and needs it still granted; one holding none against the registration's own ORSs.
@@ -219,6 +269,7 @@ public static class RegistrationChangeEndpoints
         ChangeServices services
     )
     {
+        var questionApplies = await AccreditationQuestionAppliesAsync(draft, services.Applications, registrations);
         if (draft.ApplicationId is { } applicationId)
         {
             var (accreditationError, accreditation) = await LoadGrantedExporterAsync(
@@ -228,10 +279,19 @@ public static class RegistrationChangeEndpoints
             );
             return accreditationError is not null
                 ? (accreditationError, null)
-                : (null, new RegistrationDraft(held, draft, accreditation, accreditation!.OverseasSites?.Sites ?? []));
+                : (
+                    null,
+                    new RegistrationDraft(
+                        held,
+                        draft,
+                        accreditation,
+                        accreditation!.OverseasSites?.Sites ?? [],
+                        questionApplies
+                    )
+                );
         }
         var sites = await RegistrationSitesAsync(held.Registration, registrations, services.CancellationToken);
-        return (null, new RegistrationDraft(held, draft, null, sites));
+        return (null, new RegistrationDraft(held, draft, null, sites, questionApplies));
     }
 
     // RA-659: the draft's view once a change to it is saved.
@@ -244,7 +304,7 @@ public static class RegistrationChangeEndpoints
     )
     {
         var (error, loaded) = await ReadDraftAsync(organisationId, held, draft, registrations, services);
-        return error is not null ? (error, null) : (null, ChangeRequestRules.ToView(draft, loaded!.Sites));
+        return error is not null ? (error, null) : (null, loaded!.View());
     }
 
     /// <summary>RA-659: a new ORS just added, and the draft it is in.</summary>
@@ -271,6 +331,9 @@ public static class RegistrationChangeEndpoints
         var errors = (await validator.ValidateAsync(body, services.CancellationToken)).ToDictionary();
         if (body.SiteName is null)
             errors[nameof(NewOverseasSiteRequest.SiteName)] = ["SiteName must not be empty."];
+        // RA-667: whether it joins the accreditation is asked after recycling operations, so never when it starts.
+        if (body.Selected is not null || body.HasAccreditationAnswers)
+            errors[nameof(NewOverseasSiteRequest.Selected)] = [NewOverseasSiteRules.NotSelectedMessage];
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
@@ -333,6 +396,42 @@ public static class RegistrationChangeEndpoints
         return viewError ?? Results.Created(string.Empty, new NewOverseasSiteCreatedView(item.ItemId, view!));
     }
 
+    /// <summary>
+    /// RA-667 task 013: the new ORS item with this id in any of the registration's requests (a queried one sits in a
+    /// submitted request, not the draft), with what its request is read against. 404 for an unknown item or one that
+    /// isn't a new ORS, whose queries are answered on the accreditation's item routes.
+    /// </summary>
+    internal static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteItemAsync(
+        RegistrationRouteKeys route,
+        Guid itemId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, held) = await LoadRegistrationAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            registrations,
+            services.CancellationToken
+        );
+        if (error is not null)
+            return (error, null, null);
+        var requests = await services.Requests.ListForRegistrationAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            held!.Registration.Material,
+            services.CancellationToken
+        );
+        var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId && s.IsNewSite));
+        if (request is null)
+            return (Results.NotFound(), null, null);
+        var (readError, loaded) = await ReadDraftAsync(route.OrganisationId, held, request, registrations, services);
+        return readError is not null
+            ? (readError, null, null)
+            : (null, loaded, request.Sites.Find(s => s.ItemId == itemId));
+    }
+
     // RA-659: the draft's new ORS with this item id, or why it can't be changed.
     private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteAsync(
         string organisationId,
@@ -367,7 +466,125 @@ public static class RegistrationChangeEndpoints
         [AsParameters] ChangeServices services
     )
     {
-        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        var errors = (await validator.ValidateAsync(body, services.CancellationToken)).ToDictionary();
+        // RA-667: as RA-492, conditions of export are only answered for steel and aluminium.
+        if (
+            body.ConditionsOfExport is not null
+            && Enum.TryParse<MaterialType>(route.MaterialType, ignoreCase: true, out var material)
+            && !ConditionsOfExportRule.AppliesTo(material)
+        )
+            errors[ChangeRequestRules.ConditionsOfExport] = [ConditionsOfExportRule.NotApplicableMessage];
+        if (errors.Count > 0)
+            return Results.ValidationProblem(errors);
+
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+
+        // RA-667: a new ORS can only join the registration's current-year approved accreditation (the one its grant
+        // would add it to), and only a site joining it takes accreditation answers.
+        // RA-667: a selected new ORS belongs to that accreditation, as an add does: the item carries its id (what Case
+        // Management is sent) and the draft holds it, so the request is sent with the accreditation as its applicant.
+        if (body.Selected == true)
+        {
+            var accreditation = await CurrentAccreditationAsync(draft, registrations, services);
+            if (accreditation is null)
+                return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+            if (
+                !draft.TryHoldAccreditation(
+                    accreditation.ApplicationId!,
+                    accreditation.AccreditationReference,
+                    accreditation.Year
+                )
+            )
+                return Results.Conflict(NewOverseasSiteRules.NoAccreditationMessage);
+            item!.AccreditationApplicationId = accreditation.ApplicationId;
+        }
+        if (body.HasAccreditationAnswers && (body.Selected ?? item!.Selected) != true)
+            return Results.UnprocessableEntity(NewOverseasSiteRules.NotSelectedMessage);
+
+        NewOverseasSiteRules.Apply(item!, body);
+        if (!NewOverseasSiteRules.IsSelected(item!))
+        {
+            item!.AccreditationApplicationId = null;
+            draft.ReleaseAccreditationIfUnused();
+        }
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(loaded.View());
+    }
+
+    // RA-667: the registration's current-year Approved accreditation, as a new ORS's grant resolves it.
+    private static Task<AccreditationApplicationModel?> CurrentAccreditationAsync(
+        AccreditationChangeRequest draft,
+        RegistrationServices registrations,
+        ChangeServices services
+    ) =>
+        ChangeRequestNewSiteGrant.AccreditationAsync(
+            services.Applications,
+            registrations.Configuration,
+            registrations.Clock,
+            draft,
+            registrations.Clock.GetUtcNow().UtcDateTime,
+            null
+        );
+
+    // RA-667: a new approved ORS's BES upload: started for the draft's new ORS. The CDP status URL is keyed by the
+    // registration, as the new ORS has no accreditation application of its own yet.
+    private static async Task<IResult> InitiateNewSiteBesUpload(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        InitiateUploadRequest body,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services,
+        [AsParameters] UploadServices uploads
+    )
+    {
+        var (error, _, _) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        return await AccreditationApplicationEndpoints.StartCdpUploadAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            body,
+            uploads.CdpConfig.Value.BesEvidenceBucket,
+            new(uploads.CdpUploader, uploads.PendingUploads, uploads.AppConfig.Value),
+            services.CancellationToken
+        );
+    }
+
+    internal sealed record NewSiteBesServices(IValidator<AddBesEvidenceFileRequest> Validator);
+
+    // RA-667: attaches a scanned file to a new approved ORS whose site needs BES evidence, by the same rules as an add
+    // to the accreditation: the file cap, and no filename shared with the accreditation it joins or the draft.
+    private static async Task<IResult> AddNewSiteBesFile(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        AddBesEvidenceFileRequest body,
+        [AsParameters] NewSiteBesServices besServices,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services,
+        [AsParameters] UploadServices uploads
+    )
+    {
+        var validation = await besServices.Validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
@@ -384,11 +601,150 @@ public static class RegistrationChangeEndpoints
         var draft = loaded!.Draft;
         if (draft.IsFixed(item!))
             return Results.Conflict(ItemFixedMessage);
+        if (!NewOverseasSiteRules.IsBesEvidenceRequired(item!, draft.MaterialType))
+            return Results.UnprocessableEntity(
+                "This overseas site does not need evidence of broadly equivalent standards."
+            );
 
-        NewOverseasSiteRules.Apply(item!, body);
+        var accreditation = await CurrentAccreditationAsync(draft, registrations, services);
+        var rejection = await AttachBesEvidenceFileAsync(
+            draft,
+            item!,
+            null,
+            accreditation is null ? [] : DuplicateFilenameGuard.ExistingFilenames(accreditation),
+            body,
+            uploads.PendingUploads,
+            services.CancellationToken
+        );
+        if (rejection is not null)
+            return rejection;
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
-        return Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+        return Results.Created(string.Empty, loaded.View());
+    }
+
+    private static async Task<IResult> DeleteNewSiteBesFile(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        string fileId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return error;
+        var draft = loaded!.Draft;
+        if (draft.IsFixed(item!))
+            return Results.Conflict(ItemFixedMessage);
+        if (item!.BesEvidence?.BesEvidenceUploads.RemoveAll(f => f.FileId == fileId) is not > 0)
+            return Results.NotFound();
+        if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
+            return Results.Conflict(ConcurrentEditMessage);
+        return Results.Ok(loaded.View());
+    }
+
+    // RA-667: the draft's new approved ORS for an interim site change, or why its interim sites can't be changed: only a
+    // site joining the accreditation has interim sites.
+    private static async Task<(IResult? Error, RegistrationDraft? Loaded, ChangeRequestSite? Item)> LoadNewSiteForInterimAsync(
+        RegistrationRouteKeys route,
+        Guid itemId,
+        RegistrationServices registrations,
+        ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteAsync(
+            route.OrganisationId,
+            route.RegistrationId,
+            route.MaterialType,
+            itemId,
+            registrations,
+            services
+        );
+        if (error is not null)
+            return (error, null, null);
+        if (loaded!.Draft.IsFixed(item!))
+            return (Results.Conflict(ItemFixedMessage), null, null);
+        if (!NewOverseasSiteRules.IsSelected(item!))
+            return (Results.UnprocessableEntity(NewOverseasSiteRules.NotSelectedInterimMessage), null, null);
+        return (null, loaded, item);
+    }
+
+    private static async Task<IResult> SaveNewSiteAsync(RegistrationDraft loaded, ChangeServices services) =>
+        await services.Requests.UpdateAsync(loaded.Draft, services.CancellationToken)
+            ? Results.Ok(loaded.View())
+            : Results.Conflict(ConcurrentEditMessage);
+
+    private static async Task<IResult> AddNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+
+        item!.InterimSiteChanges.Add(
+            new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = InterimSiteDetails.From(body) }
+        );
+        return await SaveNewSiteAsync(loaded!, services);
+    }
+
+    private static async Task<IResult> EditNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+        var addition = item!.InterimSiteChanges.Find(c =>
+            c.ChangeId == changeId && c.Action == InterimSiteChangeAction.Add
+        );
+        if (addition is null)
+            return Results.NotFound();
+
+        addition.Proposed = InterimSiteDetails.From(body);
+        return await SaveNewSiteAsync(loaded!, services);
+    }
+
+    // A removed interim site was never approved, so its draft entry goes.
+    private static async Task<IResult> RemoveNewSiteInterim(
+        [AsParameters] RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        [AsParameters] RegistrationServices registrations,
+        [AsParameters] ChangeServices services
+    )
+    {
+        var (error, loaded, item) = await LoadNewSiteForInterimAsync(route, itemId, registrations, services);
+        if (error is not null)
+            return error;
+        if (item!.InterimSiteChanges.RemoveAll(c => c.ChangeId == changeId && c.Action == InterimSiteChangeAction.Add) == 0)
+            return Results.NotFound();
+        return await SaveNewSiteAsync(loaded!, services);
     }
 
     private static async Task<IResult> RemoveNewSite(
@@ -420,10 +776,12 @@ public static class RegistrationChangeEndpoints
                 ? Results.NoContent()
                 : Results.Conflict(ConcurrentEditMessage);
 
+        // RA-667: a removed new approved ORS may have been the last item of the draft's accreditation.
+        draft.ReleaseAccreditationIfUnused();
         if (!await services.Requests.UpdateAsync(draft, services.CancellationToken))
             return Results.Conflict(ConcurrentEditMessage);
         // RA-659: emptied but kept for its retired ORS ids, it reads as no draft, as if it had been deleted.
-        return draft.IsEmpty ? Results.NoContent() : Results.Ok(ChangeRequestRules.ToView(draft, loaded.Sites));
+        return draft.IsEmpty ? Results.NoContent() : Results.Ok(loaded.View());
     }
 
     // RA-683: the draft with the update in it, started if there was none; null when another edit got there first.
@@ -638,7 +996,7 @@ public static class RegistrationChangeEndpoints
             registrations,
             services
         );
-        return error ?? Results.Ok(ChangeRequestRules.ToView(loaded!.Draft, loaded.Sites));
+        return error ?? Results.Ok(loaded!.View());
     }
 
     // RA-659: submits the registration's draft with the declaration, as the accreditation's Submit does. The applicant
@@ -675,11 +1033,16 @@ public static class RegistrationChangeEndpoints
         );
         if (error is not null)
             return error;
-        var (held, draft, accreditation, sites) = loaded!;
+        var (held, draft, accreditation, sites, questionApplies) = loaded!;
         var applicant = accreditation is not null
             ? ChangeRequestApplicant.From(accreditation)
             : ChangeRequestApplicant.FromRegistration(held.Registration, held.OrganisationName, organisationId);
-        return await SubmitDraftAsync(draft, applicant, sites, registrationId, body, services, submit);
+        return await SubmitDraftAsync(
+            new DraftSubmission(draft, applicant, sites, registrationId, questionApplies),
+            body,
+            services,
+            submit
+        );
     }
 
     // RA-697: the registration's Active ORSs as sites. One without a numeric ORS id cannot be keyed and is left out,

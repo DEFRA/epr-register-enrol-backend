@@ -46,7 +46,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     private WebApplicationFactory<Program> Factory(
         bool expandEnabled = true,
         bool inYearChangesEnabled = true,
-        string currentYearOverride = "0"
+        string currentYearOverride = "0",
+        Action<IServiceCollection>? configureServices = null
     ) =>
         new EphemeralMongoTestFactory(
             fixture,
@@ -65,10 +66,12 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>
+                {
                     services.AddSingleton<TimeProvider>(
                         new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
-                    )
-                )
+                    );
+                    configureServices?.Invoke(services);
+                })
         );
 
     private static HttpClient FrontendClient(WebApplicationFactory<Program> factory)
@@ -84,7 +87,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     private static async Task<RegistrationEntity> SeedRegistration(
         WebApplicationFactory<Program> factory,
         RegistrationStatus status = RegistrationStatus.Approved,
-        WasteProcessingKind kind = WasteProcessingKind.Exporter
+        WasteProcessingKind kind = WasteProcessingKind.Exporter,
+        MaterialType material = MaterialType.Plastic
     ) =>
         await factory
             .Services.GetRequiredService<RegistrationVersionStore>()
@@ -96,7 +100,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
                     RegistrationNumber = "R26EX0500030001PL",
                     Status = status,
                     WasteProcessingType = kind,
-                    Material = MaterialType.Plastic,
+                    Material = material,
                 },
                 Imported,
                 cancellationToken: Ct
@@ -257,7 +261,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         interim.GetProperty("country").GetString().Should().Be("Spain");
         interim.GetProperty("contactName").GetString().Should().Be("Ana Ruiz");
         interim.GetProperty("operationCodes")[0].GetString().Should().Be("R13");
-        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(4);
+        // RA-667: with its Basel/OECD codes and rejected-loads arrangements.
+        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(6);
         view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
         view.GetProperty("requests").GetArrayLength().Should().Be(0);
         view.GetProperty("pendingOrsIds").GetArrayLength().Should().Be(0);

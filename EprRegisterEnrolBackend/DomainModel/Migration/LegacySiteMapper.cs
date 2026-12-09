@@ -129,7 +129,8 @@ public static class LegacySiteMapper
     /// <summary>
     /// RA-869: why an interim site is withdrawn, derived from the legacy ORS it sits on. A withdrawn interim site is
     /// <see cref="InterimWithdrawalCause.WithParentOrs"/> when the ORS's own withdrawal took it (its id is in
-    /// <see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>, which the withdrawal grant sets and a re-add clears),
+    /// <see cref="OverseasSiteModel.WithdrawnInterimSiteIds"/>, which only the pre-RA-667 withdrawal grant set and a
+    /// re-add clears; RA-667's withdrawal leaves the interim sites as they were),
     /// otherwise <see cref="InterimWithdrawalCause.Independent"/>; an active interim site is
     /// <see cref="InterimWithdrawalCause.None"/>. The one place the model's withdrawal cause is decided, so the
     /// migration, the dual-write sync and the change-request grants cannot drift on it.

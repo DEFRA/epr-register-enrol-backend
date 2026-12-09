@@ -26,11 +26,35 @@ internal static class ChangeRequestEndpointHelpers
     internal static bool HoldsActiveItemFor(AccreditationChangeRequest request, OverseasSiteModel site) =>
         request.Sites.Exists(item => item.Status.IsActive() && ChangeRequestRules.IsForSite(item, site));
 
+    /// <summary>
+    /// RA-667 po9.19: whether the draft's new ORSs are asked "add it to an existing accreditation?", as the frontend
+    /// asks it: the registration has the current-year approved accreditation a grant would add one to. Only looked up
+    /// while a new ORS has still to answer.
+    /// </summary>
+    internal static async Task<bool> AccreditationQuestionAppliesAsync(
+        AccreditationChangeRequest draft,
+        IAccreditationApplicationPersistence applications,
+        IConfiguration configuration,
+        TimeProvider clock
+    ) =>
+        draft.Status == ChangeRequestStatus.InProgress
+        && draft.Sites.Exists(NewOverseasSiteRules.IsUnanswered)
+        && await ChangeRequestNewSiteGrant.AccreditationAsync(
+            applications,
+            configuration,
+            clock,
+            draft,
+            clock.GetUtcNow().UtcDateTime,
+            null
+        ) is not null;
+
     // The header with its sites, active request, requests and pending ORS ids, from the requests (newest first).
+    // RA-667 po9.19: accreditationQuestionApplies as AccreditationQuestionAppliesAsync says of the draft.
     internal static AccreditationChangesView ChangesView(
         AccreditationChangesView header,
         List<(OverseasSiteModel Site, SiteAccreditationStatus Status)> sites,
-        List<AccreditationChangeRequest> requests
+        List<AccreditationChangeRequest> requests,
+        bool accreditationQuestionApplies = false
     )
     {
         // RA-659: a draft kept only for its retired ORS ids is no request to show.
@@ -61,8 +85,12 @@ internal static class ChangeRequestEndpointHelpers
                     );
                 })
                 .ToList(),
-            ActiveRequest = draft is null ? null : ChangeRequestRules.ToView(draft, orsSites),
-            Requests = requests.Select(r => ChangeRequestRules.ToView(r, orsSites)).ToList(),
+            ActiveRequest = draft is null
+                ? null
+                : ChangeRequestRules.ToView(draft, orsSites, accreditationQuestionApplies),
+            Requests = requests
+                .Select(r => ChangeRequestRules.ToView(r, orsSites, accreditationQuestionApplies && r == draft))
+                .ToList(),
             PendingOrsIds = requests
                 .SelectMany(r => r.Sites)
                 .Where(s => s.Status.IsActive())
@@ -116,18 +144,27 @@ internal static class ChangeRequestEndpointHelpers
         }
     }
 
+    // The draft to submit and what it is read against: the applicant Case Management is sent, the ORSs its items are
+    // checked against, the registration its new ORSs are numbered on, and whether its new ORSs are asked "add it to an
+    // existing accreditation?" (AccreditationQuestionAppliesAsync).
+    internal sealed record DraftSubmission(
+        AccreditationChangeRequest Draft,
+        ChangeRequestApplicant Applicant,
+        IReadOnlyList<OverseasSiteModel> OrsSites,
+        string? RegistrationId,
+        bool AccreditationQuestionApplies
+    );
+
     // RA-659: submits a draft, whichever route reached it. Its accreditation items are checked and sent against the
     // applicant's accreditation; a draft holding none is sent with the registration as its applicant.
     internal static async Task<IResult> SubmitDraftAsync(
-        AccreditationChangeRequest draft,
-        ChangeRequestApplicant applicant,
-        IReadOnlyList<OverseasSiteModel> orsSites,
-        string? registrationId,
+        DraftSubmission submission,
         SubmitRequest body,
         ChangeServices services,
         SubmitServices submit
     )
     {
+        var (draft, applicant, orsSites, registrationId, accreditationQuestionApplies) = submission;
         // RA-739: the validator is shared with application submit, where the payment reference is optional.
         // Case Management requires it on a charged change request: it is the reference the operator was told to
         // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none.
@@ -141,7 +178,7 @@ internal static class ChangeRequestEndpointHelpers
             RebaseUpdatesOnCurrent(accreditation, draft);
         RebaseRegisteredUpdatesOnCurrent(orsSites, draft);
 
-        var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft);
+        var incomplete = IncompleteProblems(applicant.Accreditation, orsSites, draft, accreditationQuestionApplies);
         if (incomplete.Count > 0)
             return Results.ValidationProblem(
                 incomplete,
@@ -174,6 +211,12 @@ internal static class ChangeRequestEndpointHelpers
             if (ChangeRequestRules.FindSite(accreditation, update.SiteId) is { } current)
                 UpdateOverseasSiteRules.RebaseOnCurrent(update, current);
         }
+        // RA-667: an add's interim site changes are rebased the same way. It has no details of its own to rebase.
+        foreach (var add in draft.Sites.Where(s => s.Kind == SiteChangeKind.AddToAccreditation && !draft.IsFixed(s)))
+        {
+            if (ChangeRequestRules.FindSite(accreditation, add.SiteId) is { } current)
+                UpdateOverseasSiteRules.RebaseInterimChanges(add, current);
+        }
     }
 
     // RA-683: a registered ORS update's previous details are the ORS's as it stands now, found among the ORSs the draft
@@ -196,7 +239,8 @@ internal static class ChangeRequestEndpointHelpers
     private static Dictionary<string, string[]> IncompleteProblems(
         AccreditationApplicationModel? accreditation,
         IReadOnlyList<OverseasSiteModel> orsSites,
-        AccreditationChangeRequest draft
+        AccreditationChangeRequest draft,
+        bool accreditationQuestionApplies
     )
     {
         var incomplete = draft
@@ -205,7 +249,9 @@ internal static class ChangeRequestEndpointHelpers
                 ChangeRequestRules
                     .MissingFields(
                         orsSites.FirstOrDefault(site => ChangeRequestRules.IsForSite(requestSite, site)),
-                        requestSite
+                        requestSite,
+                        draft.MaterialType,
+                        accreditationQuestionApplies
                     )
                     .Select(field =>
                         (

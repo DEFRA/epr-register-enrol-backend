@@ -17,6 +17,18 @@ public static class BaselOecdCodes
         return codes.GroupBy(c => c, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1);
     }
 
+    /// <summary>RA-667: codes as the application journey stores them, trimmed and upper case.</summary>
+    public static List<string> Normalise(IEnumerable<string> codes) =>
+        [.. codes.Select(c => c.Trim().ToUpperInvariant())];
+
+    /// <summary>RA-667: the codes a site holds in Code1-3, in order, without the empty ones.</summary>
+    public static List<string> FromSlots(string? code1, string? code2, string? code3) =>
+        [.. new[] { code1, code2, code3 }.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c!)];
+
+    /// <summary>RA-667: a list of codes as a site's Code1-3; a missing code is null.</summary>
+    public static (string? Code1, string? Code2, string? Code3) ToSlots(IReadOnlyList<string>? codes) =>
+        (codes?.ElementAtOrDefault(0), codes?.ElementAtOrDefault(1), codes?.ElementAtOrDefault(2));
+
     private static readonly HashSet<string> _approvedCodes = new(StringComparer.OrdinalIgnoreCase)
     {
         "A1010",

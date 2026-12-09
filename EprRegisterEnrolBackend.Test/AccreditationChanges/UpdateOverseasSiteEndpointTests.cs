@@ -31,6 +31,12 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Constant request values, shared rather than allocated per call (CA1861).
+    private static readonly string[] BaselCodeB3020 = ["B3020"];
+    private static readonly string[] BaselCodeB3011 = ["B3011"];
+    private static readonly string[] UntrimmedBaselCodes = ["B3020", " B3011 "];
+    private static readonly string[] OperationCodeR4 = ["R4"];
+
     private readonly AccreditationChangeTestFactory _factory;
     private readonly HttpClient _client;
 
@@ -233,11 +239,14 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task Interim_sites_can_only_be_changed_on_an_update_item()
+    public async Task Interim_sites_can_only_be_changed_on_an_update_or_add_item()
     {
-        await Add(902504);
+        // RA-667: an add manages its ORS's interim sites too (AddOverseasSiteInterimEndpointTests); a withdrawal can't.
+        (await _client.PostAsJsonAsync(Sites, new { siteId = 902502, changeType = "withdraw-overseas-site" }, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created);
 
-        (await _client.PostAsJsonAsync($"{Sites}/902504/interim-sites", Interim("Depot"), Ct))
+        (await _client.PostAsJsonAsync($"{Sites}/902502/interim-sites", Interim("Depot"), Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);
     }
@@ -463,12 +472,73 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         (await Json(refused)).GetProperty("errors").TryGetProperty(field, out _).Should().BeTrue();
     }
 
+    // RA-667 (po9.9): RA-492's Basel codes and rejected loads are an add's answers, locked on an update as the ORS's
+    // other accreditation answers are, rather than ignored.
+    [Fact]
+    public async Task Changed_basel_codes_and_rejected_loads_are_refused()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = ("B3011", null, null);
+        ors.RepatriatedLoads = "Returned to the UK.";
+        await StartUpdate(902501);
+
+        var refused = await Patch(
+            902501,
+            new { baselCodes = BaselCodeB3020, rejectedLoadsArrangements = "Sent to landfill." }
+        );
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var errors = (await Json(refused)).GetProperty("errors");
+        errors.TryGetProperty("baselCodes", out _).Should().BeTrue();
+        errors.TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Basel_codes_and_rejected_loads_sent_back_unchanged_are_accepted()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = ("B3011", "B3020", null);
+        ors.RepatriatedLoads = "Returned to the UK.";
+        await StartUpdate(902501);
+
+        var response = await Patch(
+            902501,
+            new
+            {
+                baselCodes = UntrimmedBaselCodes,
+                rejectedLoadsArrangements = " Returned to the UK. ",
+                siteName = "Gdansk",
+            }
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Basel_codes_and_rejected_loads_are_refused_for_an_ors_without_them()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
+        ors.RepatriatedLoads = null;
+        await StartUpdate(902501);
+
+        var refused = await Patch(
+            902501,
+            new { baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned to the UK." }
+        );
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var errors = (await Json(refused)).GetProperty("errors");
+        errors.TryGetProperty("baselCodes", out _).Should().BeTrue();
+        errors.TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
+    }
+
     [Fact]
     public async Task Changed_recycling_operations_are_refused()
     {
         await StartUpdate(902501);
 
-        var refused = await Patch(902501, new { operationCodes = new[] { "R4" } });
+        var refused = await Patch(902501, new { operationCodes = OperationCodeR4 });
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(refused)).GetProperty("errors").TryGetProperty("operationCodes", out _).Should().BeTrue();

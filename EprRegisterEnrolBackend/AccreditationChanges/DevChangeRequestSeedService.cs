@@ -275,11 +275,6 @@ public class DevChangeRequestSeedService(
             ValidFrom = validFrom,
             WithdrawnAt = item.WithdrawnAt is { } at ? SeedDate(target.Year, at) : null,
             ValidTo = item.ValidTo is { } to ? WithdrawalDate(target.Year, to) : null,
-            // RA-812: a granted withdrawal records the interim sites it took, as ChangeRequestWithdrawGrant writes
-            // them; the accreditation seed has already withdrawn the ORS.
-            WithdrawnInterimSiteIds = seed.ChangeType == Withdraw && item.Status == ChangeItemStatus.Approved
-                ? [.. site.WithdrawnInterimSiteIds]
-                : null,
             // RA-698: a Queried item carries the regulator's note, as Case Management's query leaves it.
             Query = item.Status == ChangeItemStatus.Queried
                 ? new ItemQuery

@@ -604,6 +604,46 @@ public sealed partial class DualWriteEndpointTests
         );
     }
 
+    // RA-667: removing a previously approved interim site (carried over, so not new) is soft. The ORS keeps it
+    // Active; the application holds the removal as a proposed change, and Add takes it back off.
+    [Fact]
+    public async Task RemoveThenAddInterimSite_ActiveSite_HoldsTheRemovalAsProposedChangesThenClearsIt()
+    {
+        var (_, editing) = await AccreditedSiteAndANewApplicationAsync(
+            AddCarriedOverInterim,
+            AddStoredInterim
+        );
+
+        var removed = await _client.DeleteAsync(InterimUrl(editing, "/1"), Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        var interim = Assert.Single(Assert.Single(await CurrentSitesAsync()).InterimSites);
+        Assert.Equal(InterimSiteStatus.Active, interim.Status);
+        Assert.Null(interim.RemovedAt);
+        var entry = Assert.Single(Assert.Single(await ApplicationSitesAsync(editing)).InterimSites);
+        Assert.False(entry.ProposedChanges!["removedAt"].IsBsonNull);
+        Assert.NotNull(
+            Assert
+                .Single((await LegacyAsync(editing))!.OverseasSites!.Sites[0].InterimSites)
+                .RemovedAt
+        );
+
+        var restored = await _client.PostAsync(InterimUrl(editing, "/1/restore"), null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        Assert.Null(
+            Assert
+                .Single(Assert.Single(await ApplicationSitesAsync(editing)).InterimSites)
+                .ProposedChanges
+        );
+    }
+
+    private static void AddCarriedOverInterim(OverseasSiteModel site)
+    {
+        AddStoredInterim(site);
+        site.InterimSites[0].IsNewSite = false;
+    }
+
     private static void AddStoredInterim(OverseasSiteModel site)
     {
         site.InterimSites = [StoredInterim(1, "001")];

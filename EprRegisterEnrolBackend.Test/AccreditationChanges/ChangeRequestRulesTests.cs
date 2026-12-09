@@ -14,7 +14,8 @@ public class ChangeRequestRulesTests
         List<string>? operationCodes = null,
         bool? conditionsOfExport = null,
         bool isEu = false,
-        bool isOecd = false
+        bool isOecd = false,
+        bool wasteDetails = true
     ) =>
         new()
         {
@@ -25,6 +26,9 @@ public class ChangeRequestRulesTests
             Coordinates = coordinates,
             OperationCodes = operationCodes ?? [],
             ConditionsOfExport = conditionsOfExport,
+            // RA-667: the Basel/OECD code and rejected-loads arrangements RA-492 also requires.
+            Code1 = wasteDetails ? "B3011" : null,
+            RepatriatedLoads = wasteDetails ? "Returned to the UK." : null,
             IsEu = isEu,
             IsOecd = isOecd,
             Selected = false,
@@ -55,8 +59,8 @@ public class ChangeRequestRulesTests
     // RA-425's partition: selected is Accredited whether or not it was a new site; an unselected
     // site added on a reaccreditation application and never registered is neither.
     [Theory]
-    [InlineData(true, false, SiteAccreditationStatus.Accredited)]
-    [InlineData(true, true, SiteAccreditationStatus.Accredited)]
+    [InlineData(true, false, SiteAccreditationStatus.Approved)]
+    [InlineData(true, true, SiteAccreditationStatus.Approved)]
     [InlineData(false, false, SiteAccreditationStatus.Registered)]
     [InlineData(false, true, null)]
     public void AccreditationStatus_FollowsRa425sPartition(
@@ -78,7 +82,7 @@ public class ChangeRequestRulesTests
     [InlineData(false, null, null)]
     [InlineData(false, "", null)]
     [InlineData(false, " ", null)]
-    [InlineData(true, null, SiteAccreditationStatus.Accredited)]
+    [InlineData(true, null, SiteAccreditationStatus.Approved)]
     public void AccreditationStatus_SiteWithoutAnOrsId_IsOnlyEverAccredited(
         bool selected,
         string? orsId,
@@ -93,14 +97,14 @@ public class ChangeRequestRulesTests
     }
 
     [Fact]
-    public void LockedFields_AreTheFourTicketFieldsTheOrsAlreadyHolds()
+    public void LockedFields_AreTheTicketFieldsTheOrsAlreadyHolds()
     {
-        ChangeRequestRules.LockedFields(Site()).Should().BeEmpty();
+        ChangeRequestRules.LockedFields(Site(wasteDetails: false)).Should().BeEmpty();
         ChangeRequestRules
             .LockedFields(Site("India", "13.0827, 80.2707", ["R3"], false))
             .Should()
-            .Equal("country", "coordinates", "operationCodes", "conditionsOfExport");
-        ChangeRequestRules.LockedFields(Site(country: "  ")).Should().BeEmpty();
+            .Equal("country", "coordinates", "operationCodes", "baselCodes", "rejectedLoadsArrangements", "conditionsOfExport");
+        ChangeRequestRules.LockedFields(Site(country: "  ", wasteDetails: false)).Should().BeEmpty();
         ChangeRequestRules.LockedFields(null).Should().BeEmpty();
     }
 
@@ -132,7 +136,11 @@ public class ChangeRequestRulesTests
         var site = Site(isEu: isEu, isOecd: isOecd);
 
         ChangeRequestRules
-            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { ConditionsOfExport = conditionsOfExport })
+            .IsBesEvidenceRequired(
+                site,
+                new ChangeRequestSiteAnswers { ConditionsOfExport = conditionsOfExport },
+                MaterialType.Steel
+            )
             .Should()
             .Be(required);
     }
@@ -157,7 +165,7 @@ public class ChangeRequestRulesTests
         );
 
         ChangeRequestRules
-            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { Country = answered })
+            .IsBesEvidenceRequired(site, new ChangeRequestSiteAnswers { Country = answered }, MaterialType.Steel)
             .Should()
             .Be(required);
     }
@@ -180,9 +188,56 @@ public class ChangeRequestRulesTests
             },
         };
 
-        ChangeRequestRules.MissingFields(site, requestSite).Should().Equal("besEvidence");
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Steel).Should().Equal("besEvidence");
         requestSite.BesEvidence.BesEvidenceUploads.RemoveAt(1);
-        ChangeRequestRules.MissingFields(site, requestSite).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(site, requestSite, MaterialType.Steel).Should().BeEmpty();
+    }
+
+    // RA-667: conditions of export apply to steel and aluminium only.
+    [Theory]
+    [InlineData(MaterialType.Steel, true)]
+    [InlineData(MaterialType.Aluminium, true)]
+    [InlineData(MaterialType.Plastic, false)]
+    [InlineData(MaterialType.Glass, false)]
+    [InlineData(MaterialType.Paper, false)]
+    [InlineData(MaterialType.Fibre, false)]
+    [InlineData(MaterialType.Wood, false)]
+    public void ConditionsOfExport_AppliesToSteelAndAluminiumOnly(MaterialType material, bool applies)
+    {
+        ConditionsOfExportRule.AppliesTo(material).Should().Be(applies);
+        ConditionsOfExportRule.IsMet(material, true).Should().Be(applies);
+        ConditionsOfExportRule.IsMet(material, false).Should().BeFalse();
+        ConditionsOfExportRule.IsMet(material, null).Should().BeFalse();
+    }
+
+    // RA-667: for another material conditions of export aren't required, and an answer held for them can't excuse a
+    // site outside the EU and OECD from BES evidence.
+    [Theory]
+    [InlineData(MaterialType.Steel, true)]
+    [InlineData(MaterialType.Aluminium, true)]
+    [InlineData(MaterialType.Plastic, false)]
+    public void MissingFields_ConditionsOfExportRequiredOnlyWhenTheMaterialAsksIt(MaterialType material, bool asked)
+    {
+        var site = Site("India", "13.0827, 80.2707", ["R3"]);
+        var requestSite = new ChangeRequestSite { SiteId = 1, SiteName = "Site" };
+
+        var missing = ChangeRequestRules.MissingFields(site, requestSite, material);
+
+        missing.Contains("conditionsOfExport").Should().Be(asked);
+        missing.Should().Contain("besEvidence");
+    }
+
+    [Theory]
+    [InlineData(MaterialType.Steel, false)]
+    [InlineData(MaterialType.Plastic, true)]
+    public void BesEvidence_ConditionsOfExportOnlyExcuseItWhenTheMaterialAsksThem(MaterialType material, bool required)
+    {
+        var site = Site("India", conditionsOfExport: true);
+
+        ChangeRequestRules
+            .IsBesEvidenceRequired(site, ChangeRequestRules.Effective(site, new ChangeRequestSiteAnswers()), material)
+            .Should()
+            .Be(required);
     }
 
     // RA-697: granted, refused and withdrawn are final; every other item status is still in flight.
@@ -242,6 +297,32 @@ public class ChangeRequestRulesTests
         ChangeRequestRules.SitesChangeType(RequestOf(items).Sites).Should().Be(expected);
     }
 
+    // RA-667: a new ORS added to the accreditation (selected, "New approved ORS") is charged as an add; a new
+    // registered one is free.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(null, false)]
+    public void IsChargeable_ANewOrsOnlyWhenSelected(bool? selected, bool chargeable)
+    {
+        var item = Item(NewSite);
+        item.Selected = selected;
+
+        ChangeRequestRules.IsChargeable(item).Should().Be(chargeable);
+    }
+
+    // RA-667: a request of new ORSs stays a new-ORS submission when one is approved; each site names its own type and
+    // charge. Only a registered ORS's add makes it an add-ORS submission.
+    [Fact]
+    public void SitesChangeType_NewOrssWithAnApprovedOne_IsANewOrsSubmission()
+    {
+        var request = RequestOf(NewSite, NewSite);
+        request.Sites[0].Selected = true;
+
+        ChangeRequestRules.SitesChangeType(request.Sites).Should().Be(NewSite);
+        ChangeRequestRules.ChargeableSites(request).Should().Be(1);
+    }
+
     [Fact]
     public void IsChargeable_AWithdrawalIsFree()
     {
@@ -256,9 +337,9 @@ public class ChangeRequestRulesTests
         accredited.Selected = true;
         var registered = Site(country: "France");
 
-        ChangeRequestRules.MissingFields(accredited, Item(Withdraw)).Should().BeEmpty();
-        ChangeRequestRules.MissingFields(registered, Item(Withdraw)).Should().Equal("withdrawSite");
-        ChangeRequestRules.MissingFields(null, Item(Withdraw)).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(accredited, Item(Withdraw), MaterialType.Plastic).Should().BeEmpty();
+        ChangeRequestRules.MissingFields(registered, Item(Withdraw), MaterialType.Plastic).Should().Equal("withdrawSite");
+        ChangeRequestRules.MissingFields(null, Item(Withdraw), MaterialType.Plastic).Should().Equal("withdrawSite");
         ChangeRequestRules.MissingFieldMessages.Should().ContainKey("withdrawSite");
     }
 
@@ -273,7 +354,7 @@ public class ChangeRequestRulesTests
         ChangeRequestRules.LockedFields(withdrawn).Should().BeEmpty();
         withdrawn.Selected = true;
         ChangeRequestRules.IsWithdrawn(withdrawn).Should().BeFalse();
-        ChangeRequestRules.LockedFields(withdrawn).Should().HaveCount(4);
+        ChangeRequestRules.LockedFields(withdrawn).Should().HaveCount(6);
     }
 
     [Fact]

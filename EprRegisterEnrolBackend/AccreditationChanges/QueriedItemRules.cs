@@ -54,7 +54,8 @@ public static class QueriedItemRules
         ),
     ];
 
-    internal static readonly IReadOnlyList<Field<ChangeRequestInterimSiteAnswers, InterimSiteModel>> InterimFields =
+    // Read against IInterimSiteFields: an existing interim site's own values, or an added one's proposed details.
+    internal static readonly IReadOnlyList<Field<ChangeRequestInterimSiteAnswers, IInterimSiteFields>> InterimFields =
     [
         new(SiteName, b => b.SiteName, a => a.SiteName, (a, v) => a.SiteName = v, s => s.SiteName, true),
         new(AddressLine1, b => b.AddressLine1, a => a.AddressLine1, (a, v) => a.AddressLine1 = v, s => s.AddressLine1, true),
@@ -103,6 +104,68 @@ public static class QueriedItemRules
     }
 
     /// <summary>
+    /// RA-667: the ORS's interim sites a queried item can answer, each with the details its answers are over: the active
+    /// ones the item does not remove, at the details the item proposes for one it changes (which the grant applies
+    /// before the answers), otherwise at their own.
+    /// </summary>
+    public static IEnumerable<(InterimSiteModel Site, IInterimSiteFields Base)> AnswerableInterimSites(
+        ChangeRequestSite item,
+        OverseasSiteModel? site
+    ) =>
+        ActiveInterimSites(site)
+            .Where(interim => !item.InterimSiteChanges.Any(c =>
+                c.Action == InterimSiteChangeAction.Remove && c.InterimSiteId == interim.SiteId
+            ))
+            .Select(interim =>
+                (
+                    interim,
+                    item.InterimSiteChanges.FirstOrDefault(c =>
+                        c.Action == InterimSiteChangeAction.Change && c.InterimSiteId == interim.SiteId
+                    )?.Proposed as IInterimSiteFields ?? interim
+                )
+            );
+
+    /// <summary>
+    /// RA-667: the interim sites the item adds that can be answered: every add change with details that the grant has
+    /// not yet created. The rule is the item's, not its kind's, so it covers any queried item that adds interim sites.
+    /// </summary>
+    public static IEnumerable<InterimSiteChange> AddedInterimSites(ChangeRequestSite item) =>
+        item.InterimSiteChanges.Where(c =>
+            c.Action == InterimSiteChangeAction.Add && c.Proposed is not null && c.InterimSiteId is null
+        );
+
+    /// <summary>RA-667: the answers to the interim site an add change adds, or null when it has none.</summary>
+    public static ChangeRequestInterimSiteAnswers? AnswersFor(ChangeRequestSiteAnswers answers, InterimSiteChange addition) =>
+        answers.InterimSites.Find(a => a.ChangeId == addition.ChangeId);
+
+    /// <summary>RA-667: an added interim site's proposed details with the operator's answers to a query over them.</summary>
+    public static InterimSiteDetails Effective(InterimSiteDetails proposed, ChangeRequestInterimSiteAnswers? answers) =>
+        answers is null
+            ? proposed
+            : proposed with
+            {
+                SiteName = answers.SiteName ?? proposed.SiteName,
+                AddressLine1 = answers.AddressLine1 ?? proposed.AddressLine1,
+                AddressLine2 = answers.AddressLine2 ?? proposed.AddressLine2,
+                TownOrCity = answers.TownOrCity ?? proposed.TownOrCity,
+                StateOrRegion = answers.StateOrRegion ?? proposed.StateOrRegion,
+                Postcode = answers.Postcode ?? proposed.Postcode,
+                ContactName = answers.ContactName ?? proposed.ContactName,
+                ContactEmail = answers.ContactEmail ?? proposed.ContactEmail,
+                ContactPhone = answers.ContactPhone ?? proposed.ContactPhone,
+            };
+
+    /// <summary>
+    /// RA-667: the grant's first step for an item that adds interim sites: each addition's answers to a query are
+    /// written into its proposed details, so the site is created as the operator corrected it. Idempotent.
+    /// </summary>
+    public static void FoldAddedInterimAnswers(ChangeRequestSite item)
+    {
+        foreach (var addition in AddedInterimSites(item))
+            addition.Proposed = Effective(addition.Proposed!, AnswersFor(item.Answers, addition));
+    }
+
+    /// <summary>
     /// Applies the body's non-null values to the ORS's answers. A value equal to the ORS's own is a revert, so the answer
     /// is dropped rather than kept as a "change" that changes nothing.
     /// </summary>
@@ -112,8 +175,39 @@ public static class QueriedItemRules
     internal static void Apply(
         ChangeRequestInterimSiteAnswers answers,
         PatchQueriedSiteRequest body,
-        InterimSiteModel site
+        IInterimSiteFields site
     ) => ApplyFields(InterimFields, answers, body, site);
+
+    /// <summary>
+    /// RA-667 task 013: applies the body's non-null values to a new ORS, whose answers are its details (there is no ORS
+    /// to fall back to): each value trimmed, a blank optional one cleared. The name is the item's own too, as it is
+    /// how the item is listed and what the grant names the ORS.
+    /// </summary>
+    internal static void ApplyToNewSite(ChangeRequestSite item, PatchQueriedSiteRequest body)
+    {
+        foreach (var field in OrsFields)
+        {
+            if (field.FromBody(body)?.Trim() is not { } value)
+                continue;
+            field.Set(item.Answers, value.Length == 0 && !field.Required ? null : value);
+        }
+        item.SiteName = item.Answers.SiteName ?? item.SiteName;
+    }
+
+    /// <summary>
+    /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
+    /// evidence.
+    /// </summary>
+    public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item) =>
+        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+            ? [.. EditableOrsFields.Where(f => f is not (RejectedLoadsArrangements or ChangeRequestRules.BesEvidence))]
+            : EditableOrsFields;
+
+    /// <summary>RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads).</summary>
+    public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item) =>
+        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+            ? [.. LockedOrsFields, RejectedLoadsArrangements]
+            : LockedOrsFields;
 
     private static void ApplyFields<TAnswers, TBase>(
         IReadOnlyList<Field<TAnswers, TBase>> fields,
@@ -168,13 +262,19 @@ public static class QueriedItemRules
             foreach (var field in InterimFields)
             {
                 if (field.Get(interim) is { } value)
-                    values[InterimKey(interim.SiteId, field.Key)] = value;
+                    values[InterimKey(interim, field.Key)] = value;
             }
         }
         return values;
     }
 
     public static string InterimKey(int siteId, string field) => $"interimSites[{siteId}].{field}";
+
+    /// <summary>RA-667: an added interim site's field key, by its add change's id.</summary>
+    public static string InterimKey(Guid changeId, string field) => $"interimSites[{changeId}].{field}";
+
+    private static string InterimKey(ChangeRequestInterimSiteAnswers answers, string field) =>
+        answers.ChangeId is { } changeId ? InterimKey(changeId, field) : InterimKey(answers.SiteId ?? 0, field);
 
     /// <summary>
     /// The fields whose answer differs from the answers when the query was raised. An answer undone since (back at the

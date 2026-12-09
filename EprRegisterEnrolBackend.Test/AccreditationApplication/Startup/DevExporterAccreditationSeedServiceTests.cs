@@ -215,9 +215,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         withdrawn.ValidFrom.Should().NotBeNull();
         withdrawn.ValidTo.Should().Be(SiteApprovalDate.Format(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc)));
         withdrawn.BesEvidence.Should().BeNull();
-        var interim = withdrawn.InterimSites.Should().ContainSingle().Subject;
-        interim.RemovedAt.Should().Be(new DateTime(2026, 9, 30, 0, 0, 0, DateTimeKind.Utc));
-        withdrawn.WithdrawnInterimSiteIds.Should().Equal(interim.SiteId);
+        withdrawn.InterimSites.Should().ContainSingle().Which.RemovedAt.Should().BeNull();
         var accredited = Ors(seeded, "002");
         accredited.Selected.Should().BeTrue();
         accredited.ValidTo.Should().BeNull();
@@ -405,7 +403,9 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         // Added by the operator and deselected: never registered, so on neither tab.
         sites.Where(s => s.IsNewSite).Select(s => s.SiteId).Should().Equal(901913);
         sites[0].ValidFrom.Should().Be("2026-01-01T00:00:00Z");
-        sites.Should().OnlyContain(s => s.ContactName != null && s.Code1 != null);
+        sites.Should().OnlyContain(s => s.ContactName != null);
+        // RA-667: India has no Basel/OECD code or rejected-loads arrangements, which RA-492 asks for.
+        sites.Where(s => s.Code1 is null && s.RepatriatedLoads is null).Select(s => s.SiteId).Should().Equal(901911);
         // RA-739: Rotterdam has one interim site, so Case Management's Application summary shows the section.
         sites.Where(s => s.InterimSites.Count > 0).Select(s => s.SiteId).Should().Equal(901914);
         var rotterdam = sites.Single(s => s.SiteId == 901914);
@@ -434,6 +434,22 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         ors002.RemovedAt.Should().BeNull();
 
         Ors(seeded, "003").InterimSites.Should().BeEmpty();
+    }
+
+    // RA-667 po9.16: org 50025's registered ORS 005 (Vienna) has an interim site, so adding a registered ORS with one
+    // (RA-492) can be tried locally. Its id and number follow the org's others.
+    [Fact]
+    public async Task SeedAsync_InYearUpdateExportersRegisteredViennaHasAnInterimSite()
+    {
+        var seeded = await SeedOnce(organisationId: "50025");
+        var sites = seeded.OverseasSites!.Sites;
+
+        sites.Where(s => !s.Selected && s.InterimSites.Count > 0).Select(s => s.SiteId).Should().Equal(902505);
+        var vienna = sites.Single(s => s.SiteId == 902505);
+        vienna.InterimSites.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { SiteId = 902514, SiteNumber = "003", SiteName = "Graz Transfer Hub", Country = "Austria", RemovedAt = (DateTime?)null });
+        vienna.InterimSite!.SiteId.Should().Be(902514);
+        sites.SelectMany(s => s.InterimSites).Select(i => i.SiteNumber).Should().OnlyHaveUniqueItems();
     }
 
     // The overseas-sites page must hide a registered-only ORS's interim sites, so the seed gives it one.

@@ -54,7 +54,7 @@ public static class RegisteredSiteMapper
             ConditionsOfExport = ors.ConditionsOfExport,
             IsEu = ors.IsEu,
             IsOecd = ors.IsOecd,
-            // RA-659: when it is registered from: ReEx's date, or the grant date of a new ORS added in year.
+            // ReEx's date, as received; none for a new ORS registered in year, as it is registered only (bnb.22).
             ValidFrom = ors.LegacyValidFrom(),
             Selected = false,
             IsNewSite = false,
@@ -67,8 +67,8 @@ public static class RegisteredSiteMapper
         return site;
     }
 
-    // Active and withdrawn ones (RA-676: a withdrawn ORS stays registered and still lists the interim sites it lost, with
-    // their removal date); a proposed or discarded interim site is not part of the registration.
+    // Active and removed ones (an operator-removed one with its removal date; RA-667: a withdrawn ORS keeps its interim
+    // sites as they were); a proposed or discarded interim site is not part of the registration.
     private static InterimSiteModel ToInterimSite(InterimSiteEntry interim) =>
         new()
         {

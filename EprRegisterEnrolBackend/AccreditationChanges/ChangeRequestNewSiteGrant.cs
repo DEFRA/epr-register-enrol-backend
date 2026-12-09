@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Utils;
@@ -11,15 +12,22 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-659: grants a new registered ORS (an add-new-overseas-site item). The site joins the operator's registration as
-/// an Active registered ORS, valid from the grant date Case Management sent (the UK date the caseworker confirmed
-/// contact after approving) with no valid-to date, and not selected on any accreditation:
+/// an Active registered ORS, first approved on the grant date Case Management sent (the UK date the caseworker
+/// confirmed contact after approving), and not selected on any accreditation. Registered only, it has no validity dates
+/// (bnb.22: Valid from and Valid to apply only to an ORS approved on an accreditation):
 /// <list type="bullet">
 /// <item>in the domain model, as a new ORS of the registration under the ORS id the item was given at submission,
 /// first approved on the grant date;</item>
 /// <item>in legacy, when the registration has a current-year Approved accreditation application (the one the manage
-/// page lists the registration's ORSs from), as an unselected site on it, which the unit of work's sync then links to
-/// that ORS. A registration-only operator has no legacy document; its manage page lists the model's Active ORSs.</item>
+/// page lists the registration's ORSs from), as an unselected site on it with no validFrom, which the unit of work's
+/// sync then links to that ORS. A registration-only operator has no legacy document; its manage page lists the
+/// model's Active ORSs.</item>
 /// </list>
+/// RA-667: a New approved ORS (a selected item) is also approved on the accreditation the operator chose it for (the
+/// item's own), from the Valid from date the regulator entered: selected on the legacy site, with the item's
+/// accreditation answers and BES evidence, and given an entry on the model's Accreditation, as an add-ORS grant
+/// (<see cref="ChangeRequestGrant"/>) approves a registered one. Its Valid to stays empty: it means "withdrawn on".
+/// Its interim sites (task 012) are then numbered and created on it, as an add-ORS grant creates an add's.
 /// It runs in the dual-write unit of work with the item's own write, so they commit or roll back together.
 /// </summary>
 /// <remarks>
@@ -99,43 +107,199 @@ internal static class ChangeRequestNewSiteGrant
                 );
         }
 
-        var accreditation = await AccreditationAsync(
-            applications,
-            services.GetRequiredService<IConfiguration>(),
-            services.GetRequiredService<TimeProvider>(),
+        var approved = item.Selected == true;
+        var (accreditation, unresolved) = await ResolveAccreditationAsync(
             changeRequest,
+            item,
             validFrom,
+            applications,
+            services,
             session
         );
+        if (unresolved is not null)
+            return unresolved;
+
         var held = accreditation?.OverseasSites?.Sites.Find(s => s.OrsId == item.OrsId);
-        if (held is not null && (held.Selected || held.ValidFrom != site.ValidFrom))
+        if (HeldOtherwise(held, site))
             return Results.Conflict(
                 $"The accreditation already has an ORS {item.OrsId}, so the new ORS cannot be granted."
             );
+        // RA-667 task 012: its interim sites are numbered below, after the ORS is written, so the registration must
+        // have the numbers first.
+        if (
+            approved
+            && held is null
+            && await ChangeRequestUpdateGrant.RefuseNewSiteInterimsAsync(item, accreditation!, applications, services, session)
+                is { } full
+        )
+            return full;
 
-        if (model is { Ors: null })
-        {
-            var ors = NewOrs(model.Registration, item, validFrom);
-            await services
-                .GetRequiredService<OverseasSiteVersionStore>()
-                .Versions.InsertAsync(
-                    ors,
-                    ChangeInfo.Of(ChangeReason.ChangeRequestGranted, orsId: ors.OrsId),
-                    session,
-                    cancellationToken
-                );
-        }
+        var ors = model is { Ors: null }
+            ? await InsertOrsAsync(model.Registration, item, site, validFrom, services, session, cancellationToken)
+            : model?.Ors;
 
-        if (accreditation is not null && held is null)
-        {
-            accreditation.OverseasSites ??= new AccreditationApplicationOverseasSites();
-            site.SiteId = SiteIdAllocation.NextSiteId(accreditation.OverseasSites);
-            accreditation.OverseasSites.Sites.Add(site);
-            if (await applications.UpdateAsync(accreditation, session) is null)
-                throw new ChangeRequestWriteConflictException();
-        }
+        await AddToAccreditationAsync(accreditation, held, site, applications, session);
+
+        if (approved && ors is not null)
+            await ApproveInModelAsync(
+                services.GetRequiredService<ApplicationGroupStores>(),
+                accreditation!,
+                held ?? site,
+                ors,
+                validFrom,
+                session!,
+                cancellationToken
+            );
+
+        await ApplyInterimChangesAsync(changeRequest, item, validFrom, applications, services, session, cancellationToken);
 
         return null;
+    }
+
+    // The accreditation the site is also added to in legacy, or null for a registration-only operator; or a 409 when a
+    // New approved ORS has none to be approved on.
+    private static async Task<(AccreditationApplicationModel? Accreditation, IResult? Conflict)> ResolveAccreditationAsync(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestSite item,
+        DateTime validFrom,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session
+    )
+    {
+        if (item.Selected != true)
+        {
+            var current = await AccreditationAsync(
+                applications,
+                services.GetRequiredService<IConfiguration>(),
+                services.GetRequiredService<TimeProvider>(),
+                changeRequest,
+                validFrom,
+                session
+            );
+            return (current, null);
+        }
+
+        // RA-667: the accreditation the operator added it to, recorded on the item when they chose to.
+        var accreditation = changeRequest.AccreditationApplicationIdOf(item) is { } applicationId
+            ? await applications.GetByIdAsync(changeRequest.OrganisationId, applicationId, session)
+            : null;
+        return accreditation is null
+            ? (null, Results.Conflict("The new approved ORS has no accreditation to be approved on."))
+            : (accreditation, null);
+    }
+
+    // The accreditation already holds the ORS, other than as this grant's own earlier write.
+    private static bool HeldOtherwise(OverseasSiteModel? held, OverseasSiteModel site) =>
+        held is not null && (held.Selected != site.Selected || held.ValidFrom != site.ValidFrom);
+
+    // The new ORS written to the model, with a New approved ORS's accreditation answers.
+    private static async Task<OverseasSiteEntity> InsertOrsAsync(
+        RegistrationEntity registration,
+        ChangeRequestSite item,
+        OverseasSiteModel site,
+        DateTime validFrom,
+        IServiceProvider services,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        var created = NewOrs(registration, item, validFrom);
+        if (item.Selected == true)
+            ChangeRequestGrant.ApplySuppliedAnswers(created, item.Answers, site);
+        return await services
+            .GetRequiredService<OverseasSiteVersionStore>()
+            .Versions.InsertAsync(
+                created,
+                ChangeInfo.Of(ChangeReason.ChangeRequestGranted, orsId: created.OrsId),
+                session,
+                cancellationToken
+            );
+    }
+
+    // The site joins the legacy accreditation under its next site id, unless it holds it already.
+    private static async Task AddToAccreditationAsync(
+        AccreditationApplicationModel? accreditation,
+        OverseasSiteModel? held,
+        OverseasSiteModel site,
+        IAccreditationApplicationPersistence applications,
+        IClientSessionHandle? session
+    )
+    {
+        if (accreditation is null || held is not null)
+            return;
+        accreditation.OverseasSites ??= new AccreditationApplicationOverseasSites();
+        site.SiteId = SiteIdAllocation.NextSiteId(accreditation.OverseasSites);
+        accreditation.OverseasSites.Sites.Add(site);
+        if (await applications.UpdateAsync(accreditation, session) is null)
+            throw new ChangeRequestWriteConflictException();
+    }
+
+    // RA-667 task 012: a New approved ORS's interim sites, last, numbered from the registration-wide allocation and
+    // created Active on the ORS from the Valid from date, in legacy and the model, as an add-ORS grant creates an
+    // add's. The capacity was checked before any write (RefuseNewSiteInterimsAsync); a refusal now (a concurrent writer
+    // took the last numbers) throws, so the grant's writes roll back with it.
+    private static async Task ApplyInterimChangesAsync(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestSite item,
+        DateTime validFrom,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        if (item.Selected != true || item.InterimSiteChanges.Count == 0)
+            return;
+        var refused = await ChangeRequestUpdateGrant.ApplyInterimChangesAsync(
+            changeRequest,
+            item,
+            validFrom,
+            applications,
+            services,
+            session,
+            cancellationToken
+        );
+        if (refused is not null)
+            throw new ChangeRequestWriteConflictException();
+    }
+
+    // RA-667: the model's Accreditation gains an entry for the new ORS, accredited from the regulator's date, as an
+    // add-ORS grant adds one. It is added once, with the legacy write it mirrors, so a replay writes nothing.
+    private static async Task ApproveInModelAsync(
+        ApplicationGroupStores stores,
+        AccreditationApplicationModel application,
+        OverseasSiteModel site,
+        OverseasSiteEntity ors,
+        DateTime validFrom,
+        IClientSessionHandle session,
+        CancellationToken cancellationToken
+    )
+    {
+        var applicationId = application.Id!.Value;
+        var (entity, _) = await ChangeRequestGrant.FindInModelAsync(
+            stores,
+            applicationId,
+            ors.OrsId,
+            session,
+            cancellationToken
+        );
+        var accreditation =
+            await ChangeRequestGrant.FindAccreditationAsync(stores, entity, session, cancellationToken)
+            ?? throw new InvalidOperationException($"Application {applicationId} has no Accreditation.");
+        if (accreditation.AccreditationOverseasSites.Exists(e => e.OverseasSiteId == ors.EntityId))
+            return;
+
+        var entry = AccreditationFromApplication.SiteEntry(site, ors.EntityId);
+        entry.AccreditedFrom = validFrom;
+        accreditation.AccreditationOverseasSites.Add(entry);
+        await stores.Accreditations.Versions.UpdateAsync(
+            accreditation,
+            accreditation.Version,
+            ChangeInfo.Of(ChangeReason.ChangeRequestGranted, applicationId, ors.OrsId),
+            session,
+            cancellationToken
+        );
     }
 
     internal sealed record ModelGrant(RegistrationEntity Registration, OverseasSiteEntity? Ors);
@@ -211,9 +375,24 @@ internal static class ChangeRequestNewSiteGrant
         return ors;
     }
 
-    // The site as a legacy accreditation application holds a registered ORS: not selected, valid from the grant date,
-    // and not new (a new site is one the application itself proposes). Its site id is the application's next.
+    // The site as a legacy accreditation application holds a registered ORS: not selected, with no validity dates
+    // (bnb.22: they apply only to an approved ORS), and not new (a new site is one the application itself proposes).
+    // Its site id is the application's next.
+    // RA-667: a New approved ORS's is selected, valid from the regulator's date with no valid-to date, and holds the
+    // accreditation answers and BES evidence the operator gave.
     private static OverseasSiteModel LegacySite(ChangeRequestSite item, DateTime validFrom)
+    {
+        var site = RegisteredLegacySite(item);
+        if (item.Selected != true)
+            return site;
+        site.Selected = true;
+        site.ValidFrom = SiteApprovalDate.Format(validFrom);
+        ChangeRequestGrant.ApplySuppliedAnswers(site, item.Answers);
+        ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
+        return site;
+    }
+
+    private static OverseasSiteModel RegisteredLegacySite(ChangeRequestSite item)
     {
         var answers = item.Answers;
         return new OverseasSiteModel
@@ -233,7 +412,6 @@ internal static class ChangeRequestNewSiteGrant
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = [.. answers.OperationCodes ?? []],
-            ValidFrom = SiteApprovalDate.Format(validFrom),
             Selected = false,
             IsNewSite = false,
         };

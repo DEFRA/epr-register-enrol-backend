@@ -11,10 +11,11 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// <summary>
 /// RA-676: grants a withdraw-overseas-site change request item: the approved ORS is withdrawn from the accreditation
 /// as of the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
-/// selected and holds that date as its <c>validTo</c> (its answers stay, so the ORS can be added again; its BES evidence does not, and is asked for again);
-/// its interim sites are withdrawn, under this ORS only. In the domain model the Accreditation is written in a new
-/// version without the ORS's entry, and the ORS's interim sites are withdrawn in a new version of the ORS. The ORS itself
-/// stays on the registration, Registered.
+/// selected and holds that date as its <c>validTo</c> (its answers stay, so the ORS can be added again; its BES evidence does not, and is asked for again).
+/// RA-667: its interim sites are left alone: the ORS's withdrawn state makes them inactive for the accreditation, and
+/// only an operator's Remove sets an interim site's <c>RemovedAt</c>, so an ORS added again has them back as they were.
+/// In the domain model the Accreditation is written in a new version without the ORS's entry. The ORS itself stays on
+/// the registration, Registered, unchanged.
 /// It runs inside the dual-write unit of work with the item's own write, so they all commit or roll back together.
 /// </summary>
 /// <remarks>
@@ -67,11 +68,6 @@ internal static class ChangeRequestWithdrawGrant
                 throw new ChangeRequestWriteConflictException();
         }
 
-        // The item keeps its own record of the interim sites it took. On a replay the ORS still holds them, unless it
-        // has been added again since, which clears them: then what the item already recorded stands.
-        if (site.WithdrawnInterimSiteIds.Count > 0 || item.WithdrawnInterimSiteIds is null)
-            item.WithdrawnInterimSiteIds = [.. site.WithdrawnInterimSiteIds];
-
         // Without dual-write there is no session and no model to write, as for every other write path.
         if (session is not null)
         {
@@ -88,22 +84,16 @@ internal static class ChangeRequestWithdrawGrant
     }
 
     /// <summary>
-    /// What the grant does to the ORS in the legacy document: it is no longer selected, it is valid to the date, and
-    /// its active interim sites are withdrawn with it and recorded. RA-812: the dev seed uses it too, so the seeded
-    /// withdrawal cannot drift from a real one.
+    /// What the grant does to the ORS in the legacy document: it is no longer selected and it is valid to the date;
+    /// its interim sites are left alone (RA-667). RA-812: the dev seed uses it too, so the seeded withdrawal cannot
+    /// drift from a real one.
     /// </summary>
     internal static void WithdrawSite(OverseasSiteModel site, DateTime validTo)
     {
-        InterimSiteSync.Normalise(site);
         site.Selected = false;
         site.ValidTo = SiteApprovalDate.Format(validTo);
         // Its BES evidence is not kept: adding the ORS again asks for new evidence (RA-676 review, Q9 descoped).
         site.BesEvidence = null;
-        var active = InterimSiteSync.Active(site).ToList();
-        site.WithdrawnInterimSiteIds = active.Select(i => i.SiteId).ToList();
-        foreach (var interim in active)
-            InterimSiteStatusHistory.Withdraw(interim, validTo);
-        InterimSiteSync.SyncMirror(site);
     }
 
     private static DateTime ToMilliseconds(DateTime instant)
@@ -131,13 +121,6 @@ internal static class ChangeRequestWithdrawGrant
             cancellationToken
         );
         var change = ChangeInfo.Of(ChangeReason.ChangeRequestWithdrawalGranted, applicationId, ors.OrsId);
-
-        // The interim sites this grant withdrew, under this ORS only: an interim site shared with another ORS is that
-        // ORS's own entry and is not touched (RA-676 Q7). One ORS version for all of them; a versioned update that
-        // changes nothing writes nothing, so a replay is a no-op.
-        foreach (var interim in InterimSiteSync.All(site).Where(i => site.WithdrawnInterimSiteIds.Contains(i.SiteId)))
-            ChangeRequestUpdateGrant.ApplyInterim(ors, interim, InterimSiteStatus.Withdrawn);
-        await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
 
         // The Accreditation gains a version without the ORS, so the accreditation stops serving it as accredited.
         var accreditation =

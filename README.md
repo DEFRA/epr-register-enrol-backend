@@ -29,6 +29,18 @@ docker compose up --build -d
 
 A more extensive setup is available in [github.com/DEFRA/cdp-local-environment](https://github.com/DEFRA/cdp-local-environment)
 
+### Docker image without the unit tests
+
+The [Dockerfile](Dockerfile)'s build stage runs the whole unit test suite, which takes over 15 minutes. To build an
+image for a local fe-tests sandbox run only, from code whose tests you have already run, pass the opt-in
+`SKIP_TESTS` build arg:
+
+```bash
+docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:local .
+```
+
+It defaults to `false`. Never pass it in CI or a PR check: the default build, and so every pipeline, runs the tests.
+
 ### MongoDB
 
 #### MongoDB via Docker

@@ -741,6 +741,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
             IsOecd = src.IsOecd,
             ValidFrom = src.ValidFrom,
             Selected = src.Selected,
+            WithdrawnInterimSiteIds = src.WithdrawnInterimSiteIds.ToList(),
             BesEvidence = src.BesEvidence,
             IsNewSite = src.IsNewSite,
             RegisteredNowAccredited = src.RegisteredNowAccredited,

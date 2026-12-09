@@ -30,11 +30,15 @@ internal static class ChangeRequestUpdateGrant
     // A legacy interim site the grant changed, added or withdrew, and the status it has in the model now.
     private sealed record GrantedInterim(InterimSiteModel Interim, InterimSiteStatus Status);
 
+    // What the grant applied to the legacy site, for the model to mirror: the item, the interim sites it changed, added
+    // or withdrew, and whether only the item's interim site changes were granted (an add's, RA-667).
+    private sealed record GrantedUpdate(ChangeRequestSite Item, List<GrantedInterim> Interims, bool InterimOnly);
+
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">
     /// The domain model lacks the application or ORS, or, with new BES files, the Accreditation or its ORS entry.
     /// </exception>
-    public static async Task<IResult?> ApplyAsync(
+    public static Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
         DateTime validFrom,
@@ -42,10 +46,76 @@ internal static class ChangeRequestUpdateGrant
         IServiceProvider services,
         IClientSessionHandle? session,
         CancellationToken cancellationToken
+    ) =>
+        ApplyAsync(
+            new LegacyTarget(changeRequest, applications, services, session),
+            item,
+            validFrom,
+            interimOnly: false,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// RA-667: an add-ORS item's interim site changes, granted as an update's are, on the registered ORS the add
+    /// is about to accredit: the new interim sites numbered and added, the changed ones changed and the removed ones
+    /// withdrawn (<c>RemovedAt</c>), from the add's valid-from date. The add's own answers and BES evidence are
+    /// <see cref="ChangeRequestGrant"/>'s. Every change is checked before anything is written.
+    /// </summary>
+    public static Task<IResult?> ApplyInterimChangesAsync(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestSite item,
+        DateTime validFrom,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) =>
+        ApplyAsync(
+            new LegacyTarget(changeRequest, applications, services, session),
+            item,
+            validFrom,
+            interimOnly: true,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// RA-667: a 422 when the registration has fewer interim site numbers left than a new approved ORS has interim sites
+    /// to add, so its grant can refuse before writing the ORS. Null when there is room, or nothing to add.
+    /// </summary>
+    public static async Task<IResult?> RefuseNewSiteInterimsAsync(
+        ChangeRequestSite item,
+        AccreditationApplicationModel application,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session
     )
     {
+        var needed = item.InterimSiteChanges.Count(c => c.Action == InterimSiteChangeAction.Add);
+        if (needed == 0)
+            return null;
+        var scope = await SiteIdAllocation.InterimSiteNumberScopeAsync(
+            applications,
+            application,
+            services.GetRequiredService<IModelInterimSiteNumbers>(),
+            session
+        );
+        return OrsIdGenerator.HasRoomFor(scope, needed) ? null : SiteIdAllocation.CapacityReached(InterimSitesNoun);
+    }
+
+    private static async Task<IResult?> ApplyAsync(
+        LegacyTarget target,
+        ChangeRequestSite item,
+        DateTime validFrom,
+        bool interimOnly,
+        CancellationToken cancellationToken
+    )
+    {
+        var (changeRequest, applications, services, session) = target;
         if (changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no accreditation to grant it on.");
+
+        // RA-667: an interim site the item adds is created as the operator corrected it in answer to a query.
+        QueriedItemRules.FoldAddedInterimAnswers(item);
 
         // Mongo keeps dates to the millisecond: an interim site added at a finer time would never match it again once
         // read back (AddedBefore). The valid-from date is a UK date at midnight, so this only normalises its kind.
@@ -63,21 +133,18 @@ internal static class ChangeRequestUpdateGrant
 
         // New interim sites are minted first, each through the guarded write, so no concurrent writer can take the
         // same regulator-visible number (RA-603). The rest of the update is then applied to what that wrote.
-        var minted = await MintInterimSitesAsync(
-            new LegacyTarget(changeRequest, applications, services, session),
-            application,
-            item,
-            validFrom
-        );
+        var minted = await MintInterimSitesAsync(target, application, item, validFrom);
         if (minted.Error is not null)
             return minted.Error;
         application = minted.Application;
         var site = AccreditedSite(application, item)!;
 
         var before = site.ToBsonDocument();
-        ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
+        if (!interimOnly)
+            ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
         var interims = ApplyInterimChanges(site, item, validFrom, inTransaction: session is not null);
-        ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
+        if (!interimOnly)
+            ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
         InterimSiteSync.SyncMirror(site);
 
         if (!site.ToBsonDocument().Equals(before) && await applications.UpdateAsync(application, session) is null)
@@ -92,8 +159,7 @@ internal static class ChangeRequestUpdateGrant
                 services.GetRequiredService<ApplicationGroupStores>(),
                 application.Id!.Value,
                 site,
-                item,
-                interims,
+                new GrantedUpdate(item, interims, interimOnly),
                 session,
                 cancellationToken
             );
@@ -118,7 +184,14 @@ internal static class ChangeRequestUpdateGrant
         AccreditationApplicationModel application,
         ChangeRequestSite item
     ) =>
-        application.OverseasSites?.Sites.Find(s => s.SiteId == item.SiteId && s.OrsId == item.OrsId && s.Selected);
+        application.OverseasSites?.Sites.Find(s =>
+            // RA-667: a new approved ORS's site id is draft-local; its grant has just put it on the accreditation under
+            // its ORS id, selected.
+            (s.SiteId == item.SiteId || item.IsNewSite)
+            && s.OrsId == item.OrsId
+            // RA-667: an add's interim site changes are granted on its ORS just before the add accredits it.
+            && (s.Selected || item.Kind == SiteChangeKind.AddToAccreditation)
+        );
 
     // Why the update can't be granted on this read of the application, or null. Checked again on every re-read after
     // a lost race to mint an interim site number, so nothing is written onto an ORS the update no longer fits.
@@ -229,6 +302,7 @@ internal static class ChangeRequestUpdateGrant
                 (added, application, mintedAny) = (created, persisted, true);
             }
             change.InterimSiteId = added.SiteId;
+            change.InterimSiteNumber = added.SiteNumber;
             claimed.Add(new GrantedInterim(added, InterimSiteStatus.Active));
         }
         return (null, application);
@@ -393,12 +467,12 @@ internal static class ChangeRequestUpdateGrant
         ApplicationGroupStores stores,
         ObjectId applicationId,
         OverseasSiteModel site,
-        ChangeRequestSite item,
-        List<GrantedInterim> interims,
+        GrantedUpdate granted,
         IClientSessionHandle session,
         CancellationToken cancellationToken
     )
     {
+        var (item, interims, interimOnly) = granted;
         var (entity, ors) = await ChangeRequestGrant.FindInModelAsync(
             stores,
             applicationId,
@@ -410,10 +484,15 @@ internal static class ChangeRequestUpdateGrant
 
         // One ORS version for the details and every interim site; an update that changes nothing writes nothing, so
         // a replay is a no-op.
-        ApplyDetails(ors, UpdateOverseasSiteRules.GrantedDetails(Details(ors), item));
+        if (!interimOnly)
+            ApplyDetails(ors, UpdateOverseasSiteRules.GrantedDetails(Details(ors), item));
         foreach (var (interim, status) in interims)
             ApplyInterim(ors, interim, status);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);
+
+        // RA-667: an add's BES evidence joins the Accreditation with its new entry (ChangeRequestGrant).
+        if (interimOnly)
+            return;
 
         // The new BES files join the ORS's entry on the Accreditation, as the legacy site's: the entry is what the
         // accreditation serves as the site's evidence. Not a new entry: the ORS is already accredited.
