@@ -29,14 +29,20 @@ public sealed class OrganisationNumberBackfill(
 
     private sealed record Missing(ObjectId Id, string ReExOrganisationId);
 
+    private enum Outcome
+    {
+        Skipped,
+        Filled,
+        Conflict,
+        Failed,
+    }
+
     public async Task<OrganisationNumberBackfillResult> RunAsync(CancellationToken cancellationToken)
     {
         var organisations = clientFactory.GetCollection<OrganisationEntity>(
             DomainModelCollections.Organisations
         );
-        var filled = 0;
-        var conflicts = 0;
-        var failed = 0;
+        var outcomes = new List<Outcome>();
 
         var missing = await organisations
             .Find(Builders<OrganisationEntity>.Filter.Eq(x => x.OrganisationNumber, null))
@@ -49,59 +55,72 @@ public sealed class OrganisationNumberBackfill(
             foreach (var organisation in batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!numbers.TryGetValue(organisation.ReExOrganisationId, out var held))
-                {
-                    continue;
-                }
-
-                if (held.Count > 1)
-                {
-                    logger.LogError(
-                        "OrganisationNumberBackfill conflict: organisation {OrganisationId} has legacy applications with {Count} different numbers",
-                        organisation.Id,
-                        held.Count
-                    );
-                    conflicts++;
-                    continue;
-                }
-
-                try
-                {
-                    if (await FillAsync(organisations, organisation.Id, held.Single(), cancellationToken))
-                    {
-                        filled++;
-                    }
-                }
-                catch (MongoException ex) when (MongoErrors.IsDuplicateKey(ex))
-                {
-                    logger.LogError(
-                        "OrganisationNumberBackfill conflict: organisation {OrganisationId} has a number another organisation holds",
-                        organisation.Id
-                    );
-                    conflicts++;
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // One bad document must not stop the rest. Ids and the error kind only: no personal data.
-                    failed++;
-                    logger.LogError(
-                        "OrganisationNumberBackfill failed: organisation {OrganisationId}, error {Error}",
-                        organisation.Id,
-                        MongoErrors.Describe(ex)
-                    );
-                }
+                numbers.TryGetValue(organisation.ReExOrganisationId, out var held);
+                outcomes.Add(await BackfillAsync(organisations, organisation, held, cancellationToken));
             }
         }
 
+        var result = new OrganisationNumberBackfillResult(
+            outcomes.Count(o => o == Outcome.Filled),
+            outcomes.Count(o => o == Outcome.Conflict),
+            outcomes.Count(o => o == Outcome.Failed)
+        );
         logger.LogInformation(
             "OrganisationNumberBackfill complete. Missing: {Missing}, Filled: {Filled}, Conflicts: {Conflicts}, Failed: {Failed}",
             missing.Count,
-            filled,
-            conflicts,
-            failed
+            result.Filled,
+            result.Conflicts,
+            result.Failed
         );
+        return result;
+    }
 
-        return new OrganisationNumberBackfillResult(filled, conflicts, failed);
+    private async Task<Outcome> BackfillAsync(
+        IMongoCollection<OrganisationEntity> organisations,
+        Missing organisation,
+        HashSet<int>? held,
+        CancellationToken cancellationToken
+    )
+    {
+        if (held is null)
+        {
+            return Outcome.Skipped;
+        }
+
+        if (held.Count > 1)
+        {
+            logger.LogError(
+                "OrganisationNumberBackfill conflict: organisation {OrganisationId} has legacy applications with {Count} different numbers",
+                organisation.Id,
+                held.Count
+            );
+            return Outcome.Conflict;
+        }
+
+        try
+        {
+            return await FillAsync(organisations, organisation.Id, held.Single(), cancellationToken)
+                ? Outcome.Filled
+                : Outcome.Skipped;
+        }
+        catch (MongoException ex) when (MongoErrors.IsDuplicateKey(ex))
+        {
+            logger.LogError(
+                "OrganisationNumberBackfill conflict: organisation {OrganisationId} has a number another organisation holds",
+                organisation.Id
+            );
+            return Outcome.Conflict;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // One bad document must not stop the rest. Ids and the error kind only: no personal data.
+            logger.LogError(
+                "OrganisationNumberBackfill failed: organisation {OrganisationId}, error {Error}",
+                organisation.Id,
+                MongoErrors.Describe(ex)
+            );
+            return Outcome.Failed;
+        }
     }
 
     // The distinct numbers the legacy applications of each ReEx organisation hold.
