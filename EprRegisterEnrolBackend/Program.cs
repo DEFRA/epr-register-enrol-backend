@@ -85,8 +85,8 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         .Services.AddHttpClient("proxy")
         .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();
 
-    // Propagate trace header. RA-720: our own handler, not ASP.NET's header propagation, which throws on a call made
-    // outside a request (the card payment follow-up), so Case Management was never told.
+    // Propagate trace header. RA-720: our own handler, as ASP.NET's header propagation throws on a call made outside a
+    // request, such as the card payment follow-up.
     builder.Services.AddTransient<TraceHeaderHandler>();
 
     // Set up the MongoDB client. Config and credentials are injected automatically at runtime.

@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace EprRegisterEnrolBackend.Test.Utils.Http;
 
 // RA-720: the CDP trace header goes onto outgoing calls made while handling a request, and a call made outside one
-// (the card payment follow-up) still goes, where ASP.NET's header propagation threw and Case Management was never told.
+// (the card payment follow-up) still goes, where ASP.NET's header propagation throws.
 public sealed class TraceHeaderHandlerTests
 {
     private const string Header = "x-cdp-request-id";
