@@ -204,7 +204,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         await caseWorking
             .DidNotReceiveWithAnyArgs()
-            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, default);
+            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct);
     }
 
     // A registration-only operator (no accreditation) answers a query on a new registered ORS.

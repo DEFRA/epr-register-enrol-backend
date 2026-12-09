@@ -172,6 +172,12 @@ public static class QueriedItemRules
     internal static void Apply(ChangeRequestSiteAnswers answers, PatchQueriedSiteRequest body, OverseasSiteModel site) =>
         ApplyFields(OrsFields, answers, body, site);
 
+    internal static void Apply(
+        ChangeRequestInterimSiteAnswers answers,
+        PatchQueriedSiteRequest body,
+        IInterimSiteFields site
+    ) => ApplyFields(InterimFields, answers, body, site);
+
     /// <summary>
     /// RA-667 task 013: applies the body's non-null values to a new ORS, whose answers are its details (there is no ORS
     /// to fall back to): each value trimmed, a blank optional one cleared. The name is the item's own too, as it is
@@ -202,12 +208,6 @@ public static class QueriedItemRules
         item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
             ? [.. LockedOrsFields, RejectedLoadsArrangements]
             : LockedOrsFields;
-
-    internal static void Apply(
-        ChangeRequestInterimSiteAnswers answers,
-        PatchQueriedSiteRequest body,
-        IInterimSiteFields site
-    ) => ApplyFields(InterimFields, answers, body, site);
 
     private static void ApplyFields<TAnswers, TBase>(
         IReadOnlyList<Field<TAnswers, TBase>> fields,

@@ -31,6 +31,12 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Constant request values, shared rather than allocated per call (CA1861).
+    private static readonly string[] BaselCodeB3020 = ["B3020"];
+    private static readonly string[] BaselCodeB3011 = ["B3011"];
+    private static readonly string[] UntrimmedBaselCodes = ["B3020", " B3011 "];
+    private static readonly string[] OperationCodeR4 = ["R4"];
+
     private readonly AccreditationChangeTestFactory _factory;
     private readonly HttpClient _client;
 
@@ -478,7 +484,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
         var refused = await Patch(
             902501,
-            new { baselCodes = new[] { "B3020" }, rejectedLoadsArrangements = "Sent to landfill." }
+            new { baselCodes = BaselCodeB3020, rejectedLoadsArrangements = "Sent to landfill." }
         );
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -499,7 +505,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
             902501,
             new
             {
-                baselCodes = new[] { "B3020", " B3011 " },
+                baselCodes = UntrimmedBaselCodes,
                 rejectedLoadsArrangements = " Returned to the UK. ",
                 siteName = "Gdansk",
             }
@@ -518,7 +524,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
         var refused = await Patch(
             902501,
-            new { baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned to the UK." }
+            new { baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned to the UK." }
         );
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -532,7 +538,7 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
     {
         await StartUpdate(902501);
 
-        var refused = await Patch(902501, new { operationCodes = new[] { "R4" } });
+        var refused = await Patch(902501, new { operationCodes = OperationCodeR4 });
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(refused)).GetProperty("errors").TryGetProperty("operationCodes", out _).Should().BeTrue();

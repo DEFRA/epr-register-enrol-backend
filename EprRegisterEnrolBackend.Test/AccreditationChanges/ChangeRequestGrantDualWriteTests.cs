@@ -1493,7 +1493,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         }
     }
 
-    private async Task<Dictionary<Guid, string?>> InterimSiteNumbersAsync(HttpResponseMessage response)
+    private static async Task<Dictionary<Guid, string?>> InterimSiteNumbersAsync(HttpResponseMessage response)
     {
         var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
         return body.GetProperty("interimSiteChanges")

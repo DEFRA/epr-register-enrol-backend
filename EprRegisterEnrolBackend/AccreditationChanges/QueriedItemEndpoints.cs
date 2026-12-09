@@ -480,7 +480,7 @@ public static class QueriedItemEndpoints
             }
         );
 
-        return await SaveAndViewAsync(queried!, services, created: true);
+        return await SaveAndViewAsync(queried, services, created: true);
     }
 
     private static Task<IResult> DeleteBesEvidenceFile(

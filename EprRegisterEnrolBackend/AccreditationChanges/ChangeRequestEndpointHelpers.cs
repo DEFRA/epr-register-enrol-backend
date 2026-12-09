@@ -144,19 +144,27 @@ internal static class ChangeRequestEndpointHelpers
         }
     }
 
+    // The draft to submit and what it is read against: the applicant Case Management is sent, the ORSs its items are
+    // checked against, the registration its new ORSs are numbered on, and whether its new ORSs are asked "add it to an
+    // existing accreditation?" (AccreditationQuestionAppliesAsync).
+    internal sealed record DraftSubmission(
+        AccreditationChangeRequest Draft,
+        ChangeRequestApplicant Applicant,
+        IReadOnlyList<OverseasSiteModel> OrsSites,
+        string? RegistrationId,
+        bool AccreditationQuestionApplies
+    );
+
     // RA-659: submits a draft, whichever route reached it. Its accreditation items are checked and sent against the
     // applicant's accreditation; a draft holding none is sent with the registration as its applicant.
     internal static async Task<IResult> SubmitDraftAsync(
-        AccreditationChangeRequest draft,
-        ChangeRequestApplicant applicant,
-        IReadOnlyList<OverseasSiteModel> orsSites,
-        string? registrationId,
+        DraftSubmission submission,
         SubmitRequest body,
-        bool accreditationQuestionApplies,
         ChangeServices services,
         SubmitServices submit
     )
     {
+        var (draft, applicant, orsSites, registrationId, accreditationQuestionApplies) = submission;
         // RA-739: the validator is shared with application submit, where the payment reference is optional.
         // Case Management requires it on a charged change request: it is the reference the operator was told to
         // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none.

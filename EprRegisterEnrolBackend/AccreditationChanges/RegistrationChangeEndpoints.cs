@@ -1038,12 +1038,8 @@ public static class RegistrationChangeEndpoints
             ? ChangeRequestApplicant.From(accreditation)
             : ChangeRequestApplicant.FromRegistration(held.Registration, held.OrganisationName, organisationId);
         return await SubmitDraftAsync(
-            draft,
-            applicant,
-            sites,
-            registrationId,
+            new DraftSubmission(draft, applicant, sites, registrationId, questionApplies),
             body,
-            questionApplies,
             services,
             submit
         );

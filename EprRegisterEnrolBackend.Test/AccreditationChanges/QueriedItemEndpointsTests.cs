@@ -29,6 +29,12 @@ public sealed class QueriedItemEndpointsTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Constant request and expected values, shared rather than allocated per call (CA1861).
+    private static readonly string[] OperationCodeR3 = ["R3"];
+    private static readonly string[] OperationCodeR13 = ["R13"];
+    private static readonly string[] BaselCodeB1010 = ["B1010"];
+    private static readonly string[] NewFileIds = ["new-file"];
+
     private readonly AccreditationChangeTestFactory _factory;
     private readonly HttpClient _client;
     private readonly Guid _workItemId = Guid.NewGuid();
@@ -279,10 +285,10 @@ public sealed class QueriedItemEndpointsTests : IDisposable
     {
         await SeedQueried();
 
-        (await _client.PatchAsJsonAsync(ItemUrl("answers"), new { operationCodes = new[] { "R3" } }, Ct))
+        (await _client.PatchAsJsonAsync(ItemUrl("answers"), new { operationCodes = OperationCodeR3 }, Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.UnprocessableEntity);
-        (await _client.PatchAsJsonAsync(ItemUrl("answers"), new { baselCodes = new[] { "B1010" } }, Ct))
+        (await _client.PatchAsJsonAsync(ItemUrl("answers"), new { baselCodes = BaselCodeB1010 }, Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.UnprocessableEntity);
     }
@@ -511,7 +517,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
     {
         await SeedQueriedWithAnAddedInterimSite();
 
-        var response = await _client.PatchAsJsonAsync(AddedUrl, new { operationCodes = new[] { "R13" } }, Ct);
+        var response = await _client.PatchAsJsonAsync(AddedUrl, new { operationCodes = OperationCodeR13 }, Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         Item().InterimSiteChanges.Single().Proposed!.OperationCodes.Should().Equal("R12");
@@ -1039,7 +1045,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
                 Arg.Any<ChangeRequestSite>(),
                 Arg.Any<QuerySubmitterContactDetails>(),
                 Arg.Is<ChangeRequestQueryResponse>(r =>
-                    r.NewBesFiles.Count == 0 && r.RemovedBesFileIds != null && r.RemovedBesFileIds.SequenceEqual(new[] { "new-file" })
+                    r.NewBesFiles.Count == 0 && r.RemovedBesFileIds != null && r.RemovedBesFileIds.SequenceEqual(NewFileIds)
                 ),
                 Arg.Any<CancellationToken>()
             );

@@ -931,17 +931,19 @@ public static class AccreditationChangeEndpoints
             return error;
 
         return await SubmitDraftAsync(
-            draft!,
-            ChangeRequestApplicant.From(accreditation!),
-            accreditation!.OverseasSites?.Sites ?? [],
-            accreditation.RegistrationId,
-            body,
-            await AccreditationQuestionAppliesAsync(
+            new DraftSubmission(
                 draft!,
-                services.Applications,
-                configuration,
-                clock
+                ChangeRequestApplicant.From(accreditation!),
+                accreditation!.OverseasSites?.Sites ?? [],
+                accreditation.RegistrationId,
+                await AccreditationQuestionAppliesAsync(
+                    draft!,
+                    services.Applications,
+                    configuration,
+                    clock
+                )
             ),
+            body,
             services,
             submit
         );

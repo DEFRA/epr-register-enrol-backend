@@ -30,6 +30,10 @@ internal static class ChangeRequestUpdateGrant
     // A legacy interim site the grant changed, added or withdrew, and the status it has in the model now.
     private sealed record GrantedInterim(InterimSiteModel Interim, InterimSiteStatus Status);
 
+    // What the grant applied to the legacy site, for the model to mirror: the item, the interim sites it changed, added
+    // or withdrew, and whether only the item's interim site changes were granted (an add's, RA-667).
+    private sealed record GrantedUpdate(ChangeRequestSite Item, List<GrantedInterim> Interims, bool InterimOnly);
+
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">
     /// The domain model lacks the application or ORS, or, with new BES files, the Accreditation or its ORS entry.
@@ -42,7 +46,14 @@ internal static class ChangeRequestUpdateGrant
         IServiceProvider services,
         IClientSessionHandle? session,
         CancellationToken cancellationToken
-    ) => ApplyAsync(changeRequest, item, validFrom, applications, services, session, interimOnly: false, cancellationToken);
+    ) =>
+        ApplyAsync(
+            new LegacyTarget(changeRequest, applications, services, session),
+            item,
+            validFrom,
+            interimOnly: false,
+            cancellationToken
+        );
 
     /// <summary>
     /// RA-667: an add-ORS item's interim site changes, granted as an update's are, on the registered ORS the add
@@ -58,7 +69,14 @@ internal static class ChangeRequestUpdateGrant
         IServiceProvider services,
         IClientSessionHandle? session,
         CancellationToken cancellationToken
-    ) => ApplyAsync(changeRequest, item, validFrom, applications, services, session, interimOnly: true, cancellationToken);
+    ) =>
+        ApplyAsync(
+            new LegacyTarget(changeRequest, applications, services, session),
+            item,
+            validFrom,
+            interimOnly: true,
+            cancellationToken
+        );
 
     /// <summary>
     /// RA-667: a 422 when the registration has fewer interim site numbers left than a new approved ORS has interim sites
@@ -85,16 +103,14 @@ internal static class ChangeRequestUpdateGrant
     }
 
     private static async Task<IResult?> ApplyAsync(
-        AccreditationChangeRequest changeRequest,
+        LegacyTarget target,
         ChangeRequestSite item,
         DateTime validFrom,
-        IAccreditationApplicationPersistence applications,
-        IServiceProvider services,
-        IClientSessionHandle? session,
         bool interimOnly,
         CancellationToken cancellationToken
     )
     {
+        var (changeRequest, applications, services, session) = target;
         if (changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
             return Results.Conflict("The change request has no accreditation to grant it on.");
 
@@ -117,12 +133,7 @@ internal static class ChangeRequestUpdateGrant
 
         // New interim sites are minted first, each through the guarded write, so no concurrent writer can take the
         // same regulator-visible number (RA-603). The rest of the update is then applied to what that wrote.
-        var minted = await MintInterimSitesAsync(
-            new LegacyTarget(changeRequest, applications, services, session),
-            application,
-            item,
-            validFrom
-        );
+        var minted = await MintInterimSitesAsync(target, application, item, validFrom);
         if (minted.Error is not null)
             return minted.Error;
         application = minted.Application;
@@ -148,9 +159,7 @@ internal static class ChangeRequestUpdateGrant
                 services.GetRequiredService<ApplicationGroupStores>(),
                 application.Id!.Value,
                 site,
-                item,
-                interims,
-                interimOnly,
+                new GrantedUpdate(item, interims, interimOnly),
                 session,
                 cancellationToken
             );
@@ -458,13 +467,12 @@ internal static class ChangeRequestUpdateGrant
         ApplicationGroupStores stores,
         ObjectId applicationId,
         OverseasSiteModel site,
-        ChangeRequestSite item,
-        List<GrantedInterim> interims,
-        bool interimOnly,
+        GrantedUpdate granted,
         IClientSessionHandle session,
         CancellationToken cancellationToken
     )
     {
+        var (item, interims, interimOnly) = granted;
         var (entity, ors) = await ChangeRequestGrant.FindInModelAsync(
             stores,
             applicationId,

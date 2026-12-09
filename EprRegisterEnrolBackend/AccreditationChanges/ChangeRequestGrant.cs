@@ -45,6 +45,102 @@ internal static class ChangeRequestGrant
         CancellationToken cancellationToken
     )
     {
+        // An add-ORS item is granted below, by accrediting its site.
+        if (item.Kind != SiteChangeKind.AddToAccreditation)
+            return await ApplyOtherKindAsync(
+                changeRequest,
+                item,
+                decision,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+
+        if (changeRequest.SubmittedAt is null || changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
+            return Results.Conflict("The change request has no submission date or accreditation to grant it on.");
+
+        var application = await applications.GetByIdAsync(
+            changeRequest.OrganisationId,
+            applicationId,
+            session
+        );
+        var site = application?.OverseasSites?.Sites.Find(s => IsItemSite(s, item));
+        if (application is null || site is null)
+            return Results.Conflict("The overseas site is no longer on the accreditation, so it cannot be granted.");
+
+        var accreditedFrom = decision.EffectiveDate;
+        // A selected site is this grant's own earlier write only when it carries this grant's date; selected any other
+        // way, it is already accredited and granting it would leave its date, answers and BES evidence half-applied.
+        var validFrom = SiteApprovalDate.Format(accreditedFrom);
+        if (site.Selected && site.ValidFrom != validFrom)
+            return Results.Conflict("The overseas site is already accredited on the accreditation, so it cannot be granted.");
+
+        // RA-667: the add's interim site changes go onto the ORS first, as an update's are granted (each refused
+        // before anything is written), then the add is applied to the application as that left it.
+        if (item.InterimSiteChanges.Count > 0)
+        {
+            var refused = await ChangeRequestUpdateGrant.ApplyInterimChangesAsync(
+                changeRequest,
+                item,
+                accreditedFrom,
+                applications,
+                services,
+                session,
+                cancellationToken
+            );
+            if (refused is not null)
+                return refused;
+            application = await applications.GetByIdAsync(changeRequest.OrganisationId, applicationId, session);
+            site = application!.OverseasSites!.Sites.Find(s => IsItemSite(s, item))!;
+        }
+
+        if (!site.Selected)
+        {
+            site.Selected = true;
+            site.ValidFrom = validFrom;
+            // RA-676 Q9: an ORS added again after a withdrawal is accredited again, so it holds no end date.
+            site.ValidTo = null;
+            ApplySuppliedAnswers(site, item.Answers);
+            AddBesEvidence(site, item.BesEvidence);
+            if (await applications.UpdateAsync(application, session) is null)
+                throw new ChangeRequestWriteConflictException();
+        }
+
+        // Without dual-write there is no session and no model to write, as for every other write path. The model's
+        // stores are resolved only here, not injected: they exist only with dual-write on, and building them reaches
+        // Mongo, which a push without a session must not wait on.
+        if (session is not null)
+        {
+            await GrantInModelAsync(
+                services.GetRequiredService<ApplicationGroupStores>(),
+                application,
+                site,
+                item.Answers,
+                accreditedFrom,
+                session,
+                cancellationToken
+            );
+        }
+
+        return null;
+    }
+
+    // The add-ORS item's site on the accreditation.
+    private static bool IsItemSite(OverseasSiteModel site, ChangeRequestSite item) =>
+        site.SiteId == item.SiteId && site.OrsId == item.OrsId;
+
+    // Every other kind of item is granted by its own grant, or refused.
+    private static async Task<IResult?> ApplyOtherKindAsync(
+        AccreditationChangeRequest changeRequest,
+        ChangeRequestSite item,
+        ChangeRequestDecision decision,
+        IAccreditationApplicationPersistence applications,
+        IServiceProvider services,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
         switch (item.Kind)
         {
             // RA-683: an update of a registered ORS is granted on the registration, with no accreditation to find.
@@ -90,83 +186,10 @@ internal static class ChangeRequestGrant
                     session,
                     cancellationToken
                 );
-            // An add-ORS item is granted below, by accrediting its site.
-            case SiteChangeKind.AddToAccreditation:
-                break;
             // Any other change type has no grant here.
             default:
                 return Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted.");
         }
-
-        if (changeRequest.SubmittedAt is null || changeRequest.AccreditationApplicationIdOf(item) is not { } applicationId)
-            return Results.Conflict("The change request has no submission date or accreditation to grant it on.");
-
-        var application = await applications.GetByIdAsync(
-            changeRequest.OrganisationId,
-            applicationId,
-            session
-        );
-        var site = application?.OverseasSites?.Sites.Find(s =>
-            s.SiteId == item.SiteId && s.OrsId == item.OrsId
-        );
-        if (application is null || site is null)
-            return Results.Conflict("The overseas site is no longer on the accreditation, so it cannot be granted.");
-
-        var accreditedFrom = decision.EffectiveDate;
-        // A selected site is this grant's own earlier write only when it carries this grant's date; selected any other
-        // way, it is already accredited and granting it would leave its date, answers and BES evidence half-applied.
-        var validFrom = SiteApprovalDate.Format(accreditedFrom);
-        if (site.Selected && site.ValidFrom != validFrom)
-            return Results.Conflict("The overseas site is already accredited on the accreditation, so it cannot be granted.");
-
-        // RA-667: the add's interim site changes go onto the ORS first, as an update's are granted (each refused
-        // before anything is written), then the add is applied to the application as that left it.
-        if (item.InterimSiteChanges.Count > 0)
-        {
-            var refused = await ChangeRequestUpdateGrant.ApplyInterimChangesAsync(
-                changeRequest,
-                item,
-                accreditedFrom,
-                applications,
-                services,
-                session,
-                cancellationToken
-            );
-            if (refused is not null)
-                return refused;
-            application = await applications.GetByIdAsync(changeRequest.OrganisationId, applicationId, session);
-            site = application!.OverseasSites!.Sites.Find(s => s.SiteId == item.SiteId && s.OrsId == item.OrsId)!;
-        }
-
-        if (!site.Selected)
-        {
-            site.Selected = true;
-            site.ValidFrom = validFrom;
-            // RA-676 Q9: an ORS added again after a withdrawal is accredited again, so it holds no end date.
-            site.ValidTo = null;
-            ApplySuppliedAnswers(site, item.Answers);
-            AddBesEvidence(site, item.BesEvidence);
-            if (await applications.UpdateAsync(application, session) is null)
-                throw new ChangeRequestWriteConflictException();
-        }
-
-        // Without dual-write there is no session and no model to write, as for every other write path. The model's
-        // stores are resolved only here, not injected: they exist only with dual-write on, and building them reaches
-        // Mongo, which a push without a session must not wait on.
-        if (session is not null)
-        {
-            await GrantInModelAsync(
-                services.GetRequiredService<ApplicationGroupStores>(),
-                application,
-                site,
-                item.Answers,
-                accreditedFrom,
-                session,
-                cancellationToken
-            );
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -278,6 +301,16 @@ internal static class ChangeRequestGrant
         // holds them. Only what was changed, so nothing else of the ORS is overwritten.
         if (answers.SiteName is not null)
             ors.SiteName = site.SiteName;
+        ApplyQueriedAddress(ors, answers);
+        ApplyQueriedContact(ors, answers);
+        if (answers.RejectedLoadsArrangements is not null)
+            ors.RepatriatedLoads = site.RepatriatedLoads;
+        ApplyQueriedInterimSites(ors, answers, site);
+    }
+
+    // RA-698: the ORS's address as changed in answer to a query.
+    private static void ApplyQueriedAddress(OverseasSiteEntity ors, ChangeRequestSiteAnswers answers)
+    {
         if (new[] { answers.AddressLine1, answers.AddressLine2, answers.TownOrCity, answers.StateOrRegion, answers.Postcode }.Any(v => v is not null))
             ors.Address ??= new PostalAddress();
         if (ors.Address is not null)
@@ -288,6 +321,11 @@ internal static class ChangeRequestGrant
             ors.Address.Region = answers.StateOrRegion ?? ors.Address.Region;
             ors.Address.Postcode = answers.Postcode ?? ors.Address.Postcode;
         }
+    }
+
+    // RA-698: the ORS's contact as changed in answer to a query.
+    private static void ApplyQueriedContact(OverseasSiteEntity ors, ChangeRequestSiteAnswers answers)
+    {
         if (new[] { answers.ContactName, answers.ContactEmail, answers.ContactPhone }.Any(v => v is not null))
             ors.Contact ??= new ContactPerson();
         if (ors.Contact is not null)
@@ -296,8 +334,16 @@ internal static class ChangeRequestGrant
             ors.Contact.Email = answers.ContactEmail ?? ors.Contact.Email;
             ors.Contact.Phone = answers.ContactPhone ?? ors.Contact.Phone;
         }
-        if (answers.RejectedLoadsArrangements is not null)
-            ors.RepatriatedLoads = site.RepatriatedLoads;
+    }
+
+    // RA-698: the ORS's interim sites as changed in answer to a query, each found by the number of the legacy interim
+    // site that now holds the change.
+    private static void ApplyQueriedInterimSites(
+        OverseasSiteEntity ors,
+        ChangeRequestSiteAnswers answers,
+        OverseasSiteModel site
+    )
+    {
         foreach (var change in answers.InterimSites)
         {
             var legacy = site.InterimSites.Find(i => i.SiteId == change.SiteId);

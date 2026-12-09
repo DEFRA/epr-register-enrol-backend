@@ -21,6 +21,11 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 {
     private static string SteelNewSitesPath => NewSitesPath.Replace("/plastic/", "/steel/");
 
+    // Constant request values, shared rather than allocated per call (CA1861).
+    private static readonly string[] BaselCodeB3011 = ["B3011"];
+    private static readonly string[] UntrimmedBaselCodes = [" B3011 ", "B3020"];
+    private static readonly string[] LowerCaseBaselCodes = [" b3011 ", "gc030"];
+
     private static async Task<AccreditationApplicationModel> SeedApprovedAccreditation(
         WebApplicationFactory<Program> factory,
         MaterialType material = MaterialType.Plastic,
@@ -132,7 +137,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 
         var response = await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { baselCodes = new[] { " B3011 ", "B3020" }, rejectedLoadsArrangements = "  Returned to the UK. " },
+            new { baselCodes = UntrimmedBaselCodes, rejectedLoadsArrangements = "  Returned to the UK. " },
             Ct
         );
 
@@ -157,7 +162,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 
         var response = await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { baselCodes = new[] { " b3011 ", "gc030" } },
+            new { baselCodes = LowerCaseBaselCodes },
             Ct
         );
 
@@ -281,7 +286,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 
         var response = await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { baselCodes = new[] { "B3011" } },
+            new { baselCodes = BaselCodeB3011 },
             Ct
         );
 
@@ -299,7 +304,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var itemId = await CompleteNewSite(client);
         await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { selected = true, baselCodes = new[] { "B3011" } },
+            new { selected = true, baselCodes = BaselCodeB3011 },
             Ct
         );
 
@@ -367,7 +372,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var path = $"{SteelNewSitesPath}/{itemId}";
         await client.PatchAsJsonAsync(
             path,
-            new { selected = true, baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned." },
+            new { selected = true, baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned." },
             Ct
         );
 
@@ -396,7 +401,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
 
         var response = await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { selected = true, baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned." },
+            new { selected = true, baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned." },
             Ct
         );
 
@@ -450,7 +455,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var itemId = await CompleteNewSite(client, "India");
         await client.PatchAsJsonAsync(
             NewSitePath(itemId),
-            new { selected = true, baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned." },
+            new { selected = true, baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned." },
             Ct
         );
         return itemId;
@@ -532,7 +537,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         var approved = await CompleteNewSite(client);
         (await client.PatchAsJsonAsync(
             NewSitePath(approved),
-            new { selected = true, baselCodes = new[] { "B3011" }, rejectedLoadsArrangements = "Returned." },
+            new { selected = true, baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned." },
             Ct
         )).StatusCode.Should().Be(HttpStatusCode.OK);
         var registered = await CompleteNewSite(client);
