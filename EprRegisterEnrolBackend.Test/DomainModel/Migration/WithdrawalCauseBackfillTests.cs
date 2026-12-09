@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using NSubstitute;
 
 namespace EprRegisterEnrolBackend.Test.DomainModel.Migration;
 
@@ -55,13 +56,11 @@ public sealed class WithdrawalCauseBackfillTests : IDisposable
             ),
             clock
         );
-        _backfill = new WithdrawalCauseBackfill(
-            _applications,
-            _legacy,
-            _factory,
-            NullLogger<WithdrawalCauseBackfill>.Instance
-        );
+        _backfill = Backfill(_legacy);
     }
+
+    private WithdrawalCauseBackfill Backfill(IAccreditationApplicationPersistence legacy) =>
+        new(_applications, legacy, _factory, NullLogger<WithdrawalCauseBackfill>.Instance);
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
@@ -200,6 +199,67 @@ public sealed class WithdrawalCauseBackfillTests : IDisposable
 
         Assert.Equal(new WithdrawalCauseBackfillResult(0, 0, 0), result);
         Assert.Null(await _applications.Versions.GetCurrentAsync(id, cancellationToken: Ct));
+    }
+
+    // A legacy store whose first <paramref name="writes"/> reads each write the version first, landing between the
+    // backfill reading it and updating it, so the update conflicts.
+    private IAccreditationApplicationPersistence WrittenMeanwhile(ObjectId id, int writes)
+    {
+        var legacy = Substitute.For<IAccreditationApplicationPersistence>();
+        legacy
+            .GetByIdAsync(ReExOrganisationId, id.ToString())
+            .Returns(async _ =>
+            {
+                if (writes-- > 0)
+                {
+                    var current = await CurrentAsync(id);
+                    current.PaymentReference = $"written meanwhile {writes}";
+                    await _applications.UpdateAsync<AccreditationDetails>(
+                        current,
+                        current.Version,
+                        new ChangeInfo { Reason = ChangeReason.CreatedAtBackfilled },
+                        cancellationToken: Ct
+                    );
+                }
+
+                return await _legacy.GetByIdAsync(ReExOrganisationId, id.ToString());
+            });
+        return legacy;
+    }
+
+    [Fact]
+    public async Task Run_ApplicationWrittenMeanwhile_IsReadAgainAndFilled()
+    {
+        var id = await MigratedWithoutCauseAsync();
+
+        var result = await Backfill(WrittenMeanwhile(id, writes: 1)).RunAsync(Ct);
+
+        Assert.Equal(new WithdrawalCauseBackfillResult(1, 0, 0), result);
+        Assert.Equal(InterimWithdrawalCause.WithParentOrs, CauseOf(await CurrentAsync(id), 11));
+    }
+
+    [Fact]
+    public async Task Run_ApplicationWrittenOnEveryAttempt_IsCountedAsAConflict()
+    {
+        var id = await MigratedWithoutCauseAsync();
+
+        var result = await Backfill(WrittenMeanwhile(id, writes: 3)).RunAsync(Ct);
+
+        Assert.Equal(new WithdrawalCauseBackfillResult(0, 1, 0), result);
+    }
+
+    [Fact]
+    public async Task Run_ApplicationThatCannotBeRead_IsCountedAsFailedAndTheRunCompletes()
+    {
+        var id = await MigratedWithoutCauseAsync();
+        var legacy = Substitute.For<IAccreditationApplicationPersistence>();
+        legacy
+            .GetByIdAsync(ReExOrganisationId, id.ToString())
+            .Returns<Task<AccreditationApplicationModel?>>(_ => throw new InvalidOperationException());
+
+        var result = await Backfill(legacy).RunAsync(Ct);
+
+        Assert.Equal(new WithdrawalCauseBackfillResult(0, 0, 1), result);
     }
 
     [Fact]

@@ -26,9 +26,10 @@ public sealed class WithdrawalCauseBackfill(
     IAccreditationApplicationPersistence legacy,
     IMongoDbClientFactory clientFactory,
     ILogger<WithdrawalCauseBackfill> logger
-)
+) : LegacyApplicationBackfill(applications, legacy)
 {
-    private const int MaxAttempts = 3;
+    /// <summary>RA-869: a filled version is written under this reason.</summary>
+    protected override ChangeReason Reason => ChangeReason.WithdrawalCauseBackfilled;
 
     public async Task<WithdrawalCauseBackfillResult> RunAsync(CancellationToken cancellationToken)
     {
@@ -95,51 +96,7 @@ public sealed class WithdrawalCauseBackfill(
         return documents.ConvertAll(d => d["_id"].AsObjectId);
     }
 
-    private async Task<bool> FillWithRetryAsync(ObjectId id, CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; attempt < MaxAttempts; attempt++)
-        {
-            try
-            {
-                return await FillAsync(id, cancellationToken);
-            }
-            catch (VersionConflictException)
-            {
-                // Try again on the newer version.
-            }
-        }
-
-        return await FillAsync(id, cancellationToken);
-    }
-
-    private async Task<bool> FillAsync(ObjectId id, CancellationToken cancellationToken)
-    {
-        var application = await applications.Versions.GetCurrentAsync(
-            id,
-            cancellationToken: cancellationToken
-        );
-        // Not in the model yet: the migration copies the cause with everything else.
-        if (application?.Details is not AccreditationDetails details)
-        {
-            return false;
-        }
-
-        var source = await legacy.GetByIdAsync(application.ReExOrganisationId, id.ToString());
-        if (source?.OverseasSites is not { } sites || !Fill(details, sites))
-        {
-            return false;
-        }
-
-        await applications.UpdateAsync<AccreditationDetails>(
-            application,
-            application.Version,
-            new ChangeInfo { Reason = ChangeReason.WithdrawalCauseBackfilled },
-            cancellationToken: cancellationToken
-        );
-        return true;
-    }
-
-    private static bool Fill(
+    protected override bool Fill(
         AccreditationDetails details,
         AccreditationApplicationOverseasSites legacySites
     )
