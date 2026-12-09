@@ -24,13 +24,6 @@ public interface IOperatorJourneyRecordType
     /// <summary>The collection the type's documents are stored in.</summary>
     string CollectionName { get; }
 
-    /// <summary>
-    /// What else the type's documents must match, as a raw filter, when its collection holds other types too
-    /// (<c>applicationVersions</c> holds every application type). Null when the whole collection is the type.
-    /// The reads by id and of versions apply it, so an id of another type is not found, as the search never lists it.
-    /// </summary>
-    BsonDocument? TypeRestriction { get; }
-
     /// <summary>Whether the collection holds one document per version of a record. Organisations are overwritten in place.</summary>
     bool IsVersioned { get; }
 
@@ -38,6 +31,12 @@ public interface IOperatorJourneyRecordType
     IReadOnlyList<string> SearchFields { get; }
 
     IReadOnlyList<SearchFilter> Filters { get; }
+
+    /// <summary>
+    /// RA-824: a combination of filters the type refuses although each value is valid on its own, such as a filter
+    /// that applies to only some of the records the others select. Null when the search can run.
+    /// </summary>
+    SearchProblem? CheckCombination(OperatorJourneySearch search);
 
     Task<(IReadOnlyList<object> Items, long Total)> SearchAsync(
         OperatorJourneySearch search,
@@ -65,7 +64,7 @@ public abstract class OperatorJourneyRecordType<TEntity> : IOperatorJourneyRecor
 
     public virtual bool IsVersioned => false;
 
-    public virtual BsonDocument? TypeRestriction => null;
+    public virtual SearchProblem? CheckCombination(OperatorJourneySearch search) => null;
 
     /// <summary>What every search of this type is limited to, such as current versions only.</summary>
     protected abstract FilterDefinition<TEntity> Scope { get; }
@@ -200,6 +199,9 @@ public abstract class VersionedRecordType<TEntity> : OperatorJourneyRecordType<T
     protected override SortDefinition<TEntity> Order =>
         Builders<TEntity>.Sort.Descending(x => x.ValidFrom).Descending(x => x.EntityId);
 }
+
+/// <summary>RA-824: why a search was refused: the <c>400</c>'s code and detail.</summary>
+public sealed record SearchProblem(string Code, string Detail);
 
 /// <summary>
 /// A stored record links to a registration or organisation that does not exist. The search can't show
