@@ -464,8 +464,11 @@ application status it sets.
 
 The Operator journey search (RA-753) sits beside the Legacy search and reads the domain-model
 collections, current versions only: `GET /admin/operator-journey/accreditations`,
-`/accreditation-applications`, `/registrations`, `/organisations` and `/overseas-sites`, plus
-`/overseas-site-countries` for the country filter's choices. Each takes the same `q`,
+`/applications`, `/registrations`, `/organisations` and `/overseas-sites`, plus
+`/overseas-site-countries` for the country filter's choices. `/applications` lists every application
+type (RA-824), narrowed by the repeatable `applicationType` filter; its `year` filter is the
+accreditation year, so it is taken only with `applicationType=Accreditation` alone (`400
+year_needs_accreditation_only` otherwise), and each row carries its `applicationType`. Each takes the same `q`,
 `searchFields`, `pageNumber` and `limit` as the Legacy search, and its own repeatable filters. Each
 row is a summary with the record's organisation, looked up in `organisations`; it holds no contact
 details or addresses. The record types share one pipeline (`AdminApi/OperatorJourney`), so another
@@ -474,7 +477,7 @@ type is one more `OperatorJourneyRecordType` subclass.
 For the Admin UI's Linked records panels (RA-755), the searches also take exact id filters that find
 the records linking back to one: `registrationId`, `applicationId` and `overseasSiteId` on
 `/accreditations`; `registrationId`, `reExOrganisationId` and `caseManagementWorkItemId` on
-`/accreditation-applications`; `organisationId` on `/registrations`; `registrationId`,
+`/applications`; `organisationId` on `/registrations`; `registrationId`,
 `proposedByApplicationId` (the site's own proposer) and `interimSiteProposedByApplicationId` (any of its
 interim sites' proposers) on `/overseas-sites`; and `reExOrganisationId` on `/organisations`. Like the other filters they are
 repeatable (OR), combine with `q` and each other (AND), and match current versions only. An id nothing

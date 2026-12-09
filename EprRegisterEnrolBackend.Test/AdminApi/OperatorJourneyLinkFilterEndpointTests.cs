@@ -120,12 +120,12 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("accreditations?applicationId={ApplicationB}", "AccreditationB")]
     [InlineData("accreditations?overseasSiteId={SiteA}", "AccreditationC,AccreditationA")]
     [InlineData("accreditations?overseasSiteId={SiteB}", "AccreditationB")]
-    [InlineData("accreditation-applications?registrationId={RegistrationA}", "ApplicationA")]
-    [InlineData("accreditation-applications?registrationId={RegistrationB}", "ApplicationB")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-a", "DraftApplicationC,ApplicationA")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-b", "ApplicationB")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemA}", "ApplicationA")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemB}", "ApplicationB")]
+    [InlineData("applications?registrationId={RegistrationA}", "ApplicationA")]
+    [InlineData("applications?registrationId={RegistrationB}", "ApplicationB")]
+    [InlineData("applications?reExOrganisationId=reex-org-a", "DraftApplicationC,ApplicationA")]
+    [InlineData("applications?reExOrganisationId=reex-org-b", "ApplicationB")]
+    [InlineData("applications?caseManagementWorkItemId={WorkItemA}", "ApplicationA")]
+    [InlineData("applications?caseManagementWorkItemId={WorkItemB}", "ApplicationB")]
     [InlineData("registrations?organisationId={OrganisationA}", "RegistrationC,RegistrationA")]
     [InlineData("registrations?organisationId={OrganisationB}", "RegistrationB")]
     [InlineData("overseas-sites?registrationId={RegistrationA}", "SiteD,SiteA")]
@@ -146,9 +146,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("accreditations?registrationId={RegistrationC}")]
     [InlineData("accreditations?applicationId={ApplicationC}")]
     [InlineData("accreditations?overseasSiteId={SiteC}")]
-    [InlineData("accreditation-applications?registrationId={RegistrationC}")]
-    [InlineData("accreditation-applications?reExOrganisationId=6512a0f0c0ffee0000000001")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemOld}")]
+    [InlineData("applications?registrationId={RegistrationC}")]
+    [InlineData("applications?reExOrganisationId=6512a0f0c0ffee0000000001")]
+    [InlineData("applications?caseManagementWorkItemId={WorkItemOld}")]
     [InlineData("registrations?organisationId={OrganisationC}")]
     [InlineData("overseas-sites?registrationId={RegistrationC}")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationC}")]
@@ -165,9 +165,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("accreditations?registrationId={Unlinked}")]
     [InlineData("accreditations?applicationId={Unlinked}")]
     [InlineData("accreditations?overseasSiteId={Unlinked}")]
-    [InlineData("accreditation-applications?registrationId={Unlinked}")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-unknown")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=00000000-0000-0000-0000-000000000000")]
+    [InlineData("applications?registrationId={Unlinked}")]
+    [InlineData("applications?reExOrganisationId=reex-org-unknown")]
+    [InlineData("applications?caseManagementWorkItemId=00000000-0000-0000-0000-000000000000")]
     [InlineData("registrations?organisationId={Unlinked}")]
     [InlineData("overseas-sites?registrationId={Unlinked}")]
     [InlineData("overseas-sites?proposedByApplicationId={Unlinked}")]
@@ -180,9 +180,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
 
     // Exact, as stored: never "contains", never a pattern, and a ReEx id's case counts.
     [Theory]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org")]
-    [InlineData("accreditation-applications?reExOrganisationId=REEX-ORG-A")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-.")]
+    [InlineData("applications?reExOrganisationId=reex-org")]
+    [InlineData("applications?reExOrganisationId=REEX-ORG-A")]
+    [InlineData("applications?reExOrganisationId=reex-org-.")]
     [InlineData("organisations?reExOrganisationId=.*")]
     [InlineData("organisations?reExOrganisationId=6512a0f0c0ffee000000000")]
     public async Task AReExOrganisationId_MatchesOnlyTheWholeStoredValue(string pathAndQuery)
@@ -196,7 +196,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("registrations?organisationId={OrganisationA}&organisationId={OrganisationB}", "RegistrationC,RegistrationB,RegistrationA")]
     [InlineData("accreditations?overseasSiteId={SiteA}&overseasSiteId={SiteB}", "AccreditationC,AccreditationB,AccreditationA")]
     [InlineData("organisations?reExOrganisationId=reex-org-a&reExOrganisationId=reex-org-b", "OrganisationB,OrganisationA")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemA}&caseManagementWorkItemId={WorkItemB}", "ApplicationB,ApplicationA")]
+    [InlineData("applications?caseManagementWorkItemId={WorkItemA}&caseManagementWorkItemId={WorkItemB}", "ApplicationB,ApplicationA")]
     [InlineData("overseas-sites?proposedByApplicationId={ApplicationA}&proposedByApplicationId={ApplicationB}", "SiteD,SiteB,SiteA")]
     [InlineData("overseas-sites?interimSiteProposedByApplicationId={ApplicationA}&interimSiteProposedByApplicationId={ApplicationB}", "SiteB,SiteA")]
     public async Task ARepeatedLinkFilter_MatchesAnyOfItsValues(string pathAndQuery, string expected)
@@ -210,9 +210,9 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("accreditations?registrationId={RegistrationB}&applicationId={ApplicationA}", "")]
     [InlineData("accreditations?overseasSiteId={SiteA}&status=Suspended", "AccreditationC")]
     [InlineData("accreditations?registrationId={RegistrationA}&q=A27ER", "AccreditationA")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-a&status=Saved", "DraftApplicationC")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex-org-a&registrationId={RegistrationB}", "")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId={WorkItemA}&reExOrganisationId=reex-org-b", "")]
+    [InlineData("applications?reExOrganisationId=reex-org-a&status=Saved", "DraftApplicationC")]
+    [InlineData("applications?reExOrganisationId=reex-org-a&registrationId={RegistrationB}", "")]
+    [InlineData("applications?caseManagementWorkItemId={WorkItemA}&reExOrganisationId=reex-org-b", "")]
     [InlineData("registrations?organisationId={OrganisationA}&material=Glass", "RegistrationC")]
     [InlineData("registrations?organisationId={OrganisationA}&q=0018PL", "RegistrationA")]
     [InlineData("overseas-sites?registrationId={RegistrationA}&country=Germany", "")]
@@ -247,7 +247,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
         site.GetProperty("registrationId").GetString().Should().Be(_world.RegistrationB.ToString());
         site.GetProperty("organisation").GetProperty("id").GetString().Should().Be(_world.OrganisationB.ToString());
 
-        var application = (await Page($"{Base}/accreditation-applications?caseManagementWorkItemId={_world.WorkItemA}"))
+        var application = (await Page($"{Base}/applications?caseManagementWorkItemId={_world.WorkItemA}"))
             .GetProperty("items")[0];
         application.GetProperty("registrationId").GetString().Should().Be(_world.RegistrationA.ToString());
         application.GetProperty("organisation").GetProperty("id").GetString().Should().Be(_world.OrganisationA.ToString());
@@ -268,16 +268,16 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("accreditations?registrationId=6650f1c2a4b3d2e1f0a9b8zz", "invalid_registration_id")]
     [InlineData("accreditations?applicationId=AP27EA500112ABPL", "invalid_application_id")]
     [InlineData("accreditations?overseasSiteId=ORS-0001", "invalid_overseas_site_id")]
-    [InlineData("accreditation-applications?registrationId=R25ER5001120018PL", "invalid_registration_id")]
-    [InlineData("accreditation-applications?reExOrganisationId=", "invalid_re_ex_organisation_id")]
-    [InlineData("accreditation-applications?reExOrganisationId=%20%20", "invalid_re_ex_organisation_id")]
-    [InlineData("accreditation-applications?reExOrganisationId=reex%0Aorg", "invalid_re_ex_organisation_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=", "invalid_case_management_work_item_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=not-a-guid", "invalid_case_management_work_item_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=3f2504e04f8941d39a0c0305e82c3301", "invalid_case_management_work_item_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=%7B3f2504e0-4f89-41d3-9a0c-0305e82c3301%7D", "invalid_case_management_work_item_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=%203f2504e0-4f89-41d3-9a0c-0305e82c3301", "invalid_case_management_work_item_id")]
-    [InlineData("accreditation-applications?caseManagementWorkItemId=3f2504e0-4f89-41d3-9a0c-0305e82c3301%20", "invalid_case_management_work_item_id")]
+    [InlineData("applications?registrationId=R25ER5001120018PL", "invalid_registration_id")]
+    [InlineData("applications?reExOrganisationId=", "invalid_re_ex_organisation_id")]
+    [InlineData("applications?reExOrganisationId=%20%20", "invalid_re_ex_organisation_id")]
+    [InlineData("applications?reExOrganisationId=reex%0Aorg", "invalid_re_ex_organisation_id")]
+    [InlineData("applications?caseManagementWorkItemId=", "invalid_case_management_work_item_id")]
+    [InlineData("applications?caseManagementWorkItemId=not-a-guid", "invalid_case_management_work_item_id")]
+    [InlineData("applications?caseManagementWorkItemId=3f2504e04f8941d39a0c0305e82c3301", "invalid_case_management_work_item_id")]
+    [InlineData("applications?caseManagementWorkItemId=%7B3f2504e0-4f89-41d3-9a0c-0305e82c3301%7D", "invalid_case_management_work_item_id")]
+    [InlineData("applications?caseManagementWorkItemId=%203f2504e0-4f89-41d3-9a0c-0305e82c3301", "invalid_case_management_work_item_id")]
+    [InlineData("applications?caseManagementWorkItemId=3f2504e0-4f89-41d3-9a0c-0305e82c3301%20", "invalid_case_management_work_item_id")]
     [InlineData("registrations?organisationId=500112", "invalid_organisation_id")]
     [InlineData("overseas-sites?registrationId=null", "invalid_registration_id")]
     [InlineData("overseas-sites?proposedByApplicationId=", "invalid_proposed_by_application_id")]
@@ -322,12 +322,12 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     [InlineData("organisations?organisationId={OrganisationA}")]
     [InlineData("overseas-sites?applicationId={ApplicationA}")]
     [InlineData("accreditations?caseManagementWorkItemId={WorkItemA}")]
-    [InlineData("accreditation-applications?proposedByApplicationId={ApplicationA}")]
+    [InlineData("applications?proposedByApplicationId={ApplicationA}")]
     [InlineData("registrations?interimSiteProposedByApplicationId={ApplicationA}")]
     [InlineData("overseas-sites?interimSiteProposedById={ApplicationA}")]
     [InlineData("registrations?reExOrganisationId=reex-org-a")]
     [InlineData("accreditations?RegistrationId={RegistrationA}")]
-    [InlineData("accreditation-applications?reexOrganisationId=reex-org-a")]
+    [InlineData("applications?reexOrganisationId=reex-org-a")]
     public async Task ALinkFilterWhereItIsNotOne_IsAnUnknownParameter(string pathAndQuery)
     {
         var response = await Get($"{Base}/{_world.Resolve(pathAndQuery)}");
@@ -342,7 +342,7 @@ public class OperatorJourneyLinkFilterEndpointTests : IClassFixture<OperatorJour
     {
         (await Ids($"registrations?organisationId={_world.OrganisationB.ToString().ToUpperInvariant()}"))
             .Should().Equal(Names("RegistrationB"));
-        (await Ids($"accreditation-applications?caseManagementWorkItemId={_world.WorkItemB.ToString().ToUpperInvariant()}"))
+        (await Ids($"applications?caseManagementWorkItemId={_world.WorkItemB.ToString().ToUpperInvariant()}"))
             .Should().Equal(Names("ApplicationB"));
         (await Ids($"overseas-sites?proposedByApplicationId={_world.ApplicationB.ToString().ToUpperInvariant()}"))
             .Should().Equal(Names("SiteB"));

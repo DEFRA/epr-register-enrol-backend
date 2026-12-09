@@ -166,10 +166,10 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
     }
 
     public static TheoryData<string> VersionedTypes =>
-        ["accreditations", "accreditation-applications", "registrations", "overseas-sites"];
+        ["accreditations", "applications", "registrations", "overseas-sites"];
 
     public static TheoryData<string> AllTypes =>
-        ["accreditations", "accreditation-applications", "registrations", "overseas-sites", "organisations"];
+        ["accreditations", "applications", "registrations", "overseas-sites", "organisations"];
 
     // ---- AC08: every version, newest first, the current one marked ----
 
@@ -363,35 +363,32 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
         );
     }
 
-    // applicationVersions holds every application type, but this record type is the accreditation applications, as
-    // the search lists them: another type's application is not found here, whether current or not.
+    // RA-824: applicationVersions holds every application type, and this record type is all of them, as the search lists
+    // them: an ORS change application is read by its document id and its entity id, as an accreditation application is.
     [Fact]
-    public async Task AnApplicationOfAnotherType_IsNotFound_ByItsDocumentIdOrItsEntityId()
+    public async Task AnApplicationOfAnyType_IsFound_ByItsDocumentIdAndItsEntityId()
     {
-        foreach (var versionId in _world.OtherTypeApplicationVersions)
+        foreach (var versionId in _world.OrsChangeApplicationVersions)
         {
-            await AssertProblem(
-                await Get($"{Base}/accreditation-applications/{versionId}"),
-                HttpStatusCode.NotFound,
-                "record_not_found"
-            );
+            var stored = await Json($"{Base}/applications/{versionId}");
+            stored.GetProperty("applicationType").GetString().Should().Be("OrsChange");
+            stored.GetProperty("_id").GetProperty("$oid").GetString().Should().Be(versionId.ToString());
         }
 
-        await AssertProblem(
-            await Get($"{Base}/accreditation-applications/{_world.OtherTypeApplicationEntity}/versions"),
-            HttpStatusCode.NotFound,
-            "record_not_found"
-        );
+        var versions = await Json($"{Base}/applications/{_world.OrsChangeApplicationEntity}/versions");
+        versions.GetProperty("totalVersions").GetInt32().Should().Be(2);
+        versions.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString())
+            .Should().Equal(_world.OrsChangeApplicationVersions.AsEnumerable().Reverse().Select(id => id.ToString()));
     }
 
     [Fact]
-    public async Task AnAccreditationApplication_IsStillFound_BesideAnotherTypesInTheSameCollection()
+    public async Task AnAccreditationApplication_IsFound_BesideTheOtherTypesInTheSameCollection()
     {
-        var record = _world.Records["accreditation-applications"];
+        var record = _world.Records["applications"];
 
-        (await Json($"{Base}/accreditation-applications/{record.VersionIdsNewestFirst[0]}"))
+        (await Json($"{Base}/applications/{record.VersionIdsNewestFirst[0]}"))
             .GetProperty("applicationType").GetString().Should().Be("Accreditation");
-        (await Json($"{Base}/accreditation-applications/{record.EntityId}/versions"))
+        (await Json($"{Base}/applications/{record.EntityId}/versions"))
             .GetProperty("totalVersions").GetInt32().Should().Be(3);
     }
 
@@ -645,8 +642,8 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
         public ObjectId Organisation { get; } = ObjectId.GenerateNewId();
         public ObjectId SingleVersionAccreditation { get; } = ObjectId.GenerateNewId();
         public ObjectId UnmappedRegistrationVersion { get; } = ObjectId.GenerateNewId();
-        public ObjectId OtherTypeApplicationEntity { get; } = ObjectId.GenerateNewId();
-        public List<ObjectId> OtherTypeApplicationVersions { get; } = [ObjectId.GenerateNewId(), ObjectId.GenerateNewId()];
+        public ObjectId OrsChangeApplicationEntity { get; } = ObjectId.GenerateNewId();
+        public List<ObjectId> OrsChangeApplicationVersions { get; } = [ObjectId.GenerateNewId(), ObjectId.GenerateNewId()];
         public Dictionary<string, Record> Records { get; } = [];
 
         public sealed record Record(
@@ -698,7 +695,7 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
                 },
                 e => e.Status.ToString()
             );
-            Records["accreditation-applications"] = await SeedAsync<ApplicationEntity>(
+            Records["applications"] = await SeedAsync<ApplicationEntity>(
                 mongo,
                 DomainModelCollections.ApplicationVersions,
                 () => new ApplicationEntity { ReExOrganisationId = "reex-org-a", Details = new AccreditationDetails { Kind = AccreditationKind.New, Year = 2027 } },
@@ -753,8 +750,8 @@ public class OperatorJourneyVersionsEndpointTests : IClassFixture<OperatorJourne
             await mongo
                 .GetCollection<BsonDocument>(DomainModelCollections.ApplicationVersions)
                 .InsertManyAsync(
-                    OtherTypeApplicationVersions.Select((id, i) =>
-                        Stored(OtherTypeApplicationEntity, i + 1, current: i == 1).Set("_id", id).Set("applicationType", "OrsChange")
+                    OrsChangeApplicationVersions.Select((id, i) =>
+                        Stored(OrsChangeApplicationEntity, i + 1, current: i == 1).Set("_id", id).Set("applicationType", "OrsChange")
                     )
                 );
 

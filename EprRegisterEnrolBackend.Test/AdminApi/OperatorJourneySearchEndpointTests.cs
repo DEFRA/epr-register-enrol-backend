@@ -92,15 +92,15 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Page(path)).GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString()!).ToList();
 
     public static TheoryData<string> Paths =>
-        ["accreditations", "accreditation-applications", "registrations", "organisations", "overseas-sites"];
+        ["accreditations", "applications", "registrations", "organisations", "overseas-sites"];
 
     // ---- AC01, AC09, AC11: every current record, newest first, a page at a time ----
 
     [Theory]
     [InlineData("accreditations", 2)]
-    [InlineData("accreditation-applications", 2)]
-    [InlineData("registrations", 2)]
-    [InlineData("organisations", 3)]
+    [InlineData("applications", 6)]
+    [InlineData("registrations", 3)]
+    [InlineData("organisations", 4)]
     [InlineData("overseas-sites", 2)]
     public async Task WithNoSearchOrFilters_EveryCurrentRecordIsListed_WithTheDefaults(string type, int current)
     {
@@ -119,13 +119,221 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Ids($"{Base}/accreditations?q=A26OLD")).Should().BeEmpty();
         (await Ids($"{Base}/accreditations?status=Cancelled")).Should().BeEmpty();
         (await Ids($"{Base}/overseas-sites?country=France")).Should().BeEmpty();
-        (await Ids($"{Base}/accreditation-applications?status=Withdrawn")).Should().BeEmpty();
+        (await Ids($"{Base}/applications?status=Withdrawn")).Should().BeEmpty();
     }
 
+    // ---- RA-824 AC01: applications of every type, narrowed to the types asked for ----
+
     [Fact]
-    public async Task OtherApplicationTypes_AreNotAccreditationApplications()
+    public async Task WithNoApplicationType_EveryApplicationType_IsListed()
     {
-        (await Ids($"{Base}/accreditation-applications")).Should().NotContain(_world.OrsChangeApplicationId.ToString());
+        var items = (await Page($"{Base}/applications")).GetProperty("items").EnumerateArray().ToList();
+
+        items.Select(i => i.GetProperty("applicationType").GetString())
+            .Should().BeEquivalentTo(["AnnualCharge", "NewRegistration", "TonnageChange", "OrsChange", "Accreditation", "Accreditation"]);
+    }
+
+    [Theory]
+    [InlineData("applicationType=Accreditation", "DraftApplicationB,ApplicationA")]
+    [InlineData("applicationType=OrsChange", "OrsChangeApplication")]
+    [InlineData("applicationType=TonnageChange", "TonnageChangeApplication")]
+    [InlineData("applicationType=NewRegistration", "NewRegistrationApplication")]
+    [InlineData("applicationType=AnnualCharge", "AnnualChargeApplication")]
+    [InlineData("applicationType=OrsChange&applicationType=AnnualCharge", "AnnualChargeApplication,OrsChangeApplication")]
+    [InlineData("applicationType=Accreditation&applicationType=NewRegistration", "NewRegistrationApplication,DraftApplicationB,ApplicationA")]
+    [InlineData("applicationType=TonnageChange&applicationType=TonnageChange", "TonnageChangeApplication")]
+    [InlineData(
+        "applicationType=Accreditation&applicationType=OrsChange&applicationType=TonnageChange&applicationType=NewRegistration&applicationType=AnnualCharge",
+        "AnnualChargeApplication,NewRegistrationApplication,TonnageChangeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA"
+    )]
+    public async Task ApplicationTypes_ListTheApplicationsOfAnyOfThoseTypes_NewestFirst(string query, string expected)
+    {
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
+    }
+
+    // RA-755's exact links back match an application of any type.
+    [Fact]
+    public async Task TheLinkFilters_MatchApplicationsOfEveryType()
+    {
+        (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}"))
+            .Should().Equal(_world.IdsOf("AnnualChargeApplication,OrsChangeApplication,ApplicationA"));
+        (await Ids($"{Base}/applications?registrationId={_world.RegistrationB}"))
+            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
+        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-b"))
+            .Should().Equal(_world.IdsOf("TonnageChangeApplication,DraftApplicationB"));
+        (await Ids($"{Base}/applications?reExOrganisationId=reex-org-d"))
+            .Should().Equal(_world.IdsOf("NewRegistrationApplication"));
+        (await Ids($"{Base}/applications?caseManagementWorkItemId={World.TonnageChangeWorkItem}"))
+            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
+        (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}&applicationType=OrsChange"))
+            .Should().Equal(_world.IdsOf("OrsChangeApplication"));
+    }
+
+    // RA-824 AC03: material and nation are the linked registration's, so
+    // each filter takes NotKnown, which finds the applications it cannot otherwise match instead of dropping them: those
+    // with no registration yet (in the world: a draft accreditation application, whose registration is not migrated)
+    // and, for nation, one whose registration holds none, seeded here.
+    private async Task<string> SeedApplicationWhoseRegistrationHoldsNoNationAsync()
+    {
+        var application = ObjectId.GenerateNewId();
+        var registration = ObjectId.GenerateNewId();
+        await Mongo
+            .GetCollection<RegistrationEntity>(DomainModelCollections.RegistrationVersions)
+            .InsertOneAsync(
+                World.Registration(registration, _world.OrganisationA, "R25ER5001120020PA", RegistrationStatus.Created, MaterialType.Paper, null, T0.AddHours(13), current: true, version: 1),
+                cancellationToken: Ct
+            );
+        await Mongo
+            .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
+            .InsertOneAsync(
+                World.Typed(application, registration, "reex-org-a", "AP27AC500112NNPA", ApplicationStatus.Submitted, T0.AddHours(13), new AnnualChargeDetails { ChargeYear = 2027 }),
+                cancellationToken: Ct
+            );
+        return application.ToString();
+    }
+
+    [Theory]
+    // Alone: the applications with no registration, and for nation also the one whose registration holds none.
+    [InlineData("material=NotKnown", "DraftApplicationB")]
+    [InlineData("nation=NotKnown", "NoNation,DraftApplicationB")]
+    [InlineData("material=NotKnown&material=NotKnown", "DraftApplicationB")]
+    // With real values: either (RA-753 AC07).
+    [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
+    [InlineData("nation=Scotland&nation=NotKnown", "NoNation,TonnageChangeApplication,DraftApplicationB")]
+    // Both filters: both must hold, as for any two filters.
+    [InlineData("material=NotKnown&nation=NotKnown", "DraftApplicationB")]
+    [InlineData("material=Paper&nation=NotKnown", "NoNation")]
+    // Real values alone still match only through a registration that holds one.
+    [InlineData("material=Paper", "NoNation")]
+    [InlineData("nation=England", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    // A new registration's registration holds its material and nation from the start, so real values find it.
+    [InlineData("material=Wood&nation=NorthernIreland", "NewRegistrationApplication")]
+    public async Task NotKnown_FindsTheApplicationsMaterialOrNationCannotOtherwiseMatch(string query, string expected)
+    {
+        var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
+        var ids = expected
+            .Split(',')
+            .Select(name => name == "NoNation" ? noNation : _world.IdsOf(name).Single())
+            .ToList();
+
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(ids);
+    }
+
+    // Every material or nation leaves them out: only NotKnown finds them, and a search without either still does.
+    [Fact]
+    public async Task EveryRealMaterialOrNation_LeavesOutTheApplicationsWithNone_AndNoFilterFindsThem()
+    {
+        var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
+        var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
+        var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
+        var unlinked = _world.IdsOf("DraftApplicationB");
+
+        (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
+        (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked).And.NotContain(noNation);
+        (await Ids($"{Base}/applications")).Should().Contain(unlinked).And.Contain(noNation);
+    }
+
+    // An application naming a registration with no current version is broken stored data. NotKnown takes it rather
+    // than leave it out, so the search fails loudly, as any search that reaches it does.
+    [Theory]
+    [InlineData("material=NotKnown")]
+    [InlineData("nation=NotKnown")]
+    public async Task NotKnown_TakesAnApplicationNamingNoCurrentRegistration_SoItsBrokenLinkFailsLoudly(string query)
+    {
+        await Mongo
+            .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
+            .InsertOneAsync(
+                World.Application(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), "reex-org-a", "AP27EA500112UMPL", ApplicationStatus.Submitted, 2027, null, T0.AddHours(14), current: true, version: 1),
+                cancellationToken: Ct
+            );
+
+        await AssertProblem(await Get($"{Base}/applications?{query}"), HttpStatusCode.InternalServerError, "invalid_stored_record");
+    }
+
+    // A details type the row does not know fails loudly rather than show a row that guesses.
+    [Fact]
+    public void AnApplicationWithDetailsOfAnUnknownType_CannotBeShownAsARow()
+    {
+        var application = new ApplicationEntity { ReExOrganisationId = "reex-org-a", Details = new UnknownDetails() };
+
+        var act = () => ApplicationRecordType.AccreditationNumberAndYear(application);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*UnknownDetails*");
+    }
+
+    private sealed class UnknownDetails : ApplicationDetails
+    {
+        public override ApplicationType ApplicationType => ApplicationType.Accreditation;
+
+        public override string? ExclusivityKey(ApplicationEntity application) => null;
+
+        public override bool ReleasesExclusivityKeyOnApproval() => false;
+    }
+
+    [Theory]
+    [InlineData("applicationType=Accreditation&year=2027", "ApplicationA")]
+    [InlineData("applicationType=Accreditation&year=2026&year=2027", "DraftApplicationB,ApplicationA")]
+    [InlineData("applicationType=Accreditation&applicationType=Accreditation&year=2026", "DraftApplicationB")]
+    public async Task Year_FiltersAccreditationApplications_WhenAccreditationIsTheOnlyType(string query, string expected)
+    {
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
+    }
+
+    // RA-824 AC03: the accreditation year is an accreditation application's own. With any other type, or with none
+    // (every type), it would silently drop those records, so the search is refused instead.
+    [Theory]
+    [InlineData("year=2027")]
+    [InlineData("year=2027&applicationType=OrsChange")]
+    [InlineData("year=2027&applicationType=AnnualCharge")]
+    [InlineData("year=2027&applicationType=Accreditation&applicationType=TonnageChange")]
+    [InlineData("applicationType=NewRegistration&year=2026&q=500112")]
+    public async Task Year_WithAnyTypeButAccreditation_OrWithNone_Is400_AndLoggedAtWarning(string query)
+    {
+        var logs = new CapturingLoggerFactory();
+        using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
+        );
+        using var client = factory.CreateClient();
+
+        var response = await client.SendAsync(
+            ServiceClientSigner.Request(HttpMethod.Get, $"{Base}/applications?{query}", AdminClientId, AdminSecret),
+            Ct
+        );
+
+        var detail = await ProblemDetail(response, "year_needs_accreditation_only");
+        detail.Should().Be(
+            "year is the accreditation year, which only accreditation applications have. Send it with applicationType=Accreditation and no other applicationType, or leave year out."
+        );
+        var warning = logs.Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.StartsWith("Admin Operator journey search ("))
+            .Subject;
+        warning.Properties["Code"].Should().Be("year_needs_accreditation_only");
+        warning.Properties["RecordTypePath"].Should().Be("applications");
+        logs.Entries.Should().NotContain(e => e.LogLevel >= LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData("applicationType=accreditation")]
+    [InlineData("applicationType=Reapply")]
+    [InlineData("applicationType=0")]
+    [InlineData("applicationType=")]
+    [InlineData("applicationType=ORS%20change")]
+    [InlineData("applicationType=Accreditation&applicationType=Legacy")]
+    public async Task AnUnknownApplicationType_Is400_WithTheTypesItTakes(string query)
+    {
+        var detail = await ProblemDetail(await Get($"{Base}/applications?{query}"), "invalid_application_type");
+
+        detail.Should().Be("applicationType must each be one of Accreditation, OrsChange, TonnageChange, NewRegistration, AnnualCharge.");
+    }
+
+    // A 400 problem with this code, and its detail.
+    private static async Task<string?> ProblemDetail(HttpResponseMessage response, string code)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+        body.GetProperty("code").GetString().Should().Be(code);
+        return body.GetProperty("detail").GetString();
     }
 
     [Theory]
@@ -145,12 +353,12 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var all = await Ids($"{Base}/organisations");
 
         var second = await Page($"{Base}/organisations?limit=1&pageNumber=2");
-        second.GetProperty("totalItems").GetInt32().Should().Be(3);
+        second.GetProperty("totalItems").GetInt32().Should().Be(4);
         second.GetProperty("limit").GetInt32().Should().Be(1);
         second.GetProperty("items")[0].GetProperty("id").GetString().Should().Be(all[1]);
 
         var past = await Page($"{Base}/organisations?limit=100&pageNumber=2");
-        past.GetProperty("totalItems").GetInt32().Should().Be(3);
+        past.GetProperty("totalItems").GetInt32().Should().Be(4);
         past.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
@@ -177,9 +385,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task AnApplicationRow_HasItsReferenceStatusYearRegistrationAndOrganisation()
     {
-        var items = (await Page($"{Base}/accreditation-applications")).GetProperty("items");
+        var items = (await Page($"{Base}/applications")).GetProperty("items");
         var submitted = items.EnumerateArray().Single(i => i.GetProperty("id").GetString() == _world.ApplicationA.ToString());
 
+        submitted.GetProperty("applicationType").GetString().Should().Be("Accreditation");
         submitted.GetProperty("applicationReference").GetString().Should().Be("AP27EA500112ABPL");
         submitted.GetProperty("accreditationNumber").GetString().Should().Be("A27ER5001120018PL");
         submitted.GetProperty("status").GetString().Should().Be("Submitted");
@@ -196,6 +405,52 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         draft.GetProperty("material").ValueKind.Should().Be(JsonValueKind.Null);
         draft.GetProperty("nation").ValueKind.Should().Be(JsonValueKind.Null);
         AssertOrganisation(draft, _world.OrganisationB, "Delta Green Recycling", 500390);
+    }
+
+    // RA-824 AC05: every type's row has its type, reference, status, organisation and last changed date. The reserved
+    // accreditation number and the accreditation year are an accreditation application's own: null for the others.
+    [Theory]
+    [InlineData("OrsChangeApplication", "OrsChange", "AP27OC500112ABPL", "Submitted", "RegistrationA", 9)]
+    [InlineData("TonnageChangeApplication", "TonnageChange", "AP27TC500390ABGL", "Queried", "RegistrationB", 10)]
+    [InlineData("NewRegistrationApplication", "NewRegistration", null, "Saved", "RegistrationC", 11)]
+    [InlineData("AnnualChargeApplication", "AnnualCharge", "AP27AC500112ABPL", "Approved", "RegistrationA", 12)]
+    public async Task AnApplicationRowOfAnotherType_HasItsTypeReferenceStatusOrganisationAndLastChange_AndNoAccreditationNumberOrYear(
+        string application,
+        string type,
+        string? reference,
+        string status,
+        string? registration,
+        int changedHoursAfterT0
+    )
+    {
+        var item = (await Page($"{Base}/applications")).GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("id").GetString() == _world.IdsOf(application)[0]);
+
+        item.GetProperty("applicationType").GetString().Should().Be(type);
+        if (reference is null)
+            item.GetProperty("applicationReference").ValueKind.Should().Be(JsonValueKind.Null);
+        else
+            item.GetProperty("applicationReference").GetString().Should().Be(reference);
+        item.GetProperty("status").GetString().Should().Be(status);
+        item.GetProperty("accreditationNumber").ValueKind.Should().Be(JsonValueKind.Null);
+        item.GetProperty("year").ValueKind.Should().Be(JsonValueKind.Null);
+        item.GetProperty("updatedAt").GetDateTime().Should().Be(T0.AddHours(changedHoursAfterT0));
+        if (registration is null)
+            item.GetProperty("registrationId").ValueKind.Should().Be(JsonValueKind.Null);
+        else
+            item.GetProperty("registrationId").GetString().Should().Be(_world.IdsOf(registration)[0]);
+        switch (type)
+        {
+            case "TonnageChange":
+                AssertOrganisation(item, _world.OrganisationB, "Delta Green Recycling", 500390);
+                break;
+            case "NewRegistration":
+                AssertOrganisation(item, _world.OrganisationD, "Northgate Timber Ltd", 500777);
+                break;
+            default:
+                AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+                break;
+        }
     }
 
     [Fact]
@@ -264,10 +519,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations", "A27ER5001120018PL")]
     [InlineData("accreditations", "R25ER5001120018PL")]
     [InlineData("accreditations", "500112")]
-    [InlineData("accreditation-applications", "AP27EA500112ABPL")]
-    [InlineData("accreditation-applications", "A27ER5001120018PL")]
-    [InlineData("accreditation-applications", "R25ER5001120018PL")]
-    [InlineData("accreditation-applications", "500112")]
+    [InlineData("applications?applicationType=Accreditation&", "AP27EA500112ABPL")]
+    [InlineData("applications?applicationType=Accreditation&", "A27ER5001120018PL")]
+    [InlineData("applications?applicationType=Accreditation&", "R25ER5001120018PL")]
+    [InlineData("applications?applicationType=Accreditation&", "500112")]
     [InlineData("registrations", "R25ER5001120018PL")]
     [InlineData("registrations", "500112")]
     [InlineData("organisations", "500112")]
@@ -276,17 +531,39 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("overseas-sites", "500112")]
     public async Task AKnownReferenceOrNumber_FindsOnlyItsRecords(string type, string q)
     {
-        var body = await Page($"{Base}/{type}?q={q}");
+        var body = await Page($"{Base}/{type}{(type.EndsWith('&') ? "" : "?")}q={q}");
 
         body.GetProperty("totalItems").GetInt32().Should().Be(1);
         body.GetProperty("items")[0].GetProperty("organisation").GetProperty("number").GetInt32().Should().Be(500112);
+    }
+
+    // RA-824 AC04: an AP reference, registration number or organisation number finds the matching applications of
+    // every type selected (no type is every type), newest first.
+    [Theory]
+    [InlineData("q=AP27EA500112ABPL", "ApplicationA")]
+    [InlineData("q=AP27AC500112ABPL", "AnnualChargeApplication")]
+    [InlineData("q=AP27TC500390ABGL", "TonnageChangeApplication")]
+    [InlineData("q=A27ER5001120018PL", "ApplicationA")]
+    [InlineData("q=R25ER5001120018PL", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    [InlineData("q=R25SR5003900021GL", "TonnageChangeApplication")]
+    [InlineData("q=500112", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    [InlineData("q=500390", "TonnageChangeApplication,DraftApplicationB")]
+    [InlineData("q=500112&applicationType=OrsChange&applicationType=AnnualCharge", "AnnualChargeApplication,OrsChangeApplication")]
+    [InlineData("q=500112&applicationType=Accreditation", "ApplicationA")]
+    [InlineData("q=500390&applicationType=OrsChange", "")]
+    [InlineData("q=R25ER5001120018PL&searchFields=registrationNumber&applicationType=AnnualCharge", "AnnualChargeApplication")]
+    [InlineData("q=AP27OC500112ABPL&searchFields=applicationReference", "OrsChangeApplication")]
+    [InlineData("q=500112&searchFields=organisationNumber&applicationType=OrsChange", "OrsChangeApplication")]
+    public async Task AReferenceOrNumber_FindsTheMatchingApplicationsOfEverySelectedType(string query, string expected)
+    {
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
     }
 
     [Fact]
     public async Task AKnownId_FindsThatRecord_InAnyCase()
     {
         (await Ids($"{Base}/accreditations?q={_world.AccreditationA}")).Should().Equal(_world.AccreditationA.ToString());
-        (await Ids($"{Base}/accreditation-applications?q={_world.ApplicationA.ToString().ToUpperInvariant()}"))
+        (await Ids($"{Base}/applications?q={_world.ApplicationA.ToString().ToUpperInvariant()}"))
             .Should().Equal(_world.ApplicationA.ToString());
         (await Ids($"{Base}/registrations?q={_world.RegistrationB}")).Should().Equal(_world.RegistrationB.ToString());
         (await Ids($"{Base}/organisations?q={_world.OrganisationC}")).Should().Equal(_world.OrganisationC.ToString());
@@ -297,7 +574,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations", "27ER50011")]
     [InlineData("accreditations", "0011")]
     [InlineData("registrations", "25ER500")]
-    [InlineData("accreditation-applications", "27ea5001")]
+    [InlineData("applications", "27ea5001")]
     [InlineData("organisations", "0011")]
     [InlineData("overseas-sites", "ER5001120")]
     public async Task PartOfANumber_FindsEveryRecordWhoseNumberContainsIt(string type, string q)
@@ -310,7 +587,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     [Theory]
     [InlineData("accreditations", 1)]
-    [InlineData("accreditation-applications", 1)]
+    [InlineData("applications", 2)]
     [InlineData("registrations", 1)]
     [InlineData("organisations", 1)]
     [InlineData("overseas-sites", 1)]
@@ -369,7 +646,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("?q=%20%20")]
     public async Task AnEmptyQ_IsTheSameAsNone(string query)
     {
-        (await Page($"{Base}/organisations{query}")).GetProperty("totalItems").GetInt32().Should().Be(3);
+        (await Page($"{Base}/organisations{query}")).GetProperty("totalItems").GetInt32().Should().Be(4);
     }
 
     // ---- AC07, AC08: filters ----
@@ -381,20 +658,24 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations?year=2026&year=2027", 2)]
     [InlineData("accreditations?tonnageBand=over_10000", 1)]
     [InlineData("accreditations?tonnageBand=up_to_500", 0)]
-    [InlineData("accreditation-applications?status=Submitted&status=Saved", 2)]
-    [InlineData("accreditation-applications?year=2027", 1)]
-    [InlineData("accreditation-applications?material=Plastic", 1)]
-    [InlineData("accreditation-applications?material=Glass", 0)]
-    [InlineData("accreditation-applications?nation=England&nation=Scotland", 1)]
-    [InlineData("registrations?status=Created", 1)]
+    [InlineData("applications?status=Submitted&status=Saved", 4)]
+    [InlineData("applications?status=Submitted&status=Saved&applicationType=Accreditation", 2)]
+    [InlineData("applications?status=Approved", 1)]
+    [InlineData("applications?applicationType=Accreditation&year=2027", 1)]
+    [InlineData("applications?material=Plastic", 3)]
+    [InlineData("applications?material=Glass", 1)]
+    [InlineData("applications?material=Glass&applicationType=Accreditation", 0)]
+    [InlineData("applications?nation=England&nation=Scotland", 4)]
+    [InlineData("applications?nation=Scotland&applicationType=TonnageChange", 1)]
+    [InlineData("registrations?status=Created", 2)]
     [InlineData("registrations?material=Glass&material=Plastic", 2)]
     [InlineData("registrations?nation=Scotland", 1)]
     [InlineData("registrations?nation=Wales", 0)]
     [InlineData("organisations?nation=Scotland", 1)]
     [InlineData("organisations?nation=England&nation=Scotland", 2)]
-    [InlineData("organisations?hasRegistration=true", 2)]
+    [InlineData("organisations?hasRegistration=true", 3)]
     [InlineData("organisations?hasRegistration=false", 1)]
-    [InlineData("organisations?hasRegistration=true&hasRegistration=false", 3)]
+    [InlineData("organisations?hasRegistration=true&hasRegistration=false", 4)]
     [InlineData("overseas-sites?status=Proposed", 1)]
     [InlineData("overseas-sites?country=Germany&country=Netherlands", 2)]
     [InlineData("overseas-sites?country=germany", 0)]
@@ -428,15 +709,22 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations?status=0", "invalid_status")]
     [InlineData("accreditations?status=", "invalid_status")]
     [InlineData("accreditations?status=Submitted", "invalid_status")]
-    [InlineData("accreditation-applications?status=Suspended", "invalid_status")]
+    [InlineData("applications?status=Suspended", "invalid_status")]
     [InlineData("registrations?status=Active", "invalid_status")]
     [InlineData("overseas-sites?status=Approved", "invalid_status")]
     [InlineData("accreditations?year=1999", "invalid_year")]
     [InlineData("accreditations?year=2027.5", "invalid_year")]
-    [InlineData("accreditation-applications?year=", "invalid_year")]
+    [InlineData("applications?year=", "invalid_year")]
     [InlineData("accreditations?tonnageBand=UpTo500", "invalid_tonnage_band")]
     [InlineData("registrations?material=plastic", "invalid_material")]
-    [InlineData("accreditation-applications?nation=Ireland", "invalid_nation")]
+    [InlineData("applications?nation=Ireland", "invalid_nation")]
+    [InlineData("applications?material=notknown", "invalid_material")]
+    [InlineData("registrations?material=NotKnown", "invalid_material")]
+    [InlineData("registrations?nation=NotKnown", "invalid_nation")]
+    [InlineData("organisations?nation=NotKnown", "invalid_nation")]
+    [InlineData("applications?applicationType=Reapply", "invalid_application_type")]
+    [InlineData("applications?year=2027", "year_needs_accreditation_only")]
+    [InlineData("accreditations?applicationType=Accreditation", "unknown_parameter")]
     [InlineData("organisations?hasRegistration=yes", "invalid_has_registration")]
     [InlineData("organisations?hasRegistration=", "invalid_has_registration")]
     [InlineData("overseas-sites?country=", "invalid_country")]
@@ -462,7 +750,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         var all = await Ids($"{Base}/registrations");
 
-        (await Ids($"{Base}/registrations?searchFields=registrationNumber")).Should().Equal(all).And.HaveCount(2);
+        (await Ids($"{Base}/registrations?searchFields=registrationNumber")).Should().Equal(all).And.HaveCount(3);
         await AssertProblem(
             await Get($"{Base}/registrations?searchFields=siteName"),
             HttpStatusCode.BadRequest,
@@ -488,7 +776,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
         var body = await Page(path);
         body.GetProperty("pageNumber").GetInt32().Should().Be(int.MaxValue);
-        body.GetProperty("totalItems").GetInt32().Should().Be(2);
+        body.GetProperty("totalItems").GetInt32().Should().Be(3);
         body.GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
@@ -565,7 +853,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             .DeleteOneAsync(o => o.Id == _world.OrganisationB, Ct);
 
         await AssertProblem(
-            await Get($"{Base}/accreditation-applications"),
+            await Get($"{Base}/applications"),
             HttpStatusCode.InternalServerError,
             "invalid_stored_record"
         );
@@ -731,13 +1019,25 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         public ObjectId OrganisationA { get; } = ObjectId.GenerateNewId();
         public ObjectId OrganisationB { get; } = ObjectId.GenerateNewId();
         public ObjectId OrganisationC { get; } = ObjectId.GenerateNewId();
+        public ObjectId OrganisationD { get; } = ObjectId.GenerateNewId();
         public ObjectId RegistrationA { get; } = ObjectId.GenerateNewId();
         public ObjectId RegistrationB { get; } = ObjectId.GenerateNewId();
+        public ObjectId RegistrationC { get; } = ObjectId.GenerateNewId();
         public ObjectId AccreditationA { get; } = ObjectId.GenerateNewId();
         public ObjectId AccreditationB { get; } = ObjectId.GenerateNewId();
         public ObjectId ApplicationA { get; } = ObjectId.GenerateNewId();
         public ObjectId DraftApplicationB { get; } = ObjectId.GenerateNewId();
-        public ObjectId OrsChangeApplicationId { get; } = ObjectId.GenerateNewId();
+        public ObjectId OrsChangeApplication { get; } = ObjectId.GenerateNewId();
+        public ObjectId TonnageChangeApplication { get; } = ObjectId.GenerateNewId();
+        public ObjectId NewRegistrationApplication { get; } = ObjectId.GenerateNewId();
+        public ObjectId AnnualChargeApplication { get; } = ObjectId.GenerateNewId();
+        public static readonly Guid TonnageChangeWorkItem = Guid.Parse("3f2504e0-4f89-41d3-9a0c-0305e82c3301");
+
+        /// <summary>The ids of the comma-separated members named, in that order, as the rows give them.</summary>
+        public IReadOnlyList<string> IdsOf(string names) =>
+            names.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(name => ((ObjectId)typeof(World).GetProperty(name)!.GetValue(this)!).ToString())
+                .ToList();
         public ObjectId SiteA { get; } = ObjectId.GenerateNewId();
         public ObjectId SiteB { get; } = ObjectId.GenerateNewId();
 
@@ -775,6 +1075,15 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                         Name = "Empty Holdings (UK) Ltd.",
                         UpdatedAt = T0.AddMinutes(3),
                     },
+                    // Applying for its first registration.
+                    new OrganisationEntity
+                    {
+                        Id = OrganisationD,
+                        ReExOrganisationId = "reex-org-d",
+                        OrganisationNumber = 500777,
+                        Name = "Northgate Timber Ltd",
+                        UpdatedAt = T0.AddMinutes(4),
+                    },
                 ]);
 
             await mongo
@@ -784,6 +1093,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Registration(RegistrationA, OrganisationA, "R24OLD5001120018PL", RegistrationStatus.Created, MaterialType.Plastic, Nation.England, T0, current: false, version: 1),
                     Registration(RegistrationA, OrganisationA, "R25ER5001120018PL", RegistrationStatus.Approved, MaterialType.Plastic, Nation.England, T0.AddHours(1), current: true, version: 2),
                     Registration(RegistrationB, OrganisationB, "R25SR5003900021GL", RegistrationStatus.Created, MaterialType.Glass, Nation.Scotland, T0.AddHours(2), current: true, version: 1),
+                    // A new registration's, created when its journey starts: no number until it is approved.
+                    Registration(RegistrationC, OrganisationD, null, RegistrationStatus.Created, MaterialType.Wood, Nation.NorthernIreland, T0.AddMinutes(150), current: true, version: 1),
                 ]);
 
             await mongo
@@ -804,21 +1115,26 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Application(DraftApplicationB, null, "reex-org-b", null, ApplicationStatus.Saved, 2026, null, T0.AddHours(6), current: true, version: 1),
                 ]);
 
-            // Another application type in the same collection, stored as raw as it would be.
+            // RA-824: an application of each other type, in the same collection.
             await mongo
-                .GetCollection<BsonDocument>(DomainModelCollections.ApplicationVersions)
-                .InsertOneAsync(
-                    new BsonDocument
-                    {
-                        { "entityId", OrsChangeApplicationId },
-                        { "version", 1L },
-                        { "isCurrent", true },
-                        { "validFrom", T0.AddHours(9) },
-                        { "applicationType", "OrsChange" },
-                        { "reExOrganisationId", "reex-org-a" },
-                        { "status", "Submitted" },
-                    }
-                );
+                .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
+                .InsertManyAsync(
+                [
+                    Typed(OrsChangeApplication, RegistrationA, "reex-org-a", "AP27OC500112ABPL", ApplicationStatus.Submitted, T0.AddHours(9),
+                        new OrsChangeDetails
+                        {
+                            TargetAccreditationId = AccreditationA,
+                            OverseasSiteId = SiteA,
+                            ChangeKinds = [OrsChangeKind.AddRegisteredSite],
+                            Site = new ApplicationOverseasSiteEntry { SiteId = 1, OverseasSiteId = SiteA },
+                        }),
+                    Typed(TonnageChangeApplication, RegistrationB, "reex-org-b", "AP27TC500390ABGL", ApplicationStatus.Queried, T0.AddHours(10),
+                        new TonnageChangeDetails { TargetAccreditationId = AccreditationB, FromBand = TonnageBand.Over10000, ToBand = TonnageBand.UpTo5000 },
+                        TonnageChangeWorkItem),
+                    Typed(NewRegistrationApplication, RegistrationC, "reex-org-d", null, ApplicationStatus.Saved, T0.AddHours(11), new NewRegistrationDetails()),
+                    Typed(AnnualChargeApplication, RegistrationA, "reex-org-a", "AP27AC500112ABPL", ApplicationStatus.Approved, T0.AddHours(12),
+                        new AnnualChargeDetails { ChargeYear = 2027 }),
+                ]);
 
             await mongo
                 .GetCollection<OverseasSiteEntity>(DomainModelCollections.OverseasSiteVersions)
@@ -830,9 +1146,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 ]);
         }
 
-        private static RegistrationEntity Registration(
-            ObjectId entityId, ObjectId organisationId, string number, RegistrationStatus status,
-            MaterialType material, Nation nation, DateTime validFrom, bool current, long version
+        public static RegistrationEntity Registration(
+            ObjectId entityId, ObjectId organisationId, string? number, RegistrationStatus status,
+            MaterialType material, Nation? nation, DateTime validFrom, bool current, long version
         ) =>
             new()
             {
@@ -866,7 +1182,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 TonnageBand = band,
             };
 
-        private static ApplicationEntity Application(
+        public static ApplicationEntity Application(
             ObjectId entityId, ObjectId? registrationId, string reExOrganisationId, string? reference,
             ApplicationStatus status, int year, string? reservedNumber, DateTime validFrom, bool current, long version
         ) =>
@@ -887,6 +1203,24 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                     Year = year,
                     ReservedAccreditationNumber = reservedNumber,
                 },
+            };
+
+        public static ApplicationEntity Typed(
+            ObjectId entityId, ObjectId? registrationId, string reExOrganisationId, string? reference,
+            ApplicationStatus status, DateTime validFrom, ApplicationDetails details, Guid? workItemId = null
+        ) =>
+            new()
+            {
+                EntityId = entityId,
+                Version = 1,
+                IsCurrent = true,
+                ValidFrom = validFrom,
+                RegistrationId = registrationId,
+                ReExOrganisationId = reExOrganisationId,
+                ApplicationReference = reference,
+                Status = status,
+                CaseManagementWorkItemId = workItemId,
+                Details = details,
             };
 
         public static OverseasSiteEntity Site(
