@@ -182,17 +182,16 @@ public static class ApplicationProjection
             ),
             InterimSites = interimSites,
             // RA-869: this application's interim sites withdrawn together with its ORS, as legacy holds them in
-            // WithdrawnInterimSiteIds. Per-application: taken from this application's own interim entries — one it
-            // sees as withdrawn (projected RemovedAt set) whose cause here is WithParentOrs — so an ORS shared with
-            // another application is unaffected by that application's withdrawal. Empty while this application's ORS
-            // is accredited.
+            // WithdrawnInterimSiteIds. Taken from this application's own interim entries by their stored withdrawal
+            // cause alone: the cause is WithParentOrs only while this application has the ORS withdrawn and has not
+            // added it back (a re-add rebuilds this application's entries and clears it). It must not also test the
+            // projected RemovedAt, which for an application with no overlay comes from the shared ORS and so would
+            // reflect another application's re-add (RA-869 review). Empty while this application's ORS is accredited.
             WithdrawnInterimSiteIds = entry
-                .InterimSites.Zip(interimSites)
-                .Where(pair =>
-                    pair.Second.RemovedAt is not null
-                    && pair.First.WithdrawalCause is InterimWithdrawalCause.WithParentOrs
+                .InterimSites.Where(interim =>
+                    interim.WithdrawalCause is InterimWithdrawalCause.WithParentOrs
                 )
-                .Select(pair => pair.First.LegacySiteId)
+                .Select(interim => interim.LegacySiteId)
                 .ToList(),
         };
         InterimSiteSync.SyncMirror(site);

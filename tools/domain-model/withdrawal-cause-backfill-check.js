@@ -1,54 +1,29 @@
-// RA-869: read-only check that every withdrawn interim site in the model records why it was withdrawn
-// (withdrawalCause), which a re-add of its ORS needs once the legacy document is gone (phase 5).
+// RA-869: read-only check for the population the withdrawal-cause backfill must classify in the domain model.
 //   mongosh "<connection string>/<database>" --file withdrawal-cause-backfill-check.js
 //
-// Documents migrated before RA-869 have no withdrawalCause on their interim sites, so a withdrawn interim site reads
-// as "None" (the default). A re-add of such an ORS after phase 5 could not tell the interim sites the ORS's own
-// withdrawal took from ones an in-year update withdrew, and the reconciler now reports the difference. Before phase 5,
-// A must be 0. The migration sets the cause only on entries it builds fresh, so dropping the migrated model data and
-// re-running the migration from scratch fixes these; an in-place re-run does not reclassify entries already in the model.
+// The per-application withdrawal cause is set from the legacy application: an interim site in an ORS's
+// overseasSites.sites[].withdrawnInterimSiteIds was withdrawn together with that ORS (WithParentOrs). Re-running the
+// migration does NOT set it on existing records — ApplicationGroupMigrator skips applications already in the model —
+// so WithdrawalCauseBackfill writes a new application version for each legacy application below. Count A is the
+// population it addresses; after it has run, reconciliation of those applications reports no
+// overseasSites.sites[].withdrawnInterimSiteIds difference (the authoritative completion signal).
 //
 // find/countDocuments only, no aggregate, so it is safe to run against production.
 
-const current = { isCurrent: true };
-const ors = db.getCollection("overseasSiteVersions");
+const legacy = db.getCollection("accreditationApplications");
 
-// A withdrawn interim site with no cause recorded: either the field is absent (pre-RA-869) or still the "None" default.
-const unclassifiedWithdrawnInterim = {
-    $elemMatch: {
-        status: "Withdrawn",
-        $or: [
-            { withdrawalCause: { $exists: false } },
-            { withdrawalCause: "None" },
-        ],
-    },
+// Legacy applications where some ORS recorded interim sites taken by its own withdrawal: the model must carry the
+// WithParentOrs grouping for these, and only these need the backfill.
+const withOrsWithdrawal = {
+    _id: { $type: "objectId" },
+    "overseasSites.sites.withdrawnInterimSiteIds.0": { $exists: true },
 };
 
-// A. current ORS versions with a withdrawn interim site that has no withdrawal cause (expected: 0 before phase 5).
 print(
-    "A. current ORS versions with an unclassified withdrawn interim site (expected: 0 before phase 5)",
+    "A. legacy applications whose ORS withdrawal took interim sites (the backfill's population)",
 );
-print(
-    ors.countDocuments({
-        ...current,
-        interimSites: unclassifiedWithdrawnInterim,
-    }),
-);
+print(legacy.countDocuments(withOrsWithdrawal));
 
-// A sample of their orsId/registrationId so a from-scratch re-migration (or a backfill) can target them. Projection only.
+// A sample of their ids so the backfill, or a targeted reconciliation, can be checked against them. Projection only.
 print("   sample (up to 10):");
-printjson(
-    ors
-        .find(
-            { ...current, interimSites: unclassifiedWithdrawnInterim },
-            { _id: 0, orsId: 1, registrationId: 1 },
-        )
-        .limit(10)
-        .toArray(),
-);
-
-// B. sanity: how many current ORS versions hold any withdrawn interim site at all, classified or not.
-print(
-    "B. current ORS versions with any withdrawn interim site (context for A)",
-);
-print(ors.countDocuments({ ...current, "interimSites.status": "Withdrawn" }));
+printjson(legacy.find(withOrsWithdrawal, { _id: 1 }).limit(10).toArray());

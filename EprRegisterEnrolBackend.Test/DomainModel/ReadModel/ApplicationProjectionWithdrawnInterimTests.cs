@@ -35,6 +35,25 @@ public class ApplicationProjectionWithdrawnInterimTests
         Assert.Empty(SiteOf(sharing).WithdrawnInterimSiteIds);
     }
 
+    // RA-869 review (item 4): the list must rely on the per-application cause alone, not on the projected RemovedAt.
+    // If A and B share an ORS, both withdraw it and B adds it back, the shared ORS interim is active again, so A — with
+    // no overlay — projects RemovedAt as null; but A has not added it back, so A must still list it.
+    [Fact]
+    public void WithdrawnInterimSiteIds_RelyOnTheCause_NotTheProjectedRemovedAt()
+    {
+        var registrationId = ObjectId.GenerateNewId();
+        var ors = DomainModelBuilders.OverseasSite(registrationId, "001", "001");
+        ors.EntityId = ObjectId.GenerateNewId();
+        // The shared ORS interim is active (another application added the ORS back): no RemovedAt.
+        Assert.Equal(InterimSiteStatus.Active, ors.InterimSites[0].Status);
+        Assert.Null(ors.InterimSites[0].RemovedAt);
+
+        var stillWithdrawn = Project(registrationId, ors, legacySiteId: 11, InterimWithdrawalCause.WithParentOrs);
+
+        Assert.Null(SiteOf(stillWithdrawn).InterimSites[0].RemovedAt);
+        Assert.Equal([11], SiteOf(stillWithdrawn).WithdrawnInterimSiteIds);
+    }
+
     private static OverseasSiteModel SiteOf(AccreditationApplicationModel application) =>
         application.OverseasSites!.Sites.Single(s => s.OrsId == "001");
 
