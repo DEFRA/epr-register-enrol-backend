@@ -177,6 +177,9 @@ public static class DomainModelServiceCollectionExtensions
         // RA-869: backfill the per-application interim-site withdrawal cause from legacy documents
         services.AddSingleton<WithdrawalCauseBackfill>();
         services.AddHostedService<WithdrawalCauseBackfillService>();
+        // RA-870: backfill organisation numbers from legacy applications
+        services.AddSingleton<OrganisationNumberBackfill>();
+        services.AddHostedService<OrganisationNumberBackfillService>();
     }
 
     // Phase 4: the projection the reads will switch to, and the report comparing it with the legacy documents.
