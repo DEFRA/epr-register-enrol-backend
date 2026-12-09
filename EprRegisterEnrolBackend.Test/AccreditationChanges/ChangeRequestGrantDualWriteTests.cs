@@ -374,6 +374,23 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         return accreditation;
     }
 
+    // RA-869 (phase 5): reads an ORS back through the domain-model projection alone — no legacy document — so a test
+    // can assert the model on its own yields the withdrawn-interim restore set a re-add needs.
+    private async Task<OverseasSiteModel> ProjectedSiteAsync(
+        AccreditationApplicationModel application,
+        string orsId
+    )
+    {
+        var clientFactory = _factory.Services.GetRequiredService<IMongoDbClientFactory>();
+        using var session = await clientFactory.GetClient().StartSessionAsync(cancellationToken: Ct);
+        var projected = await new ApplicationReadModel(Stores).GetAsync(
+            application.Id!.Value,
+            session,
+            Ct
+        );
+        return projected!.OverseasSites!.Sites.Single(s => s.OrsId == orsId);
+    }
+
     // The fields the reconciliation report found differing between legacy and the model, across the applications.
     private async Task<IReadOnlyDictionary<string, long>> ReconciliationDifferencesAsync(int applications = 1)
     {
@@ -1021,6 +1038,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
             Assert.Equal(InterimSiteStatus.Withdrawn, i.Status);
             Assert.Equal(AccreditedFrom, i.RemovedAt);
         });
+        // RA-869: read the ORS back through the model projection alone (no legacy document) — the model yields the
+        // restore set a re-add needs after phase 5: both interim sites the ORS withdrawal took.
+        Assert.Equal([11, 12], (await ProjectedSiteAsync(application, UpdatedOrsId)).WithdrawnInterimSiteIds.Order());
         var modelEntry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
@@ -1291,6 +1311,10 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(SiteApprovalDate.Format(AccreditedFrom), entry.ValidFrom);
         Assert.All(ors.InterimSites, i => Assert.Equal(InterimSiteStatus.Withdrawn, i.Status));
         Assert.Empty(await ReconciliationDifferencesAsync());
+        // RA-869 phase 5: read the ORS back through the model projection alone (no legacy document). It must yield the
+        // two 001/002 the ORS withdrawal took, not 003 an update withdrew on the same date — the restore set a re-add
+        // acts on, held per-application so another year sharing this ORS is unaffected. This is the gap this closes.
+        Assert.Equal([21, 22], (await ProjectedSiteAsync(application, GrantedOrsId)).WithdrawnInterimSiteIds.Order());
 
         var again = await SubmittedItemForSite2Async(application, AccreditationChangeRequest.AddOverseasSiteChangeType);
         Assert.Equal(
@@ -1319,6 +1343,9 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "001").Status);
         Assert.Equal(InterimSiteStatus.Active, ModelInterim(ors, "002").Status);
         Assert.Equal(InterimSiteStatus.Withdrawn, ModelInterim(ors, "003").Status);
+        // RA-869: added again, the projection holds nothing withdrawn-with-the-ORS (001/002 are active again; 003,
+        // withdrawn on its own, is not the ORS withdrawal's to restore).
+        Assert.Empty((await ProjectedSiteAsync(application, GrantedOrsId)).WithdrawnInterimSiteIds);
         entry = (await ApplicationEntityAsync(application))
             .AsAccreditation()
             .ApplicationOverseasSites.Single(e => e.OverseasSiteId == ors.EntityId);
