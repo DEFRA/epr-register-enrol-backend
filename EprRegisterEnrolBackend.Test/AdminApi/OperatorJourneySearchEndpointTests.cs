@@ -169,10 +169,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
             .Should().Equal(_world.IdsOf("OrsChangeApplication"));
     }
 
-    // RA-824 AC03 (Tom Halley's decision of 8 December 2026, following the product owner): material and nation are the
-    // linked registration's, so each filter also includes the applications it cannot check rather than leave them out:
-    // those with no registration yet (in the world: a draft accreditation application, whose registration is not
-    // migrated) and, for nation, one whose registration holds none, seeded here.
+    // RA-824 AC03: material and nation are the linked registration's, so
+    // each filter takes NotKnown, which finds the applications it cannot otherwise match instead of dropping them: those
+    // with no registration yet (in the world: a draft accreditation application, whose registration is not migrated)
+    // and, for nation, one whose registration holds none, seeded here.
     private async Task<string> SeedApplicationWhoseRegistrationHoldsNoNationAsync()
     {
         var application = ObjectId.GenerateNewId();
@@ -193,20 +193,22 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     }
 
     [Theory]
-    // A material: the applications whose registration has it, and the unlinked one. A linked one without it is not.
-    [InlineData("material=Plastic", "AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
-    [InlineData("material=Paper", "NoNation,DraftApplicationB")]
-    [InlineData("material=Glass", "TonnageChangeApplication,DraftApplicationB")]
-    // A nation: those, and the one whose registration holds no nation.
-    [InlineData("nation=England", "NoNation,AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
-    [InlineData("nation=Scotland", "NoNation,TonnageChangeApplication,DraftApplicationB")]
-    [InlineData("nation=Wales", "NoNation,DraftApplicationB")]
-    // Both: both must hold, as for any two filters, and the unlinked one passes both.
-    [InlineData("material=Glass&nation=Scotland", "TonnageChangeApplication,DraftApplicationB")]
-    [InlineData("material=Paper&nation=Wales", "NoNation,DraftApplicationB")]
-    [InlineData("material=Wood&nation=NorthernIreland", "NewRegistrationApplication,DraftApplicationB")]
-    [InlineData("material=Wood&nation=Scotland", "DraftApplicationB")]
-    public async Task AMaterialOrNationFilter_AlsoIncludesTheApplicationsItCannotCheck(string query, string expected)
+    // Alone: the applications with no registration, and for nation also the one whose registration holds none.
+    [InlineData("material=NotKnown", "DraftApplicationB")]
+    [InlineData("nation=NotKnown", "NoNation,DraftApplicationB")]
+    [InlineData("material=NotKnown&material=NotKnown", "DraftApplicationB")]
+    // With real values: either (RA-753 AC07).
+    [InlineData("material=Plastic&material=NotKnown", "AnnualChargeApplication,OrsChangeApplication,DraftApplicationB,ApplicationA")]
+    [InlineData("nation=Scotland&nation=NotKnown", "NoNation,TonnageChangeApplication,DraftApplicationB")]
+    // Both filters: both must hold, as for any two filters.
+    [InlineData("material=NotKnown&nation=NotKnown", "DraftApplicationB")]
+    [InlineData("material=Paper&nation=NotKnown", "NoNation")]
+    // Real values alone still match only through a registration that holds one.
+    [InlineData("material=Paper", "NoNation")]
+    [InlineData("nation=England", "AnnualChargeApplication,OrsChangeApplication,ApplicationA")]
+    // A new registration's registration holds its material and nation from the start, so real values find it.
+    [InlineData("material=Wood&nation=NorthernIreland", "NewRegistrationApplication")]
+    public async Task NotKnown_FindsTheApplicationsMaterialOrNationCannotOtherwiseMatch(string query, string expected)
     {
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
         var ids = expected
@@ -217,26 +219,26 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Ids($"{Base}/applications?{query}")).Should().Equal(ids);
     }
 
-    // Whatever material or nation is chosen, no application is left out because its own is not known.
+    // Every material or nation leaves them out: only NotKnown finds them, and a search without either still does.
     [Fact]
-    public async Task EveryMaterialAndEveryNation_IncludesTheApplicationsItCannotCheck()
+    public async Task EveryRealMaterialOrNation_LeavesOutTheApplicationsWithNone_AndNoFilterFindsThem()
     {
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
-        var unlinked = _world.IdsOf("DraftApplicationB").Single();
+        var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
+        var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
+        var unlinked = _world.IdsOf("DraftApplicationB");
 
-        foreach (var material in Enum.GetNames<MaterialType>())
-            (await Ids($"{Base}/applications?material={material}")).Should().Contain(unlinked, material);
-        foreach (var nation in Enum.GetNames<Nation>())
-            (await Ids($"{Base}/applications?nation={nation}")).Should().Contain([unlinked, noNation], nation);
+        (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
+        (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked).And.NotContain(noNation);
+        (await Ids($"{Base}/applications")).Should().Contain(unlinked).And.Contain(noNation);
     }
 
-    // An application naming a registration with no current version is broken stored data. A material or nation filter
-    // includes it rather than leave it out, so the search fails loudly, as any search that reaches it does.
+    // An application naming a registration with no current version is broken stored data. NotKnown takes it rather
+    // than leave it out, so the search fails loudly, as any search that reaches it does.
     [Theory]
-    [InlineData("material=Plastic")]
-    [InlineData("nation=England")]
-    [InlineData("material=Glass&nation=Scotland")]
-    public async Task AMaterialOrNationFilter_IncludesAnApplicationNamingNoCurrentRegistration_SoItsBrokenLinkFailsLoudly(string query)
+    [InlineData("material=NotKnown")]
+    [InlineData("nation=NotKnown")]
+    public async Task NotKnown_TakesAnApplicationNamingNoCurrentRegistration_SoItsBrokenLinkFailsLoudly(string query)
     {
         await Mongo
             .GetCollection<ApplicationEntity>(DomainModelCollections.ApplicationVersions)
@@ -660,11 +662,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("applications?status=Submitted&status=Saved&applicationType=Accreditation", 2)]
     [InlineData("applications?status=Approved", 1)]
     [InlineData("applications?applicationType=Accreditation&year=2027", 1)]
-    // Each material or nation search also includes the unlinked draft application (RA-824 AC03).
-    [InlineData("applications?material=Plastic", 4)]
-    [InlineData("applications?material=Glass", 2)]
-    [InlineData("applications?material=Glass&applicationType=Accreditation", 1)]
-    [InlineData("applications?nation=England&nation=Scotland", 5)]
+    [InlineData("applications?material=Plastic", 3)]
+    [InlineData("applications?material=Glass", 1)]
+    [InlineData("applications?material=Glass&applicationType=Accreditation", 0)]
+    [InlineData("applications?nation=England&nation=Scotland", 4)]
     [InlineData("applications?nation=Scotland&applicationType=TonnageChange", 1)]
     [InlineData("registrations?status=Created", 2)]
     [InlineData("registrations?material=Glass&material=Plastic", 2)]
@@ -717,6 +718,10 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("accreditations?tonnageBand=UpTo500", "invalid_tonnage_band")]
     [InlineData("registrations?material=plastic", "invalid_material")]
     [InlineData("applications?nation=Ireland", "invalid_nation")]
+    [InlineData("applications?material=notknown", "invalid_material")]
+    [InlineData("registrations?material=NotKnown", "invalid_material")]
+    [InlineData("registrations?nation=NotKnown", "invalid_nation")]
+    [InlineData("organisations?nation=NotKnown", "invalid_nation")]
     [InlineData("applications?applicationType=Reapply", "invalid_application_type")]
     [InlineData("applications?year=2027", "year_needs_accreditation_only")]
     [InlineData("accreditations?applicationType=Accreditation", "unknown_parameter")]

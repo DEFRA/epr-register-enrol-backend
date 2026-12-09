@@ -207,8 +207,8 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
 /// <c>applicationType</c> filter. The accreditation year is an accreditation application's own, so <c>year</c> is taken
 /// only with exactly <c>applicationType=Accreditation</c>: with any other type the search would drop those records for
 /// a filter that does not apply to them, so it is refused instead (RA-824 AC03). Material and nation are the linked
-/// registration's, so each filter also includes every application it cannot check, rather than leave it out (RA-824
-/// AC03).
+/// registration's, so each filter also takes <c>NotKnown</c>, which finds the applications it cannot otherwise match
+/// rather than leave them out (RA-824 AC03).
 /// </summary>
 internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEntity>
 {
@@ -216,6 +216,14 @@ internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEnt
     private const string CaseManagementWorkItemId = "caseManagementWorkItemId";
     private const string ApplicationTypeFilter = "applicationType";
     private const string DetailsYear = "details.year";
+
+    /// <summary>
+    /// The material or nation of an application with no registration to take it from, and, for nation, of one whose
+    /// registration holds none. An application's <c>registrationId</c> is null until it is linked (a draft whose
+    /// registration is not yet migrated). One naming no current registration is
+    /// broken stored data: NotKnown takes it too, so its row fails the search loudly rather than be left out.
+    /// </summary>
+    internal const string NotKnown = "NotKnown";
 
     public override string Path => "applications";
     public override string EndpointName => "SearchOperatorJourneyApplications";
@@ -235,8 +243,12 @@ internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEnt
         SearchFilter.EnumNames<ApplicationType>(ApplicationTypeFilter, "invalid_application_type"),
         SearchFilter.EnumNames<ApplicationStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.Year(),
-        OperatorJourneyRecordTypes.MaterialFilter,
-        OperatorJourneyRecordTypes.NationFilter,
+        SearchFilter.OneOf(
+            OperatorJourneyRecordTypes.Material,
+            "invalid_material",
+            [.. Enum.GetNames<MaterialType>(), NotKnown]
+        ),
+        SearchFilter.OneOf(OperatorJourneyRecordTypes.Nation, "invalid_nation", [.. Enum.GetNames<Nation>(), NotKnown]),
         OperatorJourneyRecordTypes.RegistrationIdFilter,
         OperatorJourneyRecordTypes.ReExOrganisationIdFilter,
         SearchFilter.Guids(CaseManagementWorkItemId, "invalid_case_management_work_item_id"),
@@ -268,35 +280,23 @@ internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEnt
         if (search.WholeNumbers(OperatorJourneyRecordTypes.Year) is { Count: > 0 } years)
             filter &= Filter.In(DetailsYear, years);
 
-        // Material and nation are the linked registration's. An application with no current registration, or, for nation,
-        // whose registration holds none, cannot be checked against them, so each filter includes it rather than leave it
-        // out (RA-824 AC03: Tom Halley's decision of 8 December 2026, following the product owner's "if it's in Mongo,
-        // we want to make sure we can surface it in some way"). One naming a registration with no current version is
-        // broken stored data: it is included too, so its row fails the search loudly rather than be left out.
-        var materials = search.Values<MaterialType>(OperatorJourneyRecordTypes.Material);
-        var nations = search.Values<Nation>(OperatorJourneyRecordTypes.Nation);
-        if (materials.Count > 0 || nations.Count > 0)
-        {
-            var current = await store.RegistrationIdsAsync(Builders<RegistrationEntity>.Filter.Empty, cancellationToken);
-            var unlinked = Filter.Nin(a => a.RegistrationId, current.Select(id => (ObjectId?)id));
-            if (materials.Count > 0)
-                filter &= Filter.Or(
-                    await LinkedToAsync(OperatorJourneyRecordTypes.RegistrationsOf(materials, []), store, cancellationToken),
-                    unlinked
-                );
-            if (nations.Count > 0)
-                filter &= Filter.Or(
-                    await LinkedToAsync(
-                        Builders<RegistrationEntity>.Filter.Or(
-                            OperatorJourneyRecordTypes.RegistrationsOf([], nations),
-                            Builders<RegistrationEntity>.Filter.Eq(r => r.Nation, null)
-                        ),
-                        store,
-                        cancellationToken
-                    ),
-                    unlinked
-                );
-        }
+        // Material and nation are the registration's: NotKnown finds the applications with none to take them from.
+        if (search.Values(OperatorJourneyRecordTypes.Material) is { Count: > 0 } materials)
+            filter &= await ThroughRegistrationAsync(
+                materials,
+                known => OperatorJourneyRecordTypes.RegistrationsOf(known.Select(Enum.Parse<MaterialType>).ToList(), []),
+                holdingNone: null,
+                store,
+                cancellationToken
+            );
+        if (search.Values(OperatorJourneyRecordTypes.Nation) is { Count: > 0 } nations)
+            filter &= await ThroughRegistrationAsync(
+                nations,
+                known => OperatorJourneyRecordTypes.RegistrationsOf([], known.Select(Enum.Parse<Nation>).ToList()),
+                holdingNone: Builders<RegistrationEntity>.Filter.Eq(r => r.Nation, null),
+                store,
+                cancellationToken
+            );
 
         if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
             filter &= Filter.In(a => a.RegistrationId, linkedRegistrationIds.Select(id => (ObjectId?)id));
@@ -308,7 +308,33 @@ internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEnt
         return filter;
     }
 
-    /// <summary>The applications linked to a current registration that <paramref name="registrations"/> matches.</summary>
+    /// <summary>
+    /// The applications a material or nation filter's values match: those whose current registration has one of the
+    /// values given, and, with <see cref="NotKnown"/>, those with no current registration (the <c>$nin</c> also takes a
+    /// null <c>registrationId</c>) or, when <paramref name="holdingNone"/> is given, whose registration holds none.
+    /// </summary>
+    private static async Task<FilterDefinition<ApplicationEntity>> ThroughRegistrationAsync(
+        IReadOnlyList<string> values,
+        Func<IReadOnlyList<string>, FilterDefinition<RegistrationEntity>> registrationsWith,
+        FilterDefinition<RegistrationEntity>? holdingNone,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var matches = new List<FilterDefinition<ApplicationEntity>>();
+        var known = values.Where(value => value != NotKnown).Distinct(StringComparer.Ordinal).ToList();
+        if (known.Count > 0)
+            matches.Add(await LinkedToAsync(registrationsWith(known), store, cancellationToken));
+        if (values.Contains(NotKnown, StringComparer.Ordinal))
+        {
+            var current = await store.RegistrationIdsAsync(Builders<RegistrationEntity>.Filter.Empty, cancellationToken);
+            matches.Add(Filter.Nin(a => a.RegistrationId, current.Select(id => (ObjectId?)id)));
+            if (holdingNone is not null)
+                matches.Add(await LinkedToAsync(holdingNone, store, cancellationToken));
+        }
+        return Filter.Or(matches);
+    }
+
     private static async Task<FilterDefinition<ApplicationEntity>> LinkedToAsync(
         FilterDefinition<RegistrationEntity> registrations,
         OperatorJourneyStore store,
