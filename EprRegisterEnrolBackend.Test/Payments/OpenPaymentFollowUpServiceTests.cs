@@ -147,6 +147,21 @@ public class OpenPaymentFollowUpServiceTests
             );
     }
 
+    // RA-844: a payment that never reached GOV.UK Pay, or couldn't be started, is counted and alerted on as a failure.
+    [Fact]
+    public async Task A_payment_closed_as_failed_logs_its_outcome_like_any_other_failure()
+    {
+        var payment = Seed(govUkPayId: null, TimeSpan.FromMinutes(20));
+
+        await Lifecycle().FailAsync(payment, null);
+
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.Contains("ended Error"))
+            .Which.Message.Should()
+            .Contain(payment.PaymentId);
+    }
+
     [Fact]
     public async Task A_payment_the_operator_never_came_back_to_is_recorded_as_paid_and_Case_Management_is_told()
     {

@@ -356,7 +356,12 @@ public sealed class PaymentLifecycle(
             }
         );
         if (await store.UpdateAsync(payment, CancellationToken.None))
+        {
+            // RA-844: a card payment that couldn't be started, or never reached GOV.UK Pay, is a failed payment too,
+            // so it is counted and alerted on with the rest ("ended Error").
+            LogOutcome(payment);
             return;
+        }
         // Losing the version check to a write that finished the payment (another instance closing the same orphan,
         // say) leaves nothing wrong; only a payment still open afterwards needs looking at.
         var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
