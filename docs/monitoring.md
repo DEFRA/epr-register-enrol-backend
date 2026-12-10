@@ -233,12 +233,16 @@ what happened and what to do. `PL` is
 | `Card payment refused by Case Management - mark paid by hand` | `PL AND "needs marking as paid by hand"` | 1 in 5 minutes | A work item was paid by card but Case Management refused the notice, and it won't be sent again. Find the work item in Explore and mark it as paid in Case Management. |
 | `Card payments cannot start` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND ("could not be reached to create payment" OR "refused payment" OR "was not saved")` | 1 in 5 minutes | Operators can't start a card payment; bank transfer still works. Check the GOV.UK Pay status page, the CDP proxy and Mongo. |
 | `Card payment key missing` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND "is not set"` | 1 in 5 minutes | Card payment is off for a regulator because its GOV.UK Pay key is missing. Set the CDP secret the line names. |
-| `GOV.UK Pay errors on card payments` | `PL AND "ended Error"` | 3 in 30 minutes | GOV.UK Pay is ending payments in error (not declines). No money was taken. The line has GOV.UK Pay's code. |
+| `Card payment failed` | `PL AND "ended"` | 1 or more in the last 5 minutes, evaluated every minute, no pending period | A card payment ended without being paid: declined, cancelled, expired or a GOV.UK Pay error. No money was taken. Find the outcome, GOV.UK Pay's code, the payment id and the submission reference with this query in Explore. |
 | `Card payment checks failing` | `(PL AND ("could not be reached to check payment" OR "answered HTTP")) OR (container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.OpenPaymentFollowUpService" AND "Following up open card payments failed")` | 5 in 15 minutes | We can't find out how card payments ended, so Case Management isn't told. Retried every five minutes. Check GOV.UK Pay and the proxy. |
 | `Card payments failing with no successes` | A: `PL AND "succeeded in GOV.UK Pay"`; B: `PL AND "ended" AND NOT "ended Error"` | A is 0 and B is 3 or more over 2 hours (a math expression) | Operators are trying to pay by card and none are succeeding. |
 
-Single declines, cancellations and expiries are left to the dashboard: they are mostly an operator
-changing their mind or mistyping a card. The last alert catches them all failing.
+Every failed card payment alerts (RA-844 AC01). `Card payment failed` fires on the first failure in
+its 5-minute window and stays firing while more failures arrive, without a Slack message for each
+one. It resolves, with a resolved message in Slack, once a whole window passes with no failure. If
+it is still firing at the notification policy's repeat interval, Slack is told again. Most of these
+failures are operators changing their mind or mistyping a card, so expect it to be noisy at first.
+`Card payments failing with no successes` is the one to act on quickly: it means nobody can pay.
 
 Money taken but not applied (`it needs a refund`) has no alert of its own: it only happens when an
 operator pays twice (a bank transfer recorded while their card payment was open) or GOV.UK Pay
