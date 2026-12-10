@@ -153,6 +153,38 @@ public static class ChangeRequestRules
         };
     }
 
+    /// <summary>
+    /// A registered ORS's update keeps what the operator changed as its <see cref="ChangeRequestSite.Proposed"/>
+    /// details and leaves its answers empty, so its <see cref="Effective"/> values are only the ORS's own. What the
+    /// view reports as effective for it is what was requested, a cleared value included. Any other item's is
+    /// returned as it is; the rules that read <see cref="Effective"/> keep reading the ORS's own values.
+    /// </summary>
+    internal static ChangeRequestSiteAnswers RegisteredUpdateEffective(
+        ChangeRequestSiteAnswers effective,
+        ChangeRequestSite requestSite
+    ) =>
+        requestSite is { IsRegisteredUpdate: true, Proposed: { } proposed }
+            ? new()
+            {
+                Country = proposed.Country,
+                Coordinates = proposed.Coordinates,
+                OperationCodes = proposed.OperationCodes,
+                ConditionsOfExport = effective.ConditionsOfExport,
+                BaselCodes = effective.BaselCodes,
+                SiteName = proposed.SiteName,
+                AddressLine1 = proposed.AddressLine1,
+                AddressLine2 = proposed.AddressLine2,
+                TownOrCity = proposed.TownOrCity,
+                StateOrRegion = proposed.StateOrRegion,
+                Postcode = proposed.Postcode,
+                ContactName = proposed.ContactName,
+                ContactEmail = proposed.ContactEmail,
+                ContactPhone = proposed.ContactPhone,
+                RejectedLoadsArrangements = proposed.RepatriatedLoads,
+                InterimSites = effective.InterimSites,
+            }
+            : effective;
+
     // RA-667: locked like the four fields above once the ORS holds a code. Null when neither has any.
     private static List<string>? BaselCodesOf(bool withdrawn, OverseasSiteModel? site, ChangeRequestSiteAnswers answers)
     {
@@ -463,7 +495,7 @@ public static class ChangeRequestRules
                     requestSite.OrsId,
                     requestSite.SiteName,
                     requestSite.Answers,
-                    effective,
+                    RegisteredUpdateEffective(effective, requestSite),
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
                     !requestSite.IsUpdate && besRequired,
                     requestSite.BesEvidence,
