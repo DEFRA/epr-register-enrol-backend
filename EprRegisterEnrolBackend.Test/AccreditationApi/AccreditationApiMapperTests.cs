@@ -260,7 +260,7 @@ public class AccreditationApiMapperTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SearchItem_HasTheSameStatusTimelineAsTheSingleAccreditation(bool exporter)
+    public void SearchItem_HasTheSameStatusHistoryAndTimelineAsTheSingleAccreditation(bool exporter)
     {
         var application = Application(exporter: exporter);
 
@@ -277,7 +277,10 @@ public class AccreditationApiMapperTests
             .Should()
             .Be(item.GetProperty("latestStatus").GetProperty("status").GetString());
         period.GetProperty("effectiveToDate").ValueKind.Should().Be(JsonValueKind.Null);
-        item.TryGetProperty("statusHistory", out _).Should().BeFalse();
+        item.GetProperty("statusHistory")
+            .GetRawText()
+            .Should()
+            .Be(Accreditation(application).GetProperty("statusHistory").GetRawText());
     }
 
     [Fact]
@@ -388,7 +391,7 @@ public class AccreditationApiMapperTests
     }
 
     [Fact]
-    public void SearchItem_NeverCarriesSignatoriesOrHistory()
+    public void SearchItem_NeverCarriesSignatoriesOrTonnageBandHistory()
     {
         var json = SearchItem(
             Application(configure: a =>
@@ -403,7 +406,6 @@ public class AccreditationApiMapperTests
 
         json.GetProperty("tonnageBand").GetString().Should().Be("up_to_500");
         json.TryGetProperty("signatories", out _).Should().BeFalse();
-        json.TryGetProperty("statusHistory", out _).Should().BeFalse();
         json.TryGetProperty("tonnageBandHistory", out _).Should().BeFalse();
     }
 
@@ -1104,7 +1106,10 @@ public class AccreditationApiMapperTests
         latest.GetProperty("effectiveFromDate").GetString().Should().Be("2027-01-10");
         latest.GetProperty("effectiveToDate").ValueKind.Should().Be(JsonValueKind.Null);
         latest.GetProperty("recordedAt").GetDateTime().Should().Be(ApprovedAt);
-        json.TryGetProperty("statusHistory", out _).Should().BeFalse();
+        latest
+            .GetRawText()
+            .Should()
+            .Be(json.GetProperty("statusHistory").EnumerateArray().Last().GetRawText());
     }
 
     // A 2027 accreditation approved in November 2026: the status does not apply until 1 January 2027,
