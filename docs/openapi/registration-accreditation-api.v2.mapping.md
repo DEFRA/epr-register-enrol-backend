@@ -58,7 +58,7 @@ after the migration (domain model design, decision D3).
 
 ## Accreditation
 
-`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` adds the two histories, and has the same `statusTimeline`.
+`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusHistory[]` (RA-886), `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` has the same three and adds `tonnageBandHistory[]` and `signatories[]`.
 
 Search (`GET /v1/accreditations`) filters on `year`, `organisationNumber`, `registrationNumber` and
 `status`. They map to App `year`, `orgId`, `registrationReference` and `applicationStatus`, and
@@ -108,8 +108,8 @@ Every record with a `statusHistory` (the accreditation, each overseas site and e
 has a `statusTimeline`. It is not a full history: it is the history flattened into periods that don't
 overlap, so each date has exactly one status. It is built when the response is, never stored, and
 `statusHistory` and `latestStatus` are unchanged by it. A search item also has the accreditation's
-`statusTimeline`, built from the same history as getting that accreditation, although search does not
-send the history itself (RA-831).
+`statusTimeline` (RA-831) and its `statusHistory` (RA-886), built from the same history as getting
+that accreditation, from the same source (`DomainModel:ReadFromModel`).
 
 1. An empty history gives an empty timeline.
 2. Sort the entries by `effectiveFromDate`, then `recordedAt`, oldest first. Entries sharing both keep

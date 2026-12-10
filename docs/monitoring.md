@@ -1,4 +1,9 @@
-# Monitoring the accreditation API
+# Monitoring
+
+Two areas are monitored from this service's logs: the accreditation API for service clients
+([RA-651](#what-the-service-logs), most of this page) and card payments through GOV.UK Pay
+([RA-844](#card-payments-ra-844), at the end). What CDP keeps from a log line, and how to build
+dashboards and alerts in CDP, apply to both.
 
 RA-651. How to see, per consumer, how the accreditation API for service clients (ReEx and others)
 is behaving, and what to alert on. Production is watched through logs and Grafana alerts, so
@@ -163,3 +168,110 @@ The access log line is enabled by an override in `appsettings.json`
 (`EprRegisterEnrolBackend.ServiceClientAccess: Information`), because the default log level is
 Warning. The check's heartbeat has its own override in the same place. Without them the lines would
 not be written.
+
+## Card payments (RA-844)
+
+What we watch about card payments through GOV.UK Pay, which service it comes from, and the
+dashboard panels and alerts built on it. As with the rest of this page, everything comes from log
+lines and is matched on the message text, because CDP drops our structured fields.
+
+### Where each signal comes from
+
+The `Payments` namespace is logged at Information in every environment (an override in
+`appsettings.json`, pinned by `PaymentLoggingConfigurationTests`). Before RA-844 the Information
+lines (a card success, a bank transfer) were only written in dev and test, which set the default
+level to Debug.
+
+Logger names below are short for `EprRegisterEnrolBackend.Payments.<name>`.
+
+| What | Service | Logger | Level | Message contains |
+| --- | --- | --- | --- | --- |
+| A card payment succeeded | backend | `PaymentLifecycle` | info | `succeeded in GOV.UK Pay` and `on attempt N` |
+| A card payment was declined, cancelled, expired or failed | backend | `PaymentLifecycle` | warn | `ended Declined`, `ended CancelledByUser`, `ended CancelledByService`, `ended Expired`, `ended Error`, then GOV.UK Pay's code and message. A payment that couldn't be started, or never reached GOV.UK Pay, also ends `ended Error`, with no code |
+| GOV.UK Pay took the money but it wasn't applied (refund needed; `5xx and Errors` alert only) | backend | `PaymentLifecycle` | **error** | `it needs a refund` |
+| Case Management refused a card payment notice | backend | `PaymentLifecycle` | **error** | `needs marking as paid by hand` |
+| GOV.UK Pay couldn't be asked how a payment ended | backend | `PaymentLifecycle` | warn | `could not be reached to check payment`, `answered HTTP` |
+| A card payment couldn't be started | backend | `PaymentEndpoints` | **error** | `could not be reached to create payment`, `refused payment`, `was not saved` |
+| A regulator's GOV.UK Pay key is missing | backend | start-up (each instance) | warn | `card payments are not offered`. `PaymentEndpoints` also logs `is not set` if a payment is attempted, which is rare as card payment isn't offered |
+| The follow-up of open card payments failed | backend | `OpenPaymentFollowUpService` | **error** | `Following up open card payments failed` |
+| The follow-up ran (every run, every instance, every 5 minutes, even when it found nothing) | backend | `OpenPaymentFollowUpService` | info | `Followed up N card payments; GOV.UK Pay could not be asked about N` |
+| The follow-up picked up a payment | backend | `OpenPaymentFollowUpService` | info | `Card payment follow-up picked up payment`, then `open in GOV.UK Pay`, `never given a GOV.UK Pay id` or `Case Management not told` |
+| A bank transfer was recorded | backend | `OfflinePaymentRecorder` | info | `recorded for duly made work item` |
+| Case Management recorded a card payment on a work item | management-be | (match on the container) | info | `recorded on work item` |
+| Case Management gave up recording a card payment | management-be | (match on the container) | **error** | `abandoned after repeated conflicts` |
+
+A card payment is one per submission and covers every charged application in it; a bank transfer
+is recorded one per application. Compare their trends, not their totals.
+
+Every outcome line names the payment id and the submission reference, and no personal data. To
+find the payments behind a count, run the same query in Explore as a Logs query.
+
+### Dashboard
+
+A **Card payments (RA-844)** row on `epr-register-enrol-backend (applications)` (playground copy in
+`Playground/epr-register-enrol-backend-monitoring`). Each query starts with
+`container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.<logger>"`.
+
+| Panel | Series (message contains) | Shape |
+| --- | --- | --- |
+| Card payment attempts by outcome | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; Error `"ended Error"` | Stacked bars, Count, legend total. The stack is every finished attempt except the rare money taken but not applied |
+| Attempts needed per successful payment | Success line with `"on attempt 1"`, `"on attempt 2"`, neither | Bar gauge, sum over the time range |
+| Payments received by method | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Bars, not stacked |
+| Card payment follow-up | Runs: `OpenPaymentFollowUpService` and `"Followed up"`. Picked up, one series each: `"picked up payment" AND "open in GOV.UK Pay"`, `"picked up payment" AND "never given a GOV.UK Pay id"`, `"picked up payment" AND "Case Management not told"` | Count. Runs is a line (about 12 an hour per instance), the picked-up series are stacked bars |
+| To mark paid by hand in Case Management | `PL AND "needs marking as paid by hand"` | Stat, sum over the range; amber from 1 |
+| GOV.UK Pay problems | One series each: cannot start, cannot check (including `could not be checked`), follow-up failed, key missing (the alert queries below) | Stacked bars |
+
+The follow-up picks up a card payment the operator left open for five minutes, one whose call to
+GOV.UK Pay never got an id, or a paid one whose work items Case Management hasn't been told about.
+Several instances run it, so the same payment can be picked up by more than one in a run.
+
+Every panel follows the dashboard's time range, so the bars and the totals in the legend, stats and
+bar gauges cover the same period. Each query's date histogram uses an `auto` interval with the panel's
+Min interval at 1h, so a bar is an hour on a short range and wider on a long one. Bars are aligned to
+start at their timestamp (Bar alignment: after), so a bucket's bar covers the period it counts. A
+fixed `1d` interval with a short range draws the first day's bar before the left edge.
+
+An attempt still open in GOV.UK Pay is counted only when it ends (on the operator's return, or by
+the five-minute follow-up).
+
+### Alerts
+
+Named `epr-register-enrol-backend - <what>`, in the playground folder and the
+`epr-register-enrol-backend-advanced-alerts` group, sent to the team channels as above. Put the
+first sentence in the alert's Summary and the rest in its Description, so the Slack message says
+what happened and what to do. `PL` is
+`container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.PaymentLifecycle"`.
+
+| Alert | Query | Fires when | Summary and description |
+| --- | --- | --- | --- |
+| `Card payment refused by Case Management - mark paid by hand` | `PL AND "needs marking as paid by hand"` | 1 in 5 minutes | A work item was paid by card but Case Management refused the notice, and it won't be sent again. Find the work item in Explore and mark it as paid in Case Management. |
+| `Card payments cannot start` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND ("could not be reached to create payment" OR "refused payment" OR "was not saved")` | 1 in 5 minutes | Operators can't start a card payment; bank transfer still works. Check the GOV.UK Pay status page, the CDP proxy and Mongo. |
+| `Card payment key missing` | `container_name:"epr-register-enrol-backend" AND ("card payments are not offered" OR (log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND "is not set"))` | 1 in 5 minutes | An instance started without a regulator's GOV.UK Pay key, so that regulator's operators aren't offered card payment and its payments can't be checked. Set the CDP secret the line names. Logged at start-up, so it fires on a deploy or restart; expected in an environment where an agency isn't set up yet. |
+| `Card payment failed` | `PL AND "ended"` | 1 or more in the last 5 minutes, evaluated every minute, no pending period | A card payment ended without being paid: declined, cancelled, expired or an error, including one that couldn't be started or never reached GOV.UK Pay. No money was taken. Find the outcome, GOV.UK Pay's code, the payment id and the submission reference with this query in Explore. |
+| `Card payment checks failing` | `(PL AND ("could not be reached to check payment" OR "answered HTTP" OR "could not be checked")) OR (container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.OpenPaymentFollowUpService" AND "Following up open card payments failed")` | 5 in 15 minutes | We can't find out how card payments ended, so Case Management isn't told. Retried every five minutes. Check GOV.UK Pay and the proxy. |
+| `Card payment follow-up not running` | `container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.OpenPaymentFollowUpService" AND "Followed up"` | fewer than 1 in the last 15 minutes; set **No data** to Alerting, as a stopped job logs nothing | The background job that records card payments operators didn't come back from hasn't finished a run for 15 minutes (it runs every 5). The run line is written when a batch finishes, so a run slowed down by GOV.UK Pay also trips it. Payments may be paid in GOV.UK Pay but unrecorded, and Case Management not told. Check the backend is running and look for `Following up open card payments failed` or `is turned off`. |
+| `Card payments failing with no successes` | A: `PL AND "succeeded in GOV.UK Pay"`; B: `PL AND "ended"` | A is 0 and B is 3 or more over 2 hours (a math expression). A must read 0, not No data, when nothing succeeded: keep the date histogram's Min doc count at 0 and set A's Reduce to Replace non-numeric with 0, then check it in the playground over a period with failures and no successes | Operators are trying to pay by card and none are succeeding. |
+
+Every failed card payment alerts (RA-844 AC01). `Card payment failed` fires on the first failure in
+its 5-minute window and stays firing while more failures arrive, without a Slack message for each
+one. It resolves, with a resolved message in Slack, once a whole window passes with no failure. If
+it is still firing at the notification policy's repeat interval, Slack is told again. Most of these
+failures are operators changing their mind or mistyping a card, so expect it to be noisy at first.
+`Card payments failing with no successes` is the one to act on quickly: it means nobody can pay.
+
+Money taken but not applied (`it needs a refund`) has no alert of its own: it only happens when an
+operator pays twice (a bank transfer recorded while their card payment was open) or GOV.UK Pay
+takes a different amount, and it is logged at error, so the existing `5xx and Errors` alert reports
+it. The other error-level lines (Case Management refusal, cannot start, follow-up failed) also reach
+that alert; their specific alerts say what to do.
+
+Thresholds are a starting point, to tune once there is real traffic.
+
+### Not from this service
+
+- **Frontend, GA4:** which outcome page an operator saw, from GA4's standard page views (only for
+  operators who accept analytics cookies). Every outcome renders at `/payment/return/<token>`, so
+  filter to that path and break down by page title: "Your payment was successful", "has been
+  declined", "has been cancelled" (expired too), "has failed", "could not be applied to this
+  application" or "We cannot confirm your payment right now". The Welsh titles count separately,
+  and a reworded title needs the report changing.
