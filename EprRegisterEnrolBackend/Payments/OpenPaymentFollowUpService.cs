@@ -55,7 +55,7 @@ public sealed class OpenPaymentFollowUpService(
                 record.PaymentId,
                 FollowUpReason(record)
             );
-        var unknown = records.Count == 0 ? 0 : await lifecycle.FollowUpAsync(records, ct);
+        var unknown = await lifecycle.FollowUpAsync(records, ct);
         logger.LogInformation(
             "Followed up {Count} card payments; GOV.UK Pay could not be asked about {Unknown}",
             records.Count,
