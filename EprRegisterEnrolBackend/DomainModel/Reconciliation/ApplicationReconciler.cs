@@ -37,6 +37,8 @@ public sealed class ApplicationReconciler(
         "accreditationEntityId",
         "overseasSites.sites[].overseasSiteEntityId",
         "overseasSites.sites[].previousSites[].overseasSiteEntityId",
+        // RA-871: a saved version copies the current sites, key included; the model's saved versions never hold it.
+        "overseasSites.versions[].sites[].overseasSiteEntityId",
     ];
 
     /// <summary>The unreadable kind for a legacy document whose <c>_id</c> isn't an ObjectId.</summary>
