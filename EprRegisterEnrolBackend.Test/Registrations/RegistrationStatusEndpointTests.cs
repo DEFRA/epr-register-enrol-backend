@@ -5,10 +5,12 @@ using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
+using EprRegisterEnrolBackend.Utils.Mongo;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,10 +72,14 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         WebApplicationFactory<Program> factory
     ) => factory.Services.GetRequiredService<RegistrationVersionStore>().Versions;
 
+    // RA-885: the domain model's organisation for every registration here, which the status by number falls back
+    // to when ReEx cannot answer.
+    private static readonly ObjectId StoredOrganisationId = ObjectId.GenerateNewId();
+
     private static RegistrationEntity Registration(RegistrationStatus status) =>
         new()
         {
-            OrganisationId = ObjectId.GenerateNewId(),
+            OrganisationId = StoredOrganisationId,
             ReExRegistrationId = ReExRegistrationId,
             RegistrationNumber = "R25ER0500036908PL",
             Status = status,
@@ -281,12 +287,12 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         (await Json(response)).GetProperty("status").GetString().Should().Be(expected);
     }
 
-    // RA-885: bad data from ReEx is not an outage, so there is no falling back to a stale status.
+    // RA-885: a status ReEx doesn't have, as when ReEx cannot answer.
     [Fact]
-    public async Task ReExStatusUnrecognised_ReturnsServiceUnavailable()
+    public async Task ReExStatusUnrecognised_ReturnsTheStoredStatus()
     {
         using var baseFactory = Factory(expandEnabled: true);
-        using var factory = baseFactory.WithReExRegistrationStatus("pending");
+        using var factory = baseFactory.WithReExRegistrationStatus("suspended");
         using var client = FrontendClient(factory);
         await Versions(factory)
             .InsertAsync(
@@ -297,7 +303,8 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
 
         var response = await client.GetAsync(HeldStatusPath, Ct);
 
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(response)).GetProperty("status").GetString().Should().Be("Approved");
     }
 
     // RA-697: without the organisation there is no ReEx check that it holds the registration.
@@ -580,10 +587,55 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    // Unlike the status by registration id, which leaves the name out: with no answer there is no id to return and
-    // no check that the pair belongs together.
+    // RA-885: with no answer from ReEx, the domain model's organisation gives ReEx's id, the number to check the
+    // URL's against and the name, and the status is the stored one.
     [Fact]
-    public async Task ByNumber_ReExFailing_ReturnsServiceUnavailable()
+    public async Task ByNumber_ReExFailing_ReturnsTheStoredOrganisationAndStatus()
+    {
+        using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
+        await StoreOrganisation(factory, organisationNumber: 50003);
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await Json(response);
+        body.GetProperty("status").GetString().Should().Be("Approved");
+        body.GetProperty("organisationName").GetString().Should().Be("Delta Green Ltd");
+        body.GetProperty("reExOrganisationId").GetString().Should().Be("6b0043733a116db324a3dbaf");
+    }
+
+    [Fact]
+    public async Task ByNumber_ReExFailing_StoredOrganisationHasAnotherNumber_ReturnsNotFound()
+    {
+        using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
+        await StoreOrganisation(factory, organisationNumber: 999999);
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private static Task StoreOrganisation(WebApplicationFactory<Program> factory, int organisationNumber) =>
+        factory
+            .Services.GetRequiredService<IMongoDbClientFactory>()
+            .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
+            .InsertOneAsync(
+                new OrganisationEntity
+                {
+                    Id = StoredOrganisationId,
+                    ReExOrganisationId = "6b0043733a116db324a3dbaf",
+                    OrganisationNumber = organisationNumber,
+                    Name = "Delta Green Ltd",
+                },
+                cancellationToken: Ct
+            );
+
+    // With no answer from ReEx and no domain model organisation, there is no id to return and no check that the
+    // pair belongs together.
+    [Fact]
+    public async Task ByNumber_ReExFailing_NoStoredOrganisation_ReturnsServiceUnavailable()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
         using var client = FrontendClient(factory);
@@ -616,16 +668,17 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     }
 
     [Fact]
-    public async Task ByNumber_ReExStatusUnrecognised_ReturnsServiceUnavailable()
+    public async Task ByNumber_ReExStatusUnrecognised_ReturnsTheStoredStatus()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f =>
-            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "pending"))
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "suspended"))
         );
         using var client = FrontendClient(factory);
 
         var response = await client.GetAsync(HeldByNumberPath, Ct);
 
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(response)).GetProperty("status").GetString().Should().Be("Approved");
     }
 
     // A superseded number belongs to an older version only.

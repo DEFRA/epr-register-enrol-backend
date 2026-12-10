@@ -577,16 +577,19 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    // Bad data from ReEx fails the view, as ReEx failing to answer does: no falling back to a stale status here.
-    [Fact]
-    public async Task ReExStatusUnrecognised_FailsTheView()
+    // RA-885: a status ReEx doesn't have is the stored one: once ReEx has said the organisation holds the
+    // registration, its status is all that is missing.
+    [Theory]
+    [InlineData(RegistrationStatus.Approved, HttpStatusCode.OK)]
+    [InlineData(RegistrationStatus.Created, HttpStatusCode.Conflict)]
+    public async Task ReExStatusUnrecognised_UsesTheStoredStatus(RegistrationStatus stored, HttpStatusCode expected)
     {
         using var baseFactory = Factory();
-        using var factory = baseFactory.WithReExRegistrationStatus("pending");
+        using var factory = baseFactory.WithReExRegistrationStatus("suspended");
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory);
+        await SeedRegistration(factory, stored);
 
-        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(expected);
     }
 
     // Fails closed: with no answer from ReEx on whether the organisation holds the registration there is no view,

@@ -19,17 +19,20 @@ public sealed class RegistrationStatusSourceTests
     private static ReExResult<RegistrationHolder> Holder(string? rawStatus) =>
         ReExResult<RegistrationHolder>.Success(new RegistrationHolder("Org", "reex-org-1", 500518, rawStatus), 200);
 
-    // The RA-885 case: approved in ReEx after the seed copied Created.
+    // The RA-885 case: approved in ReEx after the seed copied Created. Every status ReEx has (epr-backend's
+    // REGISTRATION_STATUS), matched ignoring case.
     [Theory]
+    [InlineData("created", RegistrationStatus.Created)]
     [InlineData("approved", RegistrationStatus.Approved)]
     [InlineData("cancelled", RegistrationStatus.Cancelled)]
     [InlineData("Rejected", RegistrationStatus.Rejected)]
     public void ReExAnswered_GivesReExsStatus_NotTheStoredOne(string rawStatus, RegistrationStatus expected)
     {
-        var result = RegistrationStatusSource.Resolve(Stored(RegistrationStatus.Created), Holder(rawStatus), _logger);
+        var stored = expected == RegistrationStatus.Created ? RegistrationStatus.Approved : RegistrationStatus.Created;
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Should().Be(expected);
+        RegistrationStatusSource.Resolve(Stored(stored), Holder(rawStatus), _logger).Should().Be(expected);
+
+        _logger.Entries.Should().BeEmpty();
     }
 
     [Theory]
@@ -40,22 +43,23 @@ public sealed class RegistrationStatusSourceTests
     {
         var holder = ReExResult<RegistrationHolder>.Fail(new ReExError(kind), 500);
 
-        var result = RegistrationStatusSource.Resolve(Stored(RegistrationStatus.Approved), holder, _logger);
+        RegistrationStatusSource.Resolve(Stored(RegistrationStatus.Approved), holder, _logger)
+            .Should()
+            .Be(RegistrationStatus.Approved);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Should().Be(RegistrationStatus.Approved);
         _logger.Entries.Should().ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.Contains("reg-1"));
     }
 
-    // Bad data from the master is not an outage: no made-up or stale status.
+    // A status ReEx doesn't have today, or none: the stored one, logged at Error, as bad data from the master.
     [Theory]
     [InlineData(null)]
-    [InlineData("pending")]
-    public void ReExStatusMissingOrUnrecognised_Fails(string? rawStatus)
+    [InlineData("suspended")]
+    public void ReExStatusMissingOrUnrecognised_FallsBackToTheStoredStatus_AndLogsAnError(string? rawStatus)
     {
-        var result = RegistrationStatusSource.Resolve(Stored(RegistrationStatus.Approved), Holder(rawStatus), _logger);
+        RegistrationStatusSource.Resolve(Stored(RegistrationStatus.Cancelled), Holder(rawStatus), _logger)
+            .Should()
+            .Be(RegistrationStatus.Cancelled);
 
-        result.IsSuccess.Should().BeFalse();
-        result.IsUpstreamFailure.Should().BeFalse();
+        _logger.Entries.Should().Contain(e => e.LogLevel == LogLevel.Error);
     }
 }

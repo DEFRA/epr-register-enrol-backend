@@ -133,9 +133,7 @@ public static class RegistrationChangeEndpoints
             holder,
             services.LoggerFactory.CreateLogger(nameof(RegistrationChangeEndpoints))
         );
-        if (!status.IsSuccess)
-            return (Results.Problem(statusCode: status.IsUpstreamFailure ? 502 : 503), null);
-        if (status.Value != RegistrationStatus.Approved)
+        if (status != RegistrationStatus.Approved)
             return (Results.Conflict("Change requests can only be read for an Approved registration."), null);
         return (null, new HeldRegistration(registration, holder.Value!.Name));
     }

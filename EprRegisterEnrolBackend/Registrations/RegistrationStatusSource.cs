@@ -15,34 +15,36 @@ namespace EprRegisterEnrolBackend.Registrations;
 public static class RegistrationStatusSource
 {
     /// <summary>
-    /// The status ReEx gives in <paramref name="holder"/>. When ReEx could not answer, the domain model's status,
-    /// with a warning: a caller that fails closed on a ReEx failure answers that first, as every caller answers a
-    /// NotFound first. Fails, as bad ReEx data (not an upstream failure), when ReEx answered with a status that is
-    /// missing or isn't one: ReEx is the master, so a stale status is no stand-in for its answer.
+    /// The status ReEx gives in <paramref name="holder"/>. The domain model's status, with a warning, when ReEx
+    /// could not answer, or answered with a status that is missing or isn't one of ReEx's (epr-backend's
+    /// REGISTRATION_STATUS: created, approved, cancelled, rejected), which the mapper logs at Error as bad data. A
+    /// caller that fails closed on a ReEx failure answers that first, as every caller answers a NotFound first.
     /// </summary>
-    public static ReExResult<RegistrationStatus> Resolve(
+    public static RegistrationStatus Resolve(
         RegistrationEntity current,
         ReExResult<RegistrationHolder> holder,
         ILogger logger
     )
     {
-        if (!holder.IsSuccess)
+        if (holder.IsSuccess)
         {
-            logger.LogWarning(
-                "ReEx could not give the status of registration {RegistrationId} ({ErrorKind}); using the domain "
-                    + "model's {Status}, which may be stale",
+            var reExStatus = ReExRegistrationStatusMapper.Map(
+                holder.Value!.RegistrationStatus,
+                holder.Value.ReExOrganisationId ?? "",
                 current.ReExRegistrationId,
-                holder.Error?.Kind,
-                current.Status
+                logger
             );
-            return ReExResult<RegistrationStatus>.Success(current.Status, 200);
+            if (reExStatus.IsSuccess)
+                return reExStatus.Value;
         }
 
-        return ReExRegistrationStatusMapper.Map(
-            holder.Value!.RegistrationStatus,
-            holder.Value.ReExOrganisationId ?? "",
+        logger.LogWarning(
+            "ReEx gave no usable status for registration {RegistrationId} ({ErrorKind}); using the domain model's "
+                + "{Status}, which may be stale",
             current.ReExRegistrationId,
-            logger
+            holder.Error?.Kind.ToString() ?? "unrecognised status",
+            current.Status
         );
+        return current.Status;
     }
 }
