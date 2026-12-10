@@ -278,6 +278,15 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
         );
     }
 
+    public Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult<IReadOnlyList<AccreditationApplicationModel>>(
+            _store.Where(a => a.RegistrationReference == registrationNumber).OrderBy(a => a.Year).ToList()
+        );
+
     public Task<IReadOnlyList<string>> GetOrsIdsByRegistrationAsync(
         string registrationId,
         IClientSessionHandle? session = null
