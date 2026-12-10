@@ -354,20 +354,9 @@ public class StubReExApiAdapter(
     }
 
     // RA-697: a fixture org's name, as GetAccreditationAsync gives it. An E2E test organisation has no
-    // fixture, so holds any registration, as GetAccreditationAsync assumes.
-    public async Task<ReExResult<string?>> GetRegistrationHolderNameAsync(
-        string organisationId,
-        string registrationId,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var holder = await GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
-        return holder.IsSuccess
-            ? ReExResult<string?>.Success(holder.Value!.Name, 200)
-            : ReExResult<string?>.Fail(holder.Error!, holder.StatusCode);
-    }
-
-    // As elsewhere in the stub, the organisation's number is its id: a local organisation is known by it throughout.
+    // fixture, so holds any registration, as GetAccreditationAsync assumes, and it is approved, as
+    // GetRawRegistrationStatusAsync says. As elsewhere in the stub, the organisation's number is its id: a local
+    // organisation is known by it throughout. RA-885: with the fixture registration's raw status.
     public async Task<ReExResult<RegistrationHolder>> GetRegistrationHolderAsync(
         string organisationId,
         string registrationId,
@@ -379,7 +368,8 @@ public class StubReExApiAdapter(
                 new RegistrationHolder(
                     $"E2E Organisation {organisationId}",
                     organisationId,
-                    TestOrganisationNumber(organisationId)
+                    TestOrganisationNumber(organisationId),
+                    "approved"
                 ),
                 200
             );
@@ -387,7 +377,8 @@ public class StubReExApiAdapter(
         var org = int.TryParse(organisationId, out var orgIdInt)
             ? await fakeOrgs.GetByOrgIdAsync(orgIdInt)
             : null;
-        if (org?.Registrations?.Any(r => r.Id.ToString() == registrationId) != true)
+        var registration = org?.Registrations?.FirstOrDefault(r => r.Id.ToString() == registrationId);
+        if (registration is null)
             return ReExResult<RegistrationHolder>.Fail(
                 new ReExError(
                     ReExErrorKind.NotFound,
@@ -397,7 +388,7 @@ public class StubReExApiAdapter(
             );
 
         return ReExResult<RegistrationHolder>.Success(
-            new RegistrationHolder(org.CompanyDetails?.Name, organisationId, orgIdInt),
+            new RegistrationHolder(org!.CompanyDetails?.Name, organisationId, orgIdInt, registration.Status),
             200
         );
     }

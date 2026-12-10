@@ -116,7 +116,7 @@ public static class RegistrationChangeEndpoints
         if (registration is null || !materialMatches)
             return (Results.NotFound(), null);
 
-        var holder = await services.ReEx.GetRegistrationHolderNameAsync(
+        var holder = await services.ReEx.GetRegistrationHolderAsync(
             organisationId,
             registrationId,
             cancellationToken
@@ -127,9 +127,17 @@ public static class RegistrationChangeEndpoints
             return (Results.NotFound(), null);
         if (!holder.IsSuccess)
             return (Results.Problem(statusCode: holder.IsUpstreamFailure ? 502 : 503), null);
-        if (registration.Status != RegistrationStatus.Approved)
+        // RA-885: ReEx's status, not the domain model's copy, which goes stale when ReEx approves it later.
+        var status = RegistrationStatusSource.Resolve(
+            registration,
+            holder,
+            services.LoggerFactory.CreateLogger(nameof(RegistrationChangeEndpoints))
+        );
+        if (!status.IsSuccess)
+            return (Results.Problem(statusCode: status.IsUpstreamFailure ? 502 : 503), null);
+        if (status.Value != RegistrationStatus.Approved)
             return (Results.Conflict("Change requests can only be read for an Approved registration."), null);
-        return (null, new HeldRegistration(registration, holder.Value));
+        return (null, new HeldRegistration(registration, holder.Value!.Name));
     }
 
     // RA-697: the registration's Active domain-model ORSs as Registered sites: an exporter's only.

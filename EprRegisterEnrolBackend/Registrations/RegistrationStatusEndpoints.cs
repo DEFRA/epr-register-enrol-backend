@@ -27,7 +27,7 @@ public sealed record RegistrationStatusResponse(
 
 /// <summary>
 /// RA-425: the registration status read by the frontend's material dashboard pages, from the domain model's
-/// current registration version. Kept out of the accreditation-application endpoints, which RA-644 is rewriting.
+/// current registration version. RA-885: the status itself is ReEx's, through <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application endpoints, which RA-644 is rewriting.
 /// </summary>
 public static class RegistrationStatusEndpoints
 {
@@ -52,6 +52,7 @@ public static class RegistrationStatusEndpoints
         string? organisationId,
         RegistrationVersionStore store,
         IReExApiAdapter reEx,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken
     )
     {
@@ -62,7 +63,7 @@ public static class RegistrationStatusEndpoints
             registrationId,
             cancellationToken
         );
-        return await StatusAsync(current, organisationId, reEx, cancellationToken);
+        return await StatusAsync(current, organisationId, reEx, Logger(loggerFactory), cancellationToken);
     }
 
     // RA-739: the frontend's manage page URLs carry the registration number, not the ReEx registration id. Only the
@@ -74,6 +75,7 @@ public static class RegistrationStatusEndpoints
     // number or id for that organisation, as there is then nothing to resolve. The response carries ReEx's id for
     // the organisation, for the frontend's other calls. Unlike the status by registration id, this fails when ReEx
     // cannot answer: without the organisation there is neither the id nor the check that the pair belongs together.
+    // RA-885: the status is ReEx's, from the same answer.
     private static async Task<IResult> GetStatusByNumber(
         string registrationNumber,
         string? organisationId,
@@ -108,23 +110,28 @@ public static class RegistrationStatusEndpoints
         if (!holder.IsSuccess)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
+        var logger = Logger(loggerFactory);
         var organisation = holder.Value!;
         if (organisation.OrganisationNumber != organisationNumber || organisation.ReExOrganisationId is null)
         {
-            loggerFactory
-                .CreateLogger(nameof(RegistrationStatusEndpoints))
-                .LogWarning(
-                    "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: ReEx "
-                        + "records number {ReExOrganisationNumber} and id {ReExOrganisationIdPresent} for its holder",
-                    registrationNumber,
-                    organisationNumber,
-                    organisation.OrganisationNumber,
-                    organisation.ReExOrganisationId is not null
-                );
+            logger.LogWarning(
+                "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: ReEx "
+                    + "records number {ReExOrganisationNumber} and id {ReExOrganisationIdPresent} for its holder",
+                registrationNumber,
+                organisationNumber,
+                organisation.OrganisationNumber,
+                organisation.ReExOrganisationId is not null
+            );
             return Results.NotFound();
         }
 
-        return Results.Ok(Response(current, registrationId, organisation.Name, organisation.ReExOrganisationId));
+        var status = RegistrationStatusSource.Resolve(current, holder, logger);
+        if (!status.IsSuccess)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return Results.Ok(
+            Response(current, registrationId, status.Value, organisation.Name, organisation.ReExOrganisationId)
+        );
     }
 
     // A version without a ReEx registration id cannot be checked against ReEx, so it has no status to show.
@@ -132,33 +139,42 @@ public static class RegistrationStatusEndpoints
         RegistrationEntity? current,
         string organisationId,
         IReExApiAdapter reEx,
+        ILogger logger,
         CancellationToken cancellationToken
     )
     {
         if (current?.ReExRegistrationId is not { } registrationId)
             return Results.NotFound();
 
-        var holder = await reEx.GetRegistrationHolderNameAsync(organisationId, registrationId, cancellationToken);
+        var holder = await reEx.GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
         if (holder.IsNotFound)
             return Results.NotFound();
         // Fails open, deliberately: any other failure leaves the name out rather than failing the status, which
         // every manage page needs, accredited ones included, so failing closed would take them all down in a ReEx
-        // blip. The frontend shows no registration-only page without the name.
-        var organisationName = holder.IsSuccess ? holder.Value : null;
+        // blip. The frontend shows no registration-only page without the name. RA-885: the status is then the domain
+        // model's; bad status data from ReEx still fails it.
+        var status = RegistrationStatusSource.Resolve(current, holder, logger);
+        if (!status.IsSuccess)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var organisationName = holder.IsSuccess ? holder.Value!.Name : null;
 
-        return Results.Ok(Response(current, registrationId, organisationName, reExOrganisationId: null));
+        return Results.Ok(Response(current, registrationId, status.Value, organisationName, reExOrganisationId: null));
     }
+
+    private static ILogger Logger(ILoggerFactory loggerFactory) =>
+        loggerFactory.CreateLogger(nameof(RegistrationStatusEndpoints));
 
     private static RegistrationStatusResponse Response(
         RegistrationEntity current,
         string registrationId,
+        RegistrationStatus status,
         string? organisationName,
         string? reExOrganisationId
     ) =>
         new(
             registrationId,
             current.RegistrationNumber,
-            current.Status,
+            status,
             organisationName,
             current.Material,
             current.GlassRecyclingProcess,

@@ -532,9 +532,10 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_RegistrationNotApproved_Returns409()
     {
-        using var factory = Factory();
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("cancelled");
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory, RegistrationStatus.Cancelled);
+        await SeedRegistration(factory);
         await SeedRequests(factory, NewOrsDraft());
 
         (await client.PostAsJsonAsync(SubmitPath, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -549,17 +550,43 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-885: ReEx's status decides, whatever the domain model's copy says.
     [Theory]
-    [InlineData(RegistrationStatus.Created)]
-    [InlineData(RegistrationStatus.Rejected)]
-    [InlineData(RegistrationStatus.Cancelled)]
-    public async Task RegistrationNotApproved_Returns409(RegistrationStatus status)
+    [InlineData("created")]
+    [InlineData("rejected")]
+    [InlineData("cancelled")]
+    public async Task RegistrationNotApprovedInReEx_Returns409(string reExStatus)
     {
-        using var factory = Factory();
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory, status);
+        await SeedRegistration(factory);
 
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    // RA-885: approved in ReEx after the seed copied Created.
+    [Fact]
+    public async Task RegistrationApprovedInReEx_StoredAsCreated_ReturnsTheView()
+    {
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("approved");
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory, RegistrationStatus.Created);
+
+        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // Bad data from ReEx fails the view, as ReEx failing to answer does: no falling back to a stale status here.
+    [Fact]
+    public async Task ReExStatusUnrecognised_FailsTheView()
+    {
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("pending");
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+
+        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
     }
 
     // Fails closed: with no answer from ReEx on whether the organisation holds the registration there is no view,

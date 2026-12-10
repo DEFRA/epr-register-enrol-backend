@@ -236,12 +236,57 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     }
 
     // Any other ReEx failure leaves the organisation name out rather than failing the status, which every manage
-    // page needs.
+    // page needs. RA-885: the status is then the domain model's, the only one there is.
     [Fact]
-    public async Task ReExFailing_ReturnsTheStatusWithNoOrganisationName()
+    public async Task ReExFailing_ReturnsTheStoredStatusWithNoOrganisationName()
     {
         using var baseFactory = Factory(expandEnabled: true);
         using var factory = baseFactory.WithReExFailing();
+        using var client = FrontendClient(factory);
+        await Versions(factory)
+            .InsertAsync(
+                Registration(RegistrationStatus.Created),
+                new ChangeInfo { Reason = ChangeReason.ReExImport },
+                cancellationToken: Ct
+            );
+
+        var response = await client.GetAsync(HeldStatusPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await Json(response);
+        body.GetProperty("organisationName").ValueKind.Should().Be(JsonValueKind.Null);
+        body.GetProperty("status").GetString().Should().Be("Created");
+    }
+
+    // RA-885: ReEx masters registration status. A registration approved in ReEx after the seed copied Created is
+    // Approved, not the domain model's stale Created.
+    [Theory]
+    [InlineData("approved", "Approved")]
+    [InlineData("cancelled", "Cancelled")]
+    public async Task ReturnsReExsStatus_NotTheStoredOne(string reExStatus, string expected)
+    {
+        using var baseFactory = Factory(expandEnabled: true);
+        using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
+        using var client = FrontendClient(factory);
+        await Versions(factory)
+            .InsertAsync(
+                Registration(RegistrationStatus.Created),
+                new ChangeInfo { Reason = ChangeReason.ReExImport },
+                cancellationToken: Ct
+            );
+
+        var response = await client.GetAsync(HeldStatusPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(response)).GetProperty("status").GetString().Should().Be(expected);
+    }
+
+    // RA-885: bad data from ReEx is not an outage, so there is no falling back to a stale status.
+    [Fact]
+    public async Task ReExStatusUnrecognised_ReturnsServiceUnavailable()
+    {
+        using var baseFactory = Factory(expandEnabled: true);
+        using var factory = baseFactory.WithReExRegistrationStatus("pending");
         using var client = FrontendClient(factory);
         await Versions(factory)
             .InsertAsync(
@@ -252,10 +297,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
 
         var response = await client.GetAsync(HeldStatusPath, Ct);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = await Json(response);
-        body.GetProperty("organisationName").ValueKind.Should().Be(JsonValueKind.Null);
-        body.GetProperty("status").GetString().Should().Be("Approved");
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
     }
 
     // RA-697: without the organisation there is no ReEx check that it holds the registration.
@@ -464,7 +506,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     public async Task ByNumber_ReturnsReExsIdForTheOrganisationHoldingTheNumber()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f =>
-            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003))
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"))
         );
         using var client = FrontendClient(factory);
 
@@ -483,7 +525,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     public async Task ByNumber_OrganisationIdThatIsNotANumber_ReturnsNotFound()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f =>
-            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003))
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"))
         );
         using var client = FrontendClient(factory);
 
@@ -511,7 +553,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     public async Task ByNumber_ReExsNumberForTheHolderDiffersFromTheUrls_ReturnsNotFound()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f =>
-            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 999999))
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 999999, "approved"))
         );
         using var client = FrontendClient(factory);
 
@@ -529,7 +571,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     )
     {
         using var factory = await FactoryWithTheApprovedRegistration(f =>
-            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", reExOrganisationId, organisationNumber))
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", reExOrganisationId, organisationNumber, "approved"))
         );
         using var client = FrontendClient(factory);
 
@@ -544,6 +586,41 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     public async Task ByNumber_ReExFailing_ReturnsServiceUnavailable()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    // RA-885: the manage page's case. Created in the domain model, approved in ReEx since.
+    [Fact]
+    public async Task ByNumber_ReturnsReExsStatus_NotTheStoredOne()
+    {
+        using var baseFactory = Factory(expandEnabled: true);
+        await Versions(baseFactory)
+            .InsertAsync(
+                Registration(RegistrationStatus.Created),
+                new ChangeInfo { Reason = ChangeReason.ReExImport },
+                cancellationToken: Ct
+            );
+        using var factory = baseFactory.WithReExHolder(
+            new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved")
+        );
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(response)).GetProperty("status").GetString().Should().Be("Approved");
+    }
+
+    [Fact]
+    public async Task ByNumber_ReExStatusUnrecognised_ReturnsServiceUnavailable()
+    {
+        using var factory = await FactoryWithTheApprovedRegistration(f =>
+            f.WithReExHolder(new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "pending"))
+        );
         using var client = FrontendClient(factory);
 
         var response = await client.GetAsync(HeldByNumberPath, Ct);
