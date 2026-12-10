@@ -459,6 +459,75 @@ public sealed class ApplicationReconcilerTests : IDisposable
         report.Matching.Should().Be(1);
     }
 
+    // RA-871: a saved version copies the current sites, so it holds the model's foreign key once the site was stamped;
+    // the model's saved versions never do (LegacyApplicationMapper.ToSubmitted). Ignored here as on the current sites.
+    [Fact]
+    public async Task Run_AnOverseasSiteIdInASavedSiteVersion_IsNotADifference()
+    {
+        var saved = Site(1, "001", "Plant");
+        saved.OverseasSiteEntityId = ObjectId.GenerateNewId();
+        var promotedFrom = Site(1, "001", "Plant before promotion");
+        promotedFrom.OverseasSiteEntityId = ObjectId.GenerateNewId();
+        saved.PreviousSites = [promotedFrom];
+        var application = Application(sites: Site(1, "001", "Plant"));
+        application.OverseasSites!.Versions = [new() { Sites = [saved], VersionedAt = Day1 }];
+        var id = await CreateAsync(application);
+        await MigrateAsync(id);
+
+        var report = await _reconciler.RunAsync(Ct);
+
+        report.DifferencesByField.Should().BeEmpty();
+        report.Matching.Should().Be(1);
+    }
+
+    // RA-871: a saved version's interim site history is compared exactly, so a withdrawal and restore the model's copy
+    // lacks is still reported.
+    [Fact]
+    public async Task Run_ARestoreMissingFromTheModelsSavedSiteVersion_IsADifference()
+    {
+        var saved = Site(1, "001", "Plant");
+        var interim = Interim(1, "001", removedAt: Day1.AddDays(5));
+        interim.StatusHistory =
+        [
+            new() { Status = "approved", RecordedAt = Day1 },
+            new() { Status = "withdrawn", RecordedAt = Day1.AddDays(5) },
+        ];
+        saved.InterimSites = [interim];
+        var application = Application(sites: Site(1, "001", "Plant"));
+        application.OverseasSites!.Versions = [new() { Sites = [saved], VersionedAt = Day1 }];
+        var id = await CreateAsync(application);
+        await MigrateAsync(id);
+        await _factory
+            .GetCollection<BsonDocument>(LegacyCollection)
+            .UpdateOneAsync(
+                new BsonDocument("_id", id),
+                new BsonDocument(
+                    "$push",
+                    new BsonDocument(
+                        "overseasSites.versions.0.sites.0.interimSites.0.statusHistory",
+                        new BsonDocument
+                        {
+                            { "status", "approved" },
+                            { "recordedAt", Day1.AddDays(9) },
+                        }
+                    )
+                ),
+                cancellationToken: Ct
+            );
+
+        var report = await _reconciler.RunAsync(Ct);
+
+        report.WithDifferences.Should().Be(1);
+        report
+            .DifferencesByField.Should()
+            .BeEquivalentTo(
+                new Dictionary<string, long>
+                {
+                    ["overseasSites.versions[].sites[].interimSites[].statusHistory"] = 1,
+                }
+            );
+    }
+
     [Fact]
     public async Task Run_APreRa603SingularInterimSite_IsNotADifference()
     {
