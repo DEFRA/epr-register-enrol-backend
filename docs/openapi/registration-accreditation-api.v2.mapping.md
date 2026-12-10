@@ -58,7 +58,7 @@ after the migration (domain model design, decision D3).
 
 ## Accreditation
 
-`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` adds the two histories, and has the same `statusTimeline`.
+`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusHistory[]` (RA-886), `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` has the same three and adds `tonnageBandHistory[]` and `signatories[]`.
 
 Search (`GET /v1/accreditations`) filters on `year`, `organisationNumber`, `registrationNumber` and
 `status`. They map to App `year`, `orgId`, `registrationReference` and `applicationStatus`, and
