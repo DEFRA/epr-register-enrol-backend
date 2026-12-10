@@ -1,6 +1,9 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.ReEx;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
@@ -19,8 +22,6 @@ internal static class ReExFailingFactory
     {
         var statusCode = kind == ReExErrorKind.ServerError ? 500 : (int?)null;
         var reEx = Substitute.For<IReExApiAdapter>();
-        reEx.GetRegistrationHolderNameAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(ReExResult<string?>.Fail(new ReExError(kind), statusCode));
         reEx.GetRegistrationHolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ReExResult<RegistrationHolder>.Fail(new ReExError(kind), statusCode));
         return factory.WithWebHostBuilder(builder =>
@@ -42,5 +43,81 @@ internal static class ReExFailingFactory
         return factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton(reEx))
         );
+    }
+
+    /// <summary>
+    /// RA-885: the host's own ReEx adapter, with every registration it holds in <paramref name="rawStatus"/>, as
+    /// ReEx would send it. Everything else is the adapter's own answer.
+    /// </summary>
+    public static WebApplicationFactory<Program> WithReExRegistrationStatus(
+        this WebApplicationFactory<Program> factory,
+        string? rawStatus
+    ) =>
+        factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                var original = services.Last(d => d.ServiceType == typeof(IReExApiAdapter));
+                services.Remove(original);
+                services.AddSingleton<IReExApiAdapter>(sp => new RegistrationStatusOverride(
+                    Build(original, sp),
+                    rawStatus
+                ));
+            })
+        );
+
+    private static IReExApiAdapter Build(ServiceDescriptor descriptor, IServiceProvider services) =>
+        descriptor.ImplementationInstance as IReExApiAdapter
+        ?? descriptor.ImplementationFactory?.Invoke(services) as IReExApiAdapter
+        ?? (IReExApiAdapter)ActivatorUtilities.CreateInstance(services, descriptor.ImplementationType!);
+
+    private sealed class RegistrationStatusOverride(IReExApiAdapter inner, string? rawStatus) : IReExApiAdapter
+    {
+        public async Task<ReExResult<RegistrationHolder>> GetRegistrationHolderAsync(
+            string organisationId,
+            string registrationId,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var holder = await inner.GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
+            return holder.IsSuccess
+                ? ReExResult<RegistrationHolder>.Success(
+                    holder.Value! with { RegistrationStatus = rawStatus },
+                    holder.StatusCode ?? 200
+                )
+                : holder;
+        }
+
+        public async Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+            string organisationId,
+            string registrationId,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var status = await inner.GetRawRegistrationStatusAsync(organisationId, registrationId, cancellationToken);
+            return status.IsSuccess ? ReExResult<string?>.Success(rawStatus, status.StatusCode ?? 200) : status;
+        }
+
+        public Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
+            string organisationId,
+            string registrationId,
+            MaterialType materialType,
+            int year
+        ) => inner.GetAccreditationAsync(organisationId, registrationId, materialType, year);
+
+        public Task<ReExResult<LinkedDefraOrganisationResult>> GetLinkedDefraOrganisationAsync(
+            string organisationId,
+            CancellationToken cancellationToken = default
+        ) => inner.GetLinkedDefraOrganisationAsync(organisationId, cancellationToken);
+
+        public Task<ReExResult<int?>> GetOrganisationNumberAsync(
+            string organisationId,
+            CancellationToken cancellationToken = default
+        ) => inner.GetOrganisationNumberAsync(organisationId, cancellationToken);
+
+        public Task<ReExResult<Nation>> GetNationAsync(
+            string organisationId,
+            string registrationId,
+            CancellationToken cancellationToken = default
+        ) => inner.GetNationAsync(organisationId, registrationId, cancellationToken);
     }
 }
