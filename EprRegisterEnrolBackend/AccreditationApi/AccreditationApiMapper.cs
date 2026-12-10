@@ -46,8 +46,9 @@ public static class AccreditationApiMapper
         return summaries;
     }
 
-    // RA-802, RA-831: the summary plus the status timeline and the overseas sites, built by the code
-    // the single-accreditation response uses, so the two cannot drift apart.
+    // RA-802, RA-831, RA-886: the summary plus the status history, the timeline built from it and the
+    // overseas sites, built by the code the single-accreditation response uses, so the two cannot
+    // drift apart.
     private static AccreditationSearchItemDto ToSearchItem(
         AccreditationApplicationModel application
     )
@@ -65,6 +66,7 @@ public static class AccreditationApiMapper
             WasteProcessingType = summary.WasteProcessingType,
             LatestStatus = summary.LatestStatus,
             TonnageBand = summary.TonnageBand,
+            StatusHistory = history,
             StatusTimeline = StatusTimelineBuilder.Build(history),
             OverseasSites = OverseasSitesFor(application),
         };

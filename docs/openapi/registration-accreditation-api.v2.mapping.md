@@ -108,8 +108,8 @@ Every record with a `statusHistory` (the accreditation, each overseas site and e
 has a `statusTimeline`. It is not a full history: it is the history flattened into periods that don't
 overlap, so each date has exactly one status. It is built when the response is, never stored, and
 `statusHistory` and `latestStatus` are unchanged by it. A search item also has the accreditation's
-`statusTimeline`, built from the same history as getting that accreditation, although search does not
-send the history itself (RA-831).
+`statusTimeline` (RA-831) and its `statusHistory` (RA-886), built from the same history as getting
+that accreditation, from the same source (`DomainModel:ReadFromModel`).
 
 1. An empty history gives an empty timeline.
 2. Sort the entries by `effectiveFromDate`, then `recordedAt`, oldest first. Entries sharing both keep
