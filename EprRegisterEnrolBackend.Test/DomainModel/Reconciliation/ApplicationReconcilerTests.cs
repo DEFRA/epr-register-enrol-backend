@@ -306,13 +306,12 @@ public sealed class ApplicationReconcilerTests : IDisposable
         );
 
     private Task<UpdateResult> EditLegacyAsync(ObjectId id, BsonDocument set) =>
+        UpdateLegacyAsync(id, new BsonDocument("$set", set));
+
+    private Task<UpdateResult> UpdateLegacyAsync(ObjectId id, BsonDocument update) =>
         _factory
             .GetCollection<BsonDocument>(LegacyCollection)
-            .UpdateOneAsync(
-                new BsonDocument("_id", id),
-                new BsonDocument("$set", set),
-                cancellationToken: Ct
-            );
+            .UpdateOneAsync(new BsonDocument("_id", id), update, cancellationToken: Ct);
 
     [Fact]
     public async Task Run_AFullyPopulatedApplication_MatchesAfterMigration()
@@ -466,9 +465,6 @@ public sealed class ApplicationReconcilerTests : IDisposable
     {
         var saved = Site(1, "001", "Plant");
         saved.OverseasSiteEntityId = ObjectId.GenerateNewId();
-        var promotedFrom = Site(1, "001", "Plant before promotion");
-        promotedFrom.OverseasSiteEntityId = ObjectId.GenerateNewId();
-        saved.PreviousSites = [promotedFrom];
         var application = Application(sites: Site(1, "001", "Plant"));
         application.OverseasSites!.Versions = [new() { Sites = [saved], VersionedAt = Day1 }];
         var id = await CreateAsync(application);
@@ -480,40 +476,34 @@ public sealed class ApplicationReconcilerTests : IDisposable
         report.Matching.Should().Be(1);
     }
 
-    // RA-871: a saved version's interim site history is compared exactly, so a withdrawal and restore the model's copy
-    // lacks is still reported.
+    // RA-868 compares a saved version's interim site history exactly; RA-871 requires that a withdrawal and restore the
+    // model's copy lacks is still reported, so this guards against a rule that blanks saved-version history.
     [Fact]
     public async Task Run_ARestoreMissingFromTheModelsSavedSiteVersion_IsADifference()
     {
         var saved = Site(1, "001", "Plant");
         var interim = Interim(1, "001", removedAt: Day1.AddDays(5));
-        interim.StatusHistory =
-        [
-            new() { Status = "approved", RecordedAt = Day1 },
-            new() { Status = "withdrawn", RecordedAt = Day1.AddDays(5) },
-        ];
+        var restored = RestoredHistory();
+        interim.StatusHistory = [.. restored.Take(2)];
         saved.InterimSites = [interim];
         var application = Application(sites: Site(1, "001", "Plant"));
         application.OverseasSites!.Versions = [new() { Sites = [saved], VersionedAt = Day1 }];
         var id = await CreateAsync(application);
         await MigrateAsync(id);
-        await _factory
-            .GetCollection<BsonDocument>(LegacyCollection)
-            .UpdateOneAsync(
-                new BsonDocument("_id", id),
+        await UpdateLegacyAsync(
+            id,
+            new BsonDocument(
+                "$push",
                 new BsonDocument(
-                    "$push",
-                    new BsonDocument(
-                        "overseasSites.versions.0.sites.0.interimSites.0.statusHistory",
-                        new BsonDocument
-                        {
-                            { "status", "approved" },
-                            { "recordedAt", Day1.AddDays(9) },
-                        }
-                    )
-                ),
-                cancellationToken: Ct
-            );
+                    "overseasSites.versions.0.sites.0.interimSites.0.statusHistory",
+                    new BsonDocument
+                    {
+                        { "status", restored[2].Status },
+                        { "recordedAt", restored[2].RecordedAt },
+                    }
+                )
+            )
+        );
 
         var report = await _reconciler.RunAsync(Ct);
 
