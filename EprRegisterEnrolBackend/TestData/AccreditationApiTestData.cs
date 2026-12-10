@@ -141,6 +141,14 @@ public static class AccreditationApiTestData
 
     /// <summary>The scenarios the API serves; the others exist to show what it does not serve.</summary>
     public static IEnumerable<TestScenario> Served => All.Where(s => s.IsServed);
+
+    /// <summary>
+    /// True for the made-up ReEx registration id of one of these scenarios. ReEx has never heard of
+    /// them, so a ReEx lookup for one always 404s.
+    /// </summary>
+    public static bool IsTestDataRegistration(string? reExRegistrationId) =>
+        reExRegistrationId is not null
+        && All.Any(s => string.Equals(s.ReExRegistrationId, reExRegistrationId, StringComparison.Ordinal));
 }
 
 public sealed record TestScenario(
@@ -163,6 +171,9 @@ public sealed record TestScenario(
     private string Tail => $"{OrgId}{(IsExporter ? "0002" : "0000")}{MaterialCode}";
 
     public string RegistrationReference => $"R26{Kind}{Tail}";
+
+    /// <summary>The made-up ReEx registration id; ReEx holds no such registration.</summary>
+    public string ReExRegistrationId => $"7e57da7a{OrgId:D16}";
 
     /// <summary>Only a granted application has an accreditation number.</summary>
     public string? AccreditationReference =>
@@ -196,7 +207,7 @@ public sealed record TestScenario(
             OrgId = OrgId,
             OrganisationName = OrganisationName,
             Year = AccreditationYear,
-            RegistrationId = $"7e57da7a{OrgId:D16}",
+            RegistrationId = ReExRegistrationId,
             RegistrationReference = RegistrationReference,
             AccreditationReference = AccreditationReference,
             ApplicationStatus = Status,

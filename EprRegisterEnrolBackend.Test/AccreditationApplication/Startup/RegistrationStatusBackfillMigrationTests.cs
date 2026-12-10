@@ -7,6 +7,7 @@ using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using EprRegisterEnrolBackend.Test.Utils.Logging;
+using EprRegisterEnrolBackend.TestData;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -238,6 +239,29 @@ public sealed class RegistrationStatusBackfillMigrationTests : IDisposable
         (await VersionsAsync(failing.EntityId)).Should().ContainSingle();
         Errors.Should().ContainSingle().Which.Should().Contain(failing.EntityId.ToString());
         _logger.Entries.Should().NotContain(e => e.Message.Contains(ErrorMessage));
+    }
+
+    [Fact]
+    public async Task Ra646TestDataRegistrations_AreSkippedWithoutAReExCallOrAnError()
+    {
+        var fixture = await SeedAsync(AccreditationApiTestData.ReprocessorMetal.ReExRegistrationId);
+        await SeedAsync("reg-2");
+        ReExReturns("approved", "reg-2");
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.SkippedTestData.Should().Be(1);
+        summary.ReExErrors.Should().Be(0);
+        summary.ToApproved.Should().Be(1);
+        (await VersionsAsync(fixture.EntityId)).Should().ContainSingle();
+        Errors.Should().BeEmpty();
+        await _reEx
+            .DidNotReceive()
+            .GetRawRegistrationStatusAsync(
+                Arg.Any<string>(),
+                AccreditationApiTestData.ReprocessorMetal.ReExRegistrationId,
+                Arg.Any<CancellationToken>()
+            );
     }
 
     [Theory]
