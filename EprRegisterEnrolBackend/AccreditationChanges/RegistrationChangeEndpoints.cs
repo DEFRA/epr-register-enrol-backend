@@ -94,7 +94,8 @@ public static class RegistrationChangeEndpoints
     internal sealed record HeldRegistration(RegistrationEntity Registration, string? OrganisationName);
 
     // RA-697: the registration's current version. 404 for an unknown registration, another material, or an
-    // organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 409 if it is not Approved.
+    // organisation ReEx says does not hold it; 502/503 if ReEx cannot say; 500 if ReEx's status for it is missing or
+    // unrecognised; 409 if it is not Approved.
     private static async Task<(IResult? Error, HeldRegistration? Held)> LoadRegistrationAsync(
         string organisationId,
         string registrationId,
@@ -121,19 +122,23 @@ public static class RegistrationChangeEndpoints
             registrationId,
             cancellationToken
         );
-        // Fails closed, unlike the registration status endpoint: this view leads on to raising change requests, so
-        // without ReEx saying the organisation holds the registration there is none.
+        // Fails closed: this view leads on to raising change requests, so without ReEx saying the organisation holds
+        // the registration there is none.
         if (holder.IsNotFound)
             return (Results.NotFound(), null);
         if (!holder.IsSuccess)
             return (Results.Problem(statusCode: holder.IsUpstreamFailure ? 502 : 503), null);
-        // RA-885: ReEx's status, not the domain model's copy, which goes stale when ReEx approves it later.
+        // RA-885: ReEx's status, not the domain model's copy, which goes stale when ReEx approves it later. A status
+        // ReEx sends that is missing or unrecognised fails (500) rather than fall back to that copy.
         var status = RegistrationStatusSource.Resolve(
             registration,
             holder,
+            organisationId,
             services.LoggerFactory.CreateLogger(nameof(RegistrationChangeEndpoints))
         );
-        if (status != RegistrationStatus.Approved)
+        if (!status.IsSuccess)
+            return (Results.Problem(statusCode: status.StatusCode), null);
+        if (status.Value != RegistrationStatus.Approved)
             return (Results.Conflict("Change requests can only be read for an Approved registration."), null);
         return (null, new HeldRegistration(registration, holder.Value!.Name));
     }

@@ -75,10 +75,9 @@ public static class RegistrationStatusEndpoints
     // The URL's organisationId is the organisation's number, never ReEx's id. It is 404 unless it is a number, and
     // unless it is the number of the organisation ReEx finds holding the registration; the same when ReEx records no
     // number or id for that organisation, as there is then nothing to resolve. The response carries ReEx's id for
-    // the organisation, for the frontend's other calls. Unlike the status by registration id, this fails when ReEx
-    // cannot answer: without the organisation there is neither the id nor the check that the pair belongs together.
-    // RA-885: the status is ReEx's, from the same answer. When ReEx cannot answer, the domain model's organisation
-    // stands in for it, with the stored status; with none, or one with no number or id yet, it still fails.
+    // the organisation, for the frontend's other calls. It is 503 when ReEx cannot answer: without the organisation
+    // there is neither the id nor the check that the pair belongs together. RA-885: the status is ReEx's, from the
+    // same answer, through RegistrationStatusSource (500 when ReEx's status is missing or unrecognised).
     private static async Task<IResult> GetStatusByNumber(
         string registrationNumber,
         string? organisationId,
@@ -110,47 +109,41 @@ public static class RegistrationStatusEndpoints
         var holder = await reEx.GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
         if (holder.IsNotFound)
             return Results.NotFound();
-        var organisation = holder.IsSuccess
-            ? holder.Value!
-            : StoredHolder(await store.FindOrganisationAsync(current, cancellationToken));
-        if (organisation is null)
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-
         var logger = Logger(loggerFactory);
+        if (!holder.IsSuccess)
+        {
+            logger.LogError(
+                "ReEx could not say who holds registration {RegistrationNumber} under organisation number "
+                    + "{OrganisationNumber} ({ErrorKind})",
+                registrationNumber,
+                organisationNumber,
+                holder.Error?.Kind
+            );
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var organisation = holder.Value!;
         if (organisation.OrganisationNumber != organisationNumber || organisation.ReExOrganisationId is null)
         {
             logger.LogWarning(
-                "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: its "
-                    + "holder has number {HolderOrganisationNumber} and id {HolderOrganisationIdPresent} (from "
-                    + "{HolderSource})",
+                "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: ReEx "
+                    + "records number {ReExOrganisationNumber} and id {ReExOrganisationIdPresent} for its holder",
                 registrationNumber,
                 organisationNumber,
                 organisation.OrganisationNumber,
-                organisation.ReExOrganisationId is not null,
-                holder.IsSuccess ? "ReEx" : "the domain model"
+                organisation.ReExOrganisationId is not null
             );
             return Results.NotFound();
         }
 
-        var status = RegistrationStatusSource.Resolve(current, holder, logger);
+        var status = RegistrationStatusSource.Resolve(current, holder, organisationId, logger);
+        if (!status.IsSuccess)
+            return Results.StatusCode(status.StatusCode!.Value);
 
         return Results.Ok(
-            Response(current, registrationId, status, organisation.Name, organisation.ReExOrganisationId)
+            Response(current, registrationId, status.Value, organisation.Name, organisation.ReExOrganisationId)
         );
     }
-
-    // RA-885: the domain model's organisation as ReEx would give it. Its status is left to RegistrationStatusSource.
-    // Null when there is none, or when it has no number or ReEx id yet (the number is filled lazily): it can then
-    // neither confirm the URL's number nor give the id, so the lookup is unconfirmed (503), not missing (404).
-    private static RegistrationHolder? StoredHolder(OrganisationEntity? organisation) =>
-        organisation?.OrganisationNumber is null || organisation.ReExOrganisationId is null
-            ? null
-            : new RegistrationHolder(
-                organisation.Name,
-                organisation.ReExOrganisationId,
-                organisation.OrganisationNumber,
-                RegistrationStatus: null
-            );
 
     // A version without a ReEx registration id cannot be checked against ReEx, so it has no status to show.
     private static async Task<IResult> StatusAsync(
@@ -167,14 +160,15 @@ public static class RegistrationStatusEndpoints
         var holder = await reEx.GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
         if (holder.IsNotFound)
             return Results.NotFound();
-        // Fails open, deliberately: any other failure leaves the name out rather than failing the status, which
-        // every manage page needs, accredited ones included, so failing closed would take them all down in a ReEx
-        // blip. The frontend shows no registration-only page without the name. RA-885: the status is then the domain
-        // model's.
-        var status = RegistrationStatusSource.Resolve(current, holder, logger);
-        var organisationName = holder.IsSuccess ? holder.Value!.Name : null;
+        // RA-885: the status is ReEx's, so any other failure fails the status too (503), as does a status ReEx sends
+        // that is missing or unrecognised (500): the domain model's copy is what goes stale, so it never stands in.
+        var status = RegistrationStatusSource.Resolve(current, holder, organisationId, logger);
+        if (!status.IsSuccess)
+            return Results.StatusCode(status.StatusCode!.Value);
 
-        return Results.Ok(Response(current, registrationId, status, organisationName, reExOrganisationId: null));
+        return Results.Ok(
+            Response(current, registrationId, status.Value, holder.Value!.Name, reExOrganisationId: null)
+        );
     }
 
     private static ILogger Logger(ILoggerFactory loggerFactory) =>
