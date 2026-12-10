@@ -254,7 +254,9 @@ public sealed class PaymentLifecycle(
 
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
-    // names the GOV.UK Pay service, which is where a refund is made.
+    // names the GOV.UK Pay service, which is where a refund is made. RA-844: the Grafana dashboard and alerts match
+    // the wording of these messages ("succeeded in GOV.UK Pay", "ended {Status}", "on attempt N"), so change
+    // docs/monitoring.md and the Grafana queries with them.
     private void LogOutcome(PaymentRecord payment)
     {
         if (!payment.Finished)
@@ -354,7 +356,12 @@ public sealed class PaymentLifecycle(
             }
         );
         if (await store.UpdateAsync(payment, CancellationToken.None))
+        {
+            // RA-844: a card payment that couldn't be started, or never reached GOV.UK Pay, is a failed payment too,
+            // so it is counted and alerted on with the rest ("ended Error").
+            LogOutcome(payment);
             return;
+        }
         // Losing the version check to a write that finished the payment (another instance closing the same orphan,
         // say) leaves nothing wrong; only a payment still open afterwards needs looking at.
         var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);

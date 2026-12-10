@@ -77,7 +77,8 @@ public sealed class OfflinePaymentRecorder(
         ];
         payment.InitiatedBy = recordedById;
 
-        // The one-paid-payment-per-item index refuses a second, so a retried push writes nothing new.
+        // The one-paid-payment-per-item index refuses a second, so a retried push writes nothing new. RA-844: the
+        // payments dashboard counts bank transfers from this line's wording (see docs/monitoring.md).
         if (await payments.InsertAsync(payment, cancellationToken))
             logger.LogInformation(
                 "Offline payment {PaymentId} recorded for duly made work item {WorkItemId}",
