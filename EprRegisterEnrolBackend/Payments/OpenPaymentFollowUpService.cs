@@ -47,13 +47,29 @@ public sealed class OpenPaymentFollowUpService(
         var lifecycle = scope.ServiceProvider.GetRequiredService<PaymentLifecycle>();
         var openBefore = clock.GetUtcNow().UtcDateTime - settings.FollowUpAfter;
         var records = await store.ListNeedingFollowUpAsync(openBefore, settings.FollowUpBatchSize, ct);
-        if (records.Count == 0)
-            return;
-        var unknown = await lifecycle.FollowUpAsync(records, ct);
+        // RA-844: one line per payment picked up and one per run, even a run that finds nothing, so the dashboard can
+        // count both and an alert can tell when the follow-up has stopped running. Grafana matches this wording.
+        foreach (var record in records)
+            logger.LogInformation(
+                "Card payment follow-up picked up payment {PaymentId}: {FollowUpReason}",
+                record.PaymentId,
+                FollowUpReason(record)
+            );
+        var unknown = records.Count == 0 ? 0 : await lifecycle.FollowUpAsync(records, ct);
         logger.LogInformation(
             "Followed up {Count} card payments; GOV.UK Pay could not be asked about {Unknown}",
             records.Count,
             unknown
         );
     }
+
+    // Why ListNeedingFollowUpAsync returned it: paid but a work item not told, or still open, with or without the
+    // GOV.UK Pay id it is asked about by.
+    internal static string FollowUpReason(PaymentRecord payment) =>
+        payment switch
+        {
+            { Paid: true } => "Case Management not told",
+            { GovUkPay.PaymentId: not null } => "open in GOV.UK Pay",
+            _ => "never given a GOV.UK Pay id",
+        };
 }

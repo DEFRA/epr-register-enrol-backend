@@ -4,7 +4,6 @@ using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -23,6 +22,7 @@ public class OpenPaymentFollowUpServiceTests
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly GovPayConfig _config = new();
     private readonly CapturingLogger<PaymentLifecycle> _lifecycleLog = new();
+    private readonly CapturingLogger<OpenPaymentFollowUpService> _serviceLog = new();
 
     public OpenPaymentFollowUpServiceTests() =>
         _caseWorking
@@ -45,7 +45,7 @@ public class OpenPaymentFollowUpServiceTests
             services.GetRequiredService<IServiceScopeFactory>(),
             Options.Create(_config),
             _clock,
-            NullLogger<OpenPaymentFollowUpService>.Instance
+            _serviceLog
         );
     }
 
@@ -108,6 +108,44 @@ public class OpenPaymentFollowUpServiceTests
 
     private IEnumerable<CapturingLogger<PaymentLifecycle>.Entry> Errors =>
         _lifecycleLog.Entries.Where(e => e.LogLevel == LogLevel.Error);
+
+    // RA-844: the dashboard counts runs and payments picked up, and an alert fires when runs stop, from these lines.
+    [Fact]
+    public async Task A_run_that_finds_nothing_still_logs_that_it_ran()
+    {
+        await Service().RunOnceAsync(Ct);
+
+        _serviceLog
+            .Entries.Should()
+            .ContainSingle()
+            .Which.Should()
+            .Match<CapturingLogger<OpenPaymentFollowUpService>.Entry>(e =>
+                e.LogLevel == LogLevel.Information
+                && e.Message == "Followed up 0 card payments; GOV.UK Pay could not be asked about 0"
+            );
+    }
+
+    [Fact]
+    public async Task Each_payment_picked_up_is_logged_with_why()
+    {
+        var open = Seed("govpay-open", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-open"] = ("failed", "P0030", 32800);
+        var orphan = Seed(govUkPayId: null, TimeSpan.FromMinutes(20));
+        var notTold = Seed("govpay-paid", TimeSpan.FromMinutes(20), paid: true);
+
+        await Service().RunOnceAsync(Ct);
+
+        _serviceLog
+            .Entries.Where(e => e.LogLevel == LogLevel.Information)
+            .Select(e => e.Message)
+            .Should()
+            .BeEquivalentTo(
+                $"Card payment follow-up picked up payment {open.PaymentId}: open in GOV.UK Pay",
+                $"Card payment follow-up picked up payment {orphan.PaymentId}: never given a GOV.UK Pay id",
+                $"Card payment follow-up picked up payment {notTold.PaymentId}: Case Management not told",
+                "Followed up 3 card payments; GOV.UK Pay could not be asked about 0"
+            );
+    }
 
     [Fact]
     public async Task A_payment_the_operator_never_came_back_to_is_recorded_as_paid_and_Case_Management_is_told()

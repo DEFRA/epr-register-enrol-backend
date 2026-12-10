@@ -194,7 +194,8 @@ Logger names below are short for `EprRegisterEnrolBackend.Payments.<name>`.
 | A card payment couldn't be started | backend | `PaymentEndpoints` | **error** | `could not be reached to create payment`, `refused payment`, `was not saved` |
 | A regulator's GOV.UK Pay key is missing | backend | `PaymentEndpoints` | warn | `is not set` |
 | The follow-up of open card payments failed | backend | `OpenPaymentFollowUpService` | **error** | `Following up open card payments failed` |
-| The follow-up found payments to check | backend | `OpenPaymentFollowUpService` | info | `Followed up` and `could not be asked about` |
+| The follow-up ran (every run, every instance, every 5 minutes, even when it found nothing) | backend | `OpenPaymentFollowUpService` | info | `Followed up N card payments; GOV.UK Pay could not be asked about N` |
+| The follow-up picked up a payment | backend | `OpenPaymentFollowUpService` | info | `Card payment follow-up picked up payment`, then `open in GOV.UK Pay`, `never given a GOV.UK Pay id` or `Case Management not told` |
 | A bank transfer was recorded | backend | `OfflinePaymentRecorder` | info | `recorded for duly made work item` |
 | Case Management recorded a card payment on a work item | management-be | (match on the container) | info | `recorded on work item` |
 | Case Management gave up recording a card payment | management-be | (match on the container) | **error** | `abandoned after repeated conflicts` |
@@ -216,6 +217,11 @@ A **Card payments (RA-844)** row on `epr-register-enrol-backend (applications)` 
 | Card payment attempts by outcome (daily) | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; GOV.UK Pay error `"ended Error"` | Stacked daily bars, Count, legend total. The stack is every finished attempt except the rare money taken but not applied |
 | Attempts needed per successful payment | Success line with `"on attempt 1"`, `"on attempt 2"`, neither | Bar gauge, sum over the time range |
 | Payments received by method (daily) | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Daily bars, not stacked |
+| Card payment follow-up (hourly) | Runs: `OpenPaymentFollowUpService` and `"Followed up"`. Picked up, one series each: `"picked up payment" AND "open in GOV.UK Pay"`, `"picked up payment" AND "never given a GOV.UK Pay id"`, `"picked up payment" AND "Case Management not told"` | Hourly bars, Count. Runs is a line (about 12 an hour per instance), the picked-up series are stacked bars |
+
+The follow-up picks up a card payment the operator left open for five minutes, one whose call to
+GOV.UK Pay never got an id, or a paid one whose work items Case Management hasn't been told about.
+Several instances run it, so the same payment can be picked up by more than one in a run.
 
 An attempt still open in GOV.UK Pay is counted only when it ends (on the operator's return, or by
 the five-minute follow-up).
@@ -235,6 +241,7 @@ what happened and what to do. `PL` is
 | `Card payment key missing` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND "is not set"` | 1 in 5 minutes | Card payment is off for a regulator because its GOV.UK Pay key is missing. Set the CDP secret the line names. |
 | `Card payment failed` | `PL AND "ended"` | 1 or more in the last 5 minutes, evaluated every minute, no pending period | A card payment ended without being paid: declined, cancelled, expired or a GOV.UK Pay error. No money was taken. Find the outcome, GOV.UK Pay's code, the payment id and the submission reference with this query in Explore. |
 | `Card payment checks failing` | `(PL AND ("could not be reached to check payment" OR "answered HTTP")) OR (container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.OpenPaymentFollowUpService" AND "Following up open card payments failed")` | 5 in 15 minutes | We can't find out how card payments ended, so Case Management isn't told. Retried every five minutes. Check GOV.UK Pay and the proxy. |
+| `Card payment follow-up not running` | `container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.OpenPaymentFollowUpService" AND "Followed up"` | fewer than 1 in the last 15 minutes; set **No data** to Alerting, as a stopped job logs nothing | The background job that records card payments operators didn't come back from hasn't run for 15 minutes (it runs every 5). Payments may be paid in GOV.UK Pay but unrecorded, and Case Management not told. Check the backend is running and look for `Following up open card payments failed` or `is turned off`. |
 | `Card payments failing with no successes` | A: `PL AND "succeeded in GOV.UK Pay"`; B: `PL AND "ended" AND NOT "ended Error"` | A is 0 and B is 3 or more over 2 hours (a math expression) | Operators are trying to pay by card and none are succeeding. |
 
 Every failed card payment alerts (RA-844 AC01). `Card payment failed` fires on the first failure in
