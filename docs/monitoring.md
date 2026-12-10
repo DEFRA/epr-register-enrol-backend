@@ -214,14 +214,22 @@ A **Card payments (RA-844)** row on `epr-register-enrol-backend (applications)` 
 
 | Panel | Series (message contains) | Shape |
 | --- | --- | --- |
-| Card payment attempts by outcome (daily) | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; Error `"ended Error"` | Stacked daily bars, Count, legend total. The stack is every finished attempt except the rare money taken but not applied |
+| Card payment attempts by outcome | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; Error `"ended Error"` | Stacked bars, Count, legend total. The stack is every finished attempt except the rare money taken but not applied |
 | Attempts needed per successful payment | Success line with `"on attempt 1"`, `"on attempt 2"`, neither | Bar gauge, sum over the time range |
-| Payments received by method (daily) | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Daily bars, not stacked |
-| Card payment follow-up (hourly) | Runs: `OpenPaymentFollowUpService` and `"Followed up"`. Picked up, one series each: `"picked up payment" AND "open in GOV.UK Pay"`, `"picked up payment" AND "never given a GOV.UK Pay id"`, `"picked up payment" AND "Case Management not told"` | Hourly bars, Count. Runs is a line (about 12 an hour per instance), the picked-up series are stacked bars |
+| Payments received by method | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Bars, not stacked |
+| Card payment follow-up | Runs: `OpenPaymentFollowUpService` and `"Followed up"`. Picked up, one series each: `"picked up payment" AND "open in GOV.UK Pay"`, `"picked up payment" AND "never given a GOV.UK Pay id"`, `"picked up payment" AND "Case Management not told"` | Count. Runs is a line (about 12 an hour per instance), the picked-up series are stacked bars |
+| To mark paid by hand in Case Management | `PL AND "needs marking as paid by hand"` | Stat, sum over the range; amber from 1 |
+| GOV.UK Pay problems | One series each: cannot start, cannot check (including `could not be checked`), follow-up failed, key missing (the alert queries below) | Stacked bars |
 
 The follow-up picks up a card payment the operator left open for five minutes, one whose call to
 GOV.UK Pay never got an id, or a paid one whose work items Case Management hasn't been told about.
 Several instances run it, so the same payment can be picked up by more than one in a run.
+
+Every panel follows the dashboard's time range, so the bars and the totals in the legend, stats and
+bar gauges cover the same period. Each query's date histogram uses an `auto` interval with the panel's
+Min interval at 1h, so a bar is an hour on a short range and wider on a long one. Bars are aligned to
+start at their timestamp (Bar alignment: after), so a bucket's bar covers the period it counts. A
+fixed `1d` interval with a short range draws the first day's bar before the left edge.
 
 An attempt still open in GOV.UK Pay is counted only when it ends (on the operator's return, or by
 the five-minute follow-up).
