@@ -241,25 +241,34 @@ public sealed class RegistrationStatusBackfillMigrationTests : IDisposable
         _logger.Entries.Should().NotContain(e => e.Message.Contains(ErrorMessage));
     }
 
-    [Fact]
-    public async Task Ra646TestDataRegistrations_AreSkippedWithoutAReExCallOrAnError()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RA_646_test_data_is_not_a_candidate_and_gets_no_ReEx_call_or_error(bool apply)
     {
-        var fixture = await SeedAsync(AccreditationApiTestData.ReprocessorMetal.ReExRegistrationId);
+        var fixtures = new List<RegistrationEntity>();
+        foreach (var id in AccreditationApiTestData.ReExRegistrationIds)
+            fixtures.Add(await SeedAsync(id));
         await SeedAsync("reg-2");
         ReExReturns("approved", "reg-2");
+        var migration = apply ? Applying() : Create();
 
-        var summary = await Applying().RunAsync(Ct);
+        var first = await migration.RunAsync(Ct);
+        var second = await migration.RunAsync(Ct);
 
-        summary.SkippedTestData.Should().Be(1);
-        summary.ReExErrors.Should().Be(0);
-        summary.ToApproved.Should().Be(1);
-        (await VersionsAsync(fixture.EntityId)).Should().ContainSingle();
+        first.Candidates.Should().Be(1);
+        first.ReExErrors.Should().Be(0);
+        first.Changed.Should().Be(1);
+        second.Candidates.Should().Be(apply ? 0 : 1);
+        second.ReExErrors.Should().Be(0);
         Errors.Should().BeEmpty();
+        foreach (var fixture in fixtures)
+            (await VersionsAsync(fixture.EntityId)).Should().ContainSingle();
         await _reEx
             .DidNotReceive()
             .GetRawRegistrationStatusAsync(
                 Arg.Any<string>(),
-                AccreditationApiTestData.ReprocessorMetal.ReExRegistrationId,
+                Arg.Is<string>(r => AccreditationApiTestData.ReExRegistrationIds.Contains(r)),
                 Arg.Any<CancellationToken>()
             );
     }

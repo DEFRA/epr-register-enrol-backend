@@ -143,12 +143,11 @@ public static class AccreditationApiTestData
     public static IEnumerable<TestScenario> Served => All.Where(s => s.IsServed);
 
     /// <summary>
-    /// True for the made-up ReEx registration id of one of these scenarios. ReEx has never heard of
-    /// them, so a ReEx lookup for one always 404s.
+    /// The made-up ReEx registration ids of these scenarios. ReEx has never heard of them, so a ReEx
+    /// lookup for one always 404s.
     /// </summary>
-    public static bool IsTestDataRegistration(string? reExRegistrationId) =>
-        reExRegistrationId is not null
-        && All.Any(s => string.Equals(s.ReExRegistrationId, reExRegistrationId, StringComparison.Ordinal));
+    public static IReadOnlyList<string> ReExRegistrationIds { get; } =
+        [.. All.Select(s => s.ReExRegistrationId)];
 }
 
 public sealed record TestScenario(

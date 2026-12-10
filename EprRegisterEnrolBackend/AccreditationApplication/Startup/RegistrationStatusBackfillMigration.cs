@@ -66,8 +66,7 @@ public sealed class RegistrationStatusBackfillMigration(
         int UnknownStatus = 0,
         int VersionConflicts = 0,
         int WriteFailed = 0,
-        int SkippedMissingKey = 0,
-        int SkippedTestData = 0
+        int SkippedMissingKey = 0
     )
     {
         // Changed on Apply; would change on a dry run.
@@ -141,7 +140,13 @@ public sealed class RegistrationStatusBackfillMigration(
         var reEx = serviceProvider.GetRequiredService<IReExApiAdapter>();
 
         var registrations = await store.Versions.FindAllCurrentAsync(
-            Builders<RegistrationEntity>.Filter.Eq(x => x.Status, RegistrationStatus.Created),
+            Builders<RegistrationEntity>.Filter.Eq(x => x.Status, RegistrationStatus.Created)
+                // The RA-646 accreditation API fixtures (organisations 99xxxx) have made-up ReEx ids that ReEx answers
+                // with 404, so a lookup could only ever log an Error. They are not real registrations: leave them be.
+                & Builders<RegistrationEntity>.Filter.Nin(
+                    x => x.ReExRegistrationId,
+                    AccreditationApiTestData.ReExRegistrationIds
+                ),
             cancellationToken: cancellationToken,
             maxTime: ScanTimeout
         );
@@ -224,19 +229,6 @@ public sealed class RegistrationStatusBackfillMigration(
                 number
             );
             return summary with { SkippedMissingKey = summary.SkippedMissingKey + 1 };
-        }
-
-        // The RA-646 accreditation API fixtures (organisations 99xxxx) have made-up ReEx ids that ReEx answers with
-        // 404, so a lookup could only ever log an Error. They are not real registrations: leave them as they are.
-        if (AccreditationApiTestData.IsTestDataRegistration(registration.ReExRegistrationId))
-        {
-            logger.LogInformation(
-                "RA-816 {Mode:l}: skipped, RA-646 test data has no ReEx registration: id={Id} registrationNumber={Number}",
-                mode,
-                id,
-                number
-            );
-            return summary with { SkippedTestData = summary.SkippedTestData + 1 };
         }
 
         RegistrationStatus status;
@@ -371,7 +363,7 @@ public sealed class RegistrationStatusBackfillMigration(
     private void LogSummary(LogLevel level, string mode, string state, RunSummary s) =>
         logger.Log(
             level,
-            "RA-816 {Mode:l}: {State:l}: candidates={Candidates} unchanged={Unchanged} {ChangedLabel:l}={Changed} to-approved={ToApproved} to-rejected={ToRejected} to-cancelled={ToCancelled} reex-error={ReExErrors} unknown-status={UnknownStatus} version-conflict={VersionConflicts} write-failed={WriteFailed} skipped-missing-key={SkippedMissingKey} skipped-test-data={SkippedTestData}",
+            "RA-816 {Mode:l}: {State:l}: candidates={Candidates} unchanged={Unchanged} {ChangedLabel:l}={Changed} to-approved={ToApproved} to-rejected={ToRejected} to-cancelled={ToCancelled} reex-error={ReExErrors} unknown-status={UnknownStatus} version-conflict={VersionConflicts} write-failed={WriteFailed} skipped-missing-key={SkippedMissingKey}",
             mode,
             state,
             s.Candidates,
@@ -385,7 +377,6 @@ public sealed class RegistrationStatusBackfillMigration(
             s.UnknownStatus,
             s.VersionConflicts,
             s.WriteFailed,
-            s.SkippedMissingKey,
-            s.SkippedTestData
+            s.SkippedMissingKey
         );
 }
