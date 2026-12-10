@@ -188,7 +188,7 @@ Logger names below are short for `EprRegisterEnrolBackend.Payments.<name>`.
 | --- | --- | --- | --- | --- |
 | A card payment succeeded | backend | `PaymentLifecycle` | info | `succeeded in GOV.UK Pay` and `on attempt N` |
 | A card payment was declined, cancelled, expired or failed | backend | `PaymentLifecycle` | warn | `ended Declined`, `ended CancelledByUser`, `ended CancelledByService`, `ended Expired`, `ended Error`, then GOV.UK Pay's code and message |
-| GOV.UK Pay took the money but it wasn't applied (refund needed) | backend | `PaymentLifecycle` | **error** | `it needs a refund` |
+| GOV.UK Pay took the money but it wasn't applied (refund needed; `5xx and Errors` alert only) | backend | `PaymentLifecycle` | **error** | `it needs a refund` |
 | Case Management refused a card payment notice | backend | `PaymentLifecycle` | **error** | `needs marking as paid by hand` |
 | GOV.UK Pay couldn't be asked how a payment ended | backend | `PaymentLifecycle` | warn | `could not be reached to check payment`, `answered HTTP` |
 | A card payment couldn't be started | backend | `PaymentEndpoints` | **error** | `could not be reached to create payment`, `refused payment`, `was not saved` |
@@ -230,7 +230,6 @@ what happened and what to do. `PL` is
 
 | Alert | Query | Fires when | Summary and description |
 | --- | --- | --- | --- |
-| `Card payment taken but not applied - refund needed` | `PL AND "it needs a refund"` | 1 in 5 minutes | An operator paid by card but the money wasn't applied to their application. Already paid by bank transfer, or the amount didn't match. The operator was told they'll be refunded: find the payment id and submission reference in Explore and refund it in the GOV.UK Pay admin tool. |
 | `Card payment refused by Case Management - mark paid by hand` | `PL AND "needs marking as paid by hand"` | 1 in 5 minutes | A work item was paid by card but Case Management refused the notice, and it won't be sent again. Find the work item in Explore and mark it as paid in Case Management. |
 | `Card payments cannot start` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND ("could not be reached to create payment" OR "refused payment" OR "was not saved")` | 1 in 5 minutes | Operators can't start a card payment; bank transfer still works. Check the GOV.UK Pay status page, the CDP proxy and Mongo. |
 | `Card payment key missing` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND "is not set"` | 1 in 5 minutes | Card payment is off for a regulator because its GOV.UK Pay key is missing. Set the CDP secret the line names. |
@@ -241,9 +240,11 @@ what happened and what to do. `PL` is
 Single declines, cancellations and expiries are left to the dashboard: they are mostly an operator
 changing their mind or mistyping a card. The last alert catches them all failing.
 
-The error-level lines (refund, Case Management refusal, cannot start, follow-up failed) also reach
-the existing `5xx and Errors` alert. The specific alerts say what to do; the general one is the
-safety net.
+Money taken but not applied (`it needs a refund`) has no alert of its own: it only happens when an
+operator pays twice (a bank transfer recorded while their card payment was open) or GOV.UK Pay
+takes a different amount, and it is logged at error, so the existing `5xx and Errors` alert reports
+it. The other error-level lines (Case Management refusal, cannot start, follow-up failed) also reach
+that alert; their specific alerts say what to do.
 
 Thresholds are a starting point, to tune once there is real traffic.
 
