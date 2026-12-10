@@ -213,7 +213,7 @@ A **Card payments (RA-844)** row on `epr-register-enrol-backend (applications)` 
 
 | Panel | Series (message contains) | Shape |
 | --- | --- | --- |
-| Card payment attempts by outcome (daily) | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; GOV.UK Pay error `"ended Error"`; Taken, not applied `"it needs a refund"` | Stacked daily bars, Count, legend total. The stack is every finished attempt |
+| Card payment attempts by outcome (daily) | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; GOV.UK Pay error `"ended Error"` | Stacked daily bars, Count, legend total. The stack is every finished attempt except the rare money taken but not applied |
 | Attempts needed per successful payment | Success line with `"on attempt 1"`, `"on attempt 2"`, neither | Bar gauge, sum over the time range |
 | Payments received by method (daily) | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Daily bars, not stacked |
 
