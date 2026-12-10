@@ -27,7 +27,9 @@ public sealed record RegistrationStatusResponse(
 
 /// <summary>
 /// RA-425: the registration status read by the frontend's material dashboard pages, from the domain model's
-/// current registration version. RA-885: the status itself is ReEx's, through <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application endpoints, which RA-644 is rewriting.
+/// current registration version. RA-885: the status itself is ReEx's, through
+/// <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application endpoints, which RA-644 is
+/// rewriting.
 /// </summary>
 public static class RegistrationStatusEndpoints
 {
@@ -76,7 +78,7 @@ public static class RegistrationStatusEndpoints
     // the organisation, for the frontend's other calls. Unlike the status by registration id, this fails when ReEx
     // cannot answer: without the organisation there is neither the id nor the check that the pair belongs together.
     // RA-885: the status is ReEx's, from the same answer. When ReEx cannot answer, the domain model's organisation
-    // stands in for it, with the stored status; with none, it still fails.
+    // stands in for it, with the stored status; with none, or one with no number or id yet, it still fails.
     private static async Task<IResult> GetStatusByNumber(
         string registrationNumber,
         string? organisationId,
@@ -118,12 +120,14 @@ public static class RegistrationStatusEndpoints
         if (organisation.OrganisationNumber != organisationNumber || organisation.ReExOrganisationId is null)
         {
             logger.LogWarning(
-                "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: ReEx "
-                    + "records number {ReExOrganisationNumber} and id {ReExOrganisationIdPresent} for its holder",
+                "Registration {RegistrationNumber} is not under organisation number {OrganisationNumber}: its "
+                    + "holder has number {HolderOrganisationNumber} and id {HolderOrganisationIdPresent} (from "
+                    + "{HolderSource})",
                 registrationNumber,
                 organisationNumber,
                 organisation.OrganisationNumber,
-                organisation.ReExOrganisationId is not null
+                organisation.ReExOrganisationId is not null,
+                holder.IsSuccess ? "ReEx" : "the domain model"
             );
             return Results.NotFound();
         }
@@ -136,8 +140,10 @@ public static class RegistrationStatusEndpoints
     }
 
     // RA-885: the domain model's organisation as ReEx would give it. Its status is left to RegistrationStatusSource.
+    // Null when there is none, or when it has no number or ReEx id yet (the number is filled lazily): it can then
+    // neither confirm the URL's number nor give the id, so the lookup is unconfirmed (503), not missing (404).
     private static RegistrationHolder? StoredHolder(OrganisationEntity? organisation) =>
-        organisation is null
+        organisation?.OrganisationNumber is null || organisation.ReExOrganisationId is null
             ? null
             : new RegistrationHolder(
                 organisation.Name,

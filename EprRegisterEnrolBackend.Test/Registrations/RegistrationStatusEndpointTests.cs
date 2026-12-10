@@ -617,7 +617,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    private static Task StoreOrganisation(WebApplicationFactory<Program> factory, int organisationNumber) =>
+    private static Task StoreOrganisation(WebApplicationFactory<Program> factory, int? organisationNumber) =>
         factory
             .Services.GetRequiredService<IMongoDbClientFactory>()
             .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
@@ -638,6 +638,19 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
     public async Task ByNumber_ReExFailing_NoStoredOrganisation_ReturnsServiceUnavailable()
     {
         using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    // A domain model organisation not yet given its number cannot confirm the URL's either, so it is as good as none.
+    [Fact]
+    public async Task ByNumber_ReExFailing_StoredOrganisationHasNoNumber_ReturnsServiceUnavailable()
+    {
+        using var factory = await FactoryWithTheApprovedRegistration(f => f.WithReExFailing());
+        await StoreOrganisation(factory, organisationNumber: null);
         using var client = FrontendClient(factory);
 
         var response = await client.GetAsync(HeldByNumberPath, Ct);

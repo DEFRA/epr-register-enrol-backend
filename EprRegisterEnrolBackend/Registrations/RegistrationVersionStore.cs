@@ -51,7 +51,6 @@ public sealed class RegistrationVersionStore(
             cancellationToken: cancellationToken
         );
 
-    // RA-739: backed by RegistrationPersistence's registrationNumber_current_u index.
     /// <summary>
     /// RA-885: the domain model's organisation holding <paramref name="registration"/>, for when ReEx cannot say.
     /// Organisations are not versioned. Null when there is none.
@@ -65,6 +64,7 @@ public sealed class RegistrationVersionStore(
             .Find(Builders<OrganisationEntity>.Filter.Eq(x => x.Id, registration.OrganisationId))
             .FirstOrDefaultAsync(cancellationToken);
 
+    // RA-739: backed by RegistrationPersistence's registrationNumber_current_u index.
     public Task<RegistrationEntity?> FindCurrentByRegistrationNumberAsync(
         string registrationNumber,
         CancellationToken cancellationToken
