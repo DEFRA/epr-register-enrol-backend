@@ -4,6 +4,7 @@ using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -144,9 +145,10 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_RegistrationNotApproved_Returns409()
     {
-        using var factory = Factory();
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("cancelled");
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory, RegistrationStatus.Cancelled);
+        await SeedRegistration(factory);
 
         (await client.PostAsJsonAsync(NewSitesPath, new { siteName = "Lisbon Plastics" }, Ct))
             .StatusCode.Should()
