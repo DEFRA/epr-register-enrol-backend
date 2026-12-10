@@ -261,6 +261,9 @@ Thresholds are a starting point, to tune once there is real traffic.
 
 ### Not from this service
 
-- **Frontend, GA4:** which outcome page an operator saw (success, declined, cancelled, failed),
-  counted in GA4 when they accept analytics cookies. Separate RA-844 change in
-  epr-register-enrol-frontend.
+- **Frontend, GA4:** which outcome page an operator saw, from GA4's standard page views (only for
+  operators who accept analytics cookies). Every outcome renders at `/payment/return/<token>`, so
+  filter to that path and break down by page title: "Your payment was successful", "has been
+  declined", "has been cancelled" (expired too), "has failed", "could not be applied to this
+  application" or "We cannot confirm your payment right now". The Welsh titles count separately,
+  and a reworded title needs the report changing.
