@@ -1,4 +1,9 @@
-# Monitoring the accreditation API
+# Monitoring
+
+Two areas are monitored from this service's logs: the accreditation API for service clients
+([RA-651](#what-the-service-logs), most of this page) and card payments through GOV.UK Pay
+([RA-844](#card-payments-ra-844), at the end). What CDP keeps from a log line, and how to build
+dashboards and alerts in CDP, apply to both.
 
 RA-651. How to see, per consumer, how the accreditation API for service clients (ReEx and others)
 is behaving, and what to alert on. Production is watched through logs and Grafana alerts, so
@@ -163,3 +168,87 @@ The access log line is enabled by an override in `appsettings.json`
 (`EprRegisterEnrolBackend.ServiceClientAccess: Information`), because the default log level is
 Warning. The check's heartbeat has its own override in the same place. Without them the lines would
 not be written.
+
+## Card payments (RA-844)
+
+What we watch about card payments through GOV.UK Pay, which service it comes from, and the
+dashboard panels and alerts built on it. As with the rest of this page, everything comes from log
+lines and is matched on the message text, because CDP drops our structured fields.
+
+### Where each signal comes from
+
+The `Payments` namespace is logged at Information in every environment (an override in
+`appsettings.json`, pinned by `PaymentLoggingConfigurationTests`). Before RA-844 the Information
+lines (a card success, a bank transfer) were only written in dev and test, which set the default
+level to Debug.
+
+Logger names below are short for `EprRegisterEnrolBackend.Payments.<name>`.
+
+| What | Service | Logger | Level | Message contains |
+| --- | --- | --- | --- | --- |
+| A card payment succeeded | backend | `PaymentLifecycle` | info | `succeeded in GOV.UK Pay` and `on attempt N` |
+| A card payment was declined, cancelled, expired or failed | backend | `PaymentLifecycle` | warn | `ended Declined`, `ended CancelledByUser`, `ended CancelledByService`, `ended Expired`, `ended Error`, then GOV.UK Pay's code and message |
+| GOV.UK Pay took the money but it wasn't applied (refund needed) | backend | `PaymentLifecycle` | **error** | `it needs a refund` |
+| Case Management refused a card payment notice | backend | `PaymentLifecycle` | **error** | `needs marking as paid by hand` |
+| GOV.UK Pay couldn't be asked how a payment ended | backend | `PaymentLifecycle` | warn | `could not be reached to check payment`, `answered HTTP` |
+| A card payment couldn't be started | backend | `PaymentEndpoints` | **error** | `could not be reached to create payment`, `refused payment`, `was not saved` |
+| A regulator's GOV.UK Pay key is missing | backend | `PaymentEndpoints` | warn | `is not set` |
+| The follow-up of open card payments failed | backend | `OpenPaymentFollowUpService` | **error** | `Following up open card payments failed` |
+| The follow-up found payments to check | backend | `OpenPaymentFollowUpService` | info | `Followed up` and `could not be asked about` |
+| A bank transfer was recorded | backend | `OfflinePaymentRecorder` | info | `recorded for duly made work item` |
+| Case Management recorded a card payment on a work item | management-be | (match on the container) | info | `recorded on work item` |
+| Case Management gave up recording a card payment | management-be | (match on the container) | **error** | `abandoned after repeated conflicts` |
+
+A card payment is one per submission and covers every charged application in it; a bank transfer
+is recorded one per application. Compare their trends, not their totals.
+
+Every outcome line names the payment id and the submission reference, and no personal data. To
+find the payments behind a count, run the same query in Explore as a Logs query.
+
+### Dashboard
+
+A **Card payments (RA-844)** row on `epr-register-enrol-backend (applications)` (playground copy in
+`Playground/epr-register-enrol-backend-monitoring`). Each query starts with
+`container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.<logger>"`.
+
+| Panel | Series (message contains) | Shape |
+| --- | --- | --- |
+| Card payment attempts by outcome (daily) | Succeeded `"succeeded in GOV.UK Pay"`; Declined `"ended Declined"`; Cancelled `"ended CancelledByUser" OR "ended CancelledByService"`; Expired `"ended Expired"`; GOV.UK Pay error `"ended Error"`; Taken, not applied `"it needs a refund"` | Stacked daily bars, Count, legend total. The stack is every finished attempt |
+| Attempts needed per successful payment | Success line with `"on attempt 1"`, `"on attempt 2"`, neither | Bar gauge, sum over the time range |
+| Payments received by method (daily) | Card: the success line. Bank transfer: `OfflinePaymentRecorder` and `"recorded for duly made work item"` | Daily bars, not stacked |
+
+An attempt still open in GOV.UK Pay is counted only when it ends (on the operator's return, or by
+the five-minute follow-up).
+
+### Alerts
+
+Named `epr-register-enrol-backend - <what>`, in the playground folder and the
+`epr-register-enrol-backend-advanced-alerts` group, sent to the team channels as above. Put the
+first sentence in the alert's Summary and the rest in its Description, so the Slack message says
+what happened and what to do. `PL` is
+`container_name:"epr-register-enrol-backend" AND log.logger:"EprRegisterEnrolBackend.Payments.PaymentLifecycle"`.
+
+| Alert | Query | Fires when | Summary and description |
+| --- | --- | --- | --- |
+| `Card payment taken but not applied - refund needed` | `PL AND "it needs a refund"` | 1 in 5 minutes | An operator paid by card but the money wasn't applied to their application. Already paid by bank transfer, or the amount didn't match. The operator was told they'll be refunded: find the payment id and submission reference in Explore and refund it in the GOV.UK Pay admin tool. |
+| `Card payment refused by Case Management - mark paid by hand` | `PL AND "needs marking as paid by hand"` | 1 in 5 minutes | A work item was paid by card but Case Management refused the notice, and it won't be sent again. Find the work item in Explore and mark it as paid in Case Management. |
+| `Card payments cannot start` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND ("could not be reached to create payment" OR "refused payment" OR "was not saved")` | 1 in 5 minutes | Operators can't start a card payment; bank transfer still works. Check the GOV.UK Pay status page, the CDP proxy and Mongo. |
+| `Card payment key missing` | `log.logger:"EprRegisterEnrolBackend.Payments.PaymentEndpoints" AND "is not set"` | 1 in 5 minutes | Card payment is off for a regulator because its GOV.UK Pay key is missing. Set the CDP secret the line names. |
+| `GOV.UK Pay errors on card payments` | `PL AND "ended Error"` | 3 in 30 minutes | GOV.UK Pay is ending payments in error (not declines). No money was taken. The line has GOV.UK Pay's code. |
+| `Card payment checks failing` | `(PL AND ("could not be reached to check payment" OR "answered HTTP")) OR "Following up open card payments failed"` | 5 in 15 minutes | We can't find out how card payments ended, so Case Management isn't told. Retried every five minutes. Check GOV.UK Pay and the proxy. |
+| `Card payments failing with no successes` | A: `PL AND "succeeded in GOV.UK Pay"`; B: `PL AND "ended" AND NOT "ended Error"` | A is 0 and B is 3 or more over 2 hours (a math expression) | Operators are trying to pay by card and none are succeeding. |
+
+Single declines, cancellations and expiries are left to the dashboard: they are mostly an operator
+changing their mind or mistyping a card. The last alert catches them all failing.
+
+The error-level lines (refund, Case Management refusal, cannot start, follow-up failed) also reach
+the existing `5xx and Errors` alert. The specific alerts say what to do; the general one is the
+safety net.
+
+Thresholds are a starting point, to tune once there is real traffic.
+
+### Not from this service
+
+- **Frontend, GA4:** which outcome page an operator saw (success, declined, cancelled, failed),
+  counted in GA4 when they accept analytics cookies. Separate RA-844 change in
+  epr-register-enrol-frontend.

@@ -254,7 +254,9 @@ public sealed class PaymentLifecycle(
 
     // RA-720: every card payment outcome is logged with its fields, so it can be counted and alerted on: a success
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
-    // names the GOV.UK Pay service, which is where a refund is made.
+    // names the GOV.UK Pay service, which is where a refund is made. RA-844: the Grafana dashboard and alerts match
+    // the wording of these messages ("succeeded in GOV.UK Pay", "ended {Status}", "it needs a refund", "on attempt N"),
+    // so change docs/monitoring.md and the Grafana queries with them.
     private void LogOutcome(PaymentRecord payment)
     {
         if (!payment.Finished)
