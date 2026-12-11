@@ -693,6 +693,30 @@ public class AccreditationApiEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Registration_ServesWhenEachApplicationWasCreated()
+    {
+        await Seed(
+            configure: a => a.CreatedAt = new DateTime(2026, 8, 14, 9, 30, 0, DateTimeKind.Utc)
+        );
+        await Seed(
+            year: 2028,
+            status: ApplicationStatus.Saved,
+            accreditation: null,
+            configure: a => a.CreatedAt = new DateTime(2027, 9, 2, 16, 5, 0, DateTimeKind.Utc)
+        );
+
+        var applications = (await Json(await Get(RegistrationPath)))
+            .GetProperty("applications")
+            .EnumerateArray()
+            .ToList();
+
+        applications
+            .Select(a => a.GetProperty("createdAt").GetString())
+            .Should()
+            .Equal("2026-08-14T09:30:00Z", "2027-09-02T16:05:00Z");
+    }
+
+    [Fact]
     public async Task Registration_ServesEverySite_SelectedOrNot_InOrsIdOrder()
     {
         await Seed(
