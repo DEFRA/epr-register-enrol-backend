@@ -221,7 +221,11 @@ public static partial class OrsIdAlignmentPlanner
         }
 
         var takenIds = siteChanges.Select(c => c.NewOrsId).ToHashSet(StringComparer.Ordinal);
-        var released = holdings.Discarded.Where(d => takenIds.Contains(d.OrsId)).ToList();
+        // A discarded ORS that legacy still holds under a "from" is being moved, not released.
+        var movingIds = siteChanges.Select(c => c.Site.OrsId!).ToHashSet(StringComparer.Ordinal);
+        var released = holdings
+            .Discarded.Where(d => takenIds.Contains(d.OrsId) && !movingIds.Contains(d.OrsId))
+            .ToList();
 
         return new OrsIdAlignmentPlan(pairResults, siteChanges, released, Warnings(holdings.Sites, recordsById, untouchedIds));
     }

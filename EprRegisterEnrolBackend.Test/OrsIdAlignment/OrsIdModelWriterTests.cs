@@ -163,6 +163,23 @@ public sealed class OrsIdModelWriterTests : IDisposable
         (await CurrentAsync(ors))!.OrsId.Should().Be("009");
     }
 
+    // RA-867 review: an ORS named both as moving and as released is moved, once.
+    [Fact]
+    public async Task WriteAsync_MovesADiscardedOrsThatIsAlsoNamedAsReleased()
+    {
+        var registration = await RegistrationAsync();
+        var discarded = await OrsAsync(registration, "009", OverseasSiteStatus.Discarded);
+        var active = await OrsAsync(registration, "010");
+
+        await WriteAsync(
+            new Dictionary<string, string> { ["009"] = "010", ["010"] = "009" },
+            new DiscardedOrs(discarded.EntityId.ToString(), "009")
+        );
+
+        (await CurrentAsync(discarded))!.OrsId.Should().Be("010");
+        (await CurrentAsync(active))!.OrsId.Should().Be("009");
+    }
+
     [Fact]
     public async Task WriteAsync_RefusesAnIdHeldByAnotherOrsInTheModel()
     {

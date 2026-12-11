@@ -41,7 +41,8 @@ public static class OrsIdLegacyWriter
 
             var written = await persistence.UpdateFieldsAsync(
                 application.Id!.Value,
-                Builders<AccreditationApplicationModel>.Filter.Eq(a => a.Version, application.Version),
+                // Matches a document stored before it had a version field when the version read is 0.
+                AccreditationApplicationPersistence.VersionFilter(application.Version),
                 Builders<AccreditationApplicationModel>.Update.Combine(updates),
                 session,
                 cancellationToken

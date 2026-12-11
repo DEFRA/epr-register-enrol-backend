@@ -93,6 +93,26 @@ public sealed class OrsIdLegacyWriterTests : IDisposable
         (await ReloadAsync(application)).Version.Should().Be(application.Version);
     }
 
+    // RA-867 review: applications written before RA-516 have no version field at all, and the alignment exists
+    // mostly to correct such historical data.
+    [Fact]
+    public async Task WriteAsync_CorrectsAnApplicationStoredWithNoVersionField()
+    {
+        var application = await ApplicationAsync(2026, Site(7, "007"));
+        await _factory
+            .GetCollection<MongoDB.Bson.BsonDocument>("accreditationApplications")
+            .UpdateOneAsync(
+                Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("_id", application.Id!.Value),
+                Builders<MongoDB.Bson.BsonDocument>.Update.Unset("version"),
+                cancellationToken: Ct
+            );
+        var unversioned = await ReloadAsync(application);
+
+        await OrsIdLegacyWriter.WriteAsync(_persistence, [unversioned], NewIds(("007", "003")), null, Ct);
+
+        (await ReloadAsync(application)).OverseasSites!.Sites.Single().OrsId.Should().Be("003");
+    }
+
     [Fact]
     public async Task WriteAsync_RefusesAConcurrentChange_AndWritesNothingToThatApplication()
     {

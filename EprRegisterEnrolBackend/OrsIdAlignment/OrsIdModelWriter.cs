@@ -56,8 +56,12 @@ public sealed class OrsIdModelWriter(ApplicationGroupStores stores)
             session,
             cancellationToken
         );
-        var releasedIds = released.Select(d => ObjectId.Parse(d.EntityId)).ToHashSet();
         var moving = MovingOrss(current, changes);
+        // An ORS that is moving is renumbered, never also released.
+        var releasedIds = released
+            .Select(d => ObjectId.Parse(d.EntityId))
+            .Where(id => moving.Values.All(o => o.EntityId != id))
+            .ToHashSet();
         RefuseIdsHeldOutsideTheChange(current, changes, moving, releasedIds);
 
         foreach (var discarded in current.Where(o => releasedIds.Contains(o.EntityId) && o.OrsId is not null))

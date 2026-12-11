@@ -141,6 +141,23 @@ public class OrsIdAlignmentPlannerTests
         result.Plan.Released.Should().Equal(discarded);
     }
 
+    // RA-867 review: the migration marks Discarded an ORS held only by applications that neither accredit nor are in
+    // flight, while legacy still holds it. Moving it is a renumber, not a release.
+    [Fact]
+    public void Plan_DoesNotReleaseADiscardedOrsThatIsItselfBeingMoved()
+    {
+        var holdings = new OrsIdHoldings(
+            [Site(2025, "009"), Site(2027, "010", siteId: 2)],
+            [],
+            [new DiscardedOrs("discarded-1", "009")]
+        );
+
+        var result = Plan(holdings, Pair("009", "010"), Pair("010", "009"));
+
+        result.IsValid.Should().BeTrue();
+        result.Plan!.Released.Should().BeEmpty();
+    }
+
     // ---------------- refusals ----------------
 
     [Theory]
