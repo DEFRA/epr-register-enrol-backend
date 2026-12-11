@@ -484,7 +484,7 @@ static WebApplication SetupApplication(WebApplication app)
     // RA-891: card payments are turned on one agency at a time.
     foreach (var service in PaymentRules.CardRegulatorCodes)
         startupLogger.LogInformation(
-            "GOV.UK Pay card payments for {Service} are {State} (GovPay__CardPaymentsEnabled).",
+            "GOV.UK Pay card payments flag for {Service} is {State} (GovPay__CardPaymentsEnabled).",
             service,
             govPayCfg.CardPaymentsEnabled.GetValueOrDefault(service) ? "on" : "off"
         );

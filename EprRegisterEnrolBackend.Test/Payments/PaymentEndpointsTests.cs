@@ -411,6 +411,28 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.CreatedIn.Should().Equal("EA");
     }
 
+    // RA-891 AC06: turning an agency off stops new card payments only; one already started is still checked and
+    // completed.
+    [Fact]
+    public async Task A_card_payment_started_before_its_agency_was_turned_off_still_completes()
+    {
+        Client(Nation.Wales, nrwEnabled: false);
+        var request = Seed(Charged);
+        var card = SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.InProgress,
+            finished: false,
+            govUkPayService: "NRW"
+        );
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        (await Status(request, verify: true)).GetProperty("state").GetString().Should().Be("Paid");
+
+        _govPay.CheckedIn.Should().Contain("NRW");
+        _payments.All.Single(p => p.PaymentId == card.PaymentId).Status.Should().Be(PaymentStatus.Succeeded);
+    }
+
     // RA-860: a missing key is asked about last, so an already-paid request still says so.
     [Fact]
     public async Task Create_says_already_paid_before_card_is_not_available()
