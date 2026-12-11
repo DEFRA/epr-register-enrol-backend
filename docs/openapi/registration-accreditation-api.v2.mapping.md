@@ -70,6 +70,11 @@ is the same from one page to the next. The `granted_search_sort` index
 `(applicationStatus, accreditationReference, _id)` backs that sort for a search across all
 organisations.
 
+Fetch (`GET /v2/accreditations/fetch`, RA-778) selects the same records as search, with the same filters
+under `filter[...]` names (`filter[accreditationYear]` is `year`, `filter[latestStatus.status]` is `status`).
+They are ordered by application `_id`, which never changes, and the cursor holds the last one served. The
+`granted_fetch_sort` index `(applicationStatus, _id)` backs it.
+
 `status` maps only for `approved` today: it is the only API status with stored data. `suspended`,
 `cancelled` and `withdrawn` are valid values and always return an empty page (`totalItems` 0), until case management
 sends them and the filter has a source for them.

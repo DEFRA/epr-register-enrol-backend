@@ -105,6 +105,19 @@ public interface IAccreditationApplicationPersistence
     );
 
     /// <summary>
+    /// RA-778: up to <paramref name="limit"/> granted accreditations, as
+    /// <see cref="SearchGrantedAccreditationsAsync"/> selects them, in application id order, starting after
+    /// <paramref name="after"/>. The order key never changes, so a walk returns each one at most once. Read-only.
+    /// </summary>
+    Task<IReadOnlyList<AccreditationApplicationModel>> FetchGrantedAccreditationsAsync(
+        GrantedAccreditationFilter filter,
+        int firstYear,
+        ObjectId? after,
+        int limit,
+        TimeSpan? maxTime = null
+    );
+
+    /// <summary>
     /// Every application, of any status, for an organisation's registration (by its visible
     /// organisation number and registration number), from <paramref name="firstYear"/> on, ordered
     /// by year. This backend holds no registration of its own, so these applications are the

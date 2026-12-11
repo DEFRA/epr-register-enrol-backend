@@ -105,6 +105,38 @@ accreditation's tonnage band history. BES evidence is not served. The
 [Response reference](#response-reference) and [Common questions](#common-questions) below give the fields and rules, including which overseas
 sites and interim sites are returned.
 
+### Reading every record (`/v2` fetch)
+
+If you read everything, rather than page through results for a person, use this route. `/v1` is
+unchanged, so switch when you are ready.
+
+| Route | Returns |
+| --- | --- |
+| `GET /v2/accreditations/fetch?page[size]=500` | every accreditation, in batches. The records are the same as `/v1` search items |
+
+```json
+{
+  "data": [],
+  "links": {
+    "self": "/v2/accreditations/fetch?page[size]=500",
+    "next": "/v2/accreditations/fetch?page[size]=500&page[after]=<cursor>"
+  },
+  "meta": { "page": { "size": 500 } }
+}
+```
+
+- Request the first batch, then request `links.next` as given until it is `null`. Sign each request
+  as usual. A batch can hold fewer records than you asked for, so only a `null` `next` means the end.
+- `page[size]` is 1 to 500, default 20. A larger value is a `400`.
+- It takes `filter[accreditationYear]`, `filter[organisationNumber]`,
+  `filter[registrationNumber]` and `filter[latestStatus.status]` (comma-separated, matches any).
+  They combine with AND. `next` carries them for you.
+- Records come in a fixed order. There is no sort and there are no totals.
+- Any other query parameter, including the `/v1` names such as `year` and `limit`, is a `400`.
+- The cursor is opaque. If a request is answered `invalid_cursor`, start again from the first batch.
+- Each record is returned at most once. A walk is not a snapshot: an accreditation granted while you
+  are walking may only appear in your next walk.
+
 ## Response reference
 
 Lists are wrapped in a page: `pageNumber`, `limit`, `totalItems` and `items`. Fields with no value
@@ -369,7 +401,7 @@ routes.
 
 ### How do I read every accreditation?
 
-Request pages with `pageNumber=1,2,3…` and `limit=500`, the largest allowed, until you have
+Use [`/v2` fetch](#reading-every-record-v2-fetch). On `/v1`, request pages with `pageNumber=1,2,3…` and `limit=500`, the largest allowed, until you have
 `totalItems` items. Results are ordered by accreditation number, so the order is stable between pages.
 A page of 500 can be several megabytes and takes longer than a small one, so allow for that in your
 timeout. If a request is answered `503` (`query_timeout`), use a smaller `limit`.
@@ -419,6 +451,7 @@ Errors are `application/problem+json` with `status`, `detail`, a stable `code` a
 | 404 | `registration_not_found` | no application from 2027 on for that organisation and registration |
 | 404 | `not_found` | no such route |
 | 400 | `invalid_organisation_number`, `invalid_registration_number`, `invalid_year`, `invalid_ors_id`, `invalid_paging`, `invalid_status` | bad input |
+| 400 | `unknown_parameter`, `repeated_parameter`, `sort_not_supported`, `invalid_cursor` | `/v2` fetch only: see [Reading every record](#reading-every-record-v2-fetch) |
 | 405 | `method_not_allowed` | any method other than GET |
 | 429 | `rate_limited` | too many requests: wait for the `Retry-After` seconds |
 | 503 | `query_timeout` | the database stopped a query for taking too long: retry, with a narrower search if you can |
@@ -432,7 +465,7 @@ and no trailing newline, then that you use the secret for this client and enviro
 
 ## Versioning and deprecation
 
-The version is in the path, so the routes above are version 1.
+The version is in the path. The `/v2` fetch route is served alongside `/v1`, which is unchanged.
 
 **Provisional for now.** The spec is a draft (`0.2.0-draft`). Until ReEx has consumed the API and
 we have settled its shape with them, we may make breaking changes to `/v1`, including to the fields
@@ -460,6 +493,8 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 ## What's new
 
+- A new `/v2` fetch route for reading every accreditation by cursor, with JSON:API-style `filter` and `page` parameters. See
+  [Reading every record](#reading-every-record-v2-fetch). `/v1` is unchanged.
 - Each application on `GET /v1/organisations/{organisationNumber}/registrations/{registrationNumber}`
   now has `createdAt`, the UTC time the application was started. That is when its overseas sites
   were copied from ReEx. If your client rejects fields it does not know, allow `createdAt` on a

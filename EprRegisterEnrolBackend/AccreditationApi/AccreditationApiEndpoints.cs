@@ -51,6 +51,8 @@ public static partial class AccreditationApiEndpoints
         group
             .MapGet($"{AccreditationRoute}/overseas-sites/{{orsId}}", GetOverseasSite)
             .WithName("GetAccreditedOverseasSite");
+
+        MapFetchEndpoints(group);
     }
 
     private static async Task<IResult> SearchAccreditations(
@@ -68,75 +70,39 @@ public static partial class AccreditationApiEndpoints
         int? year = null;
         if (query.TryGetValue("year", out var yearValue))
         {
-            if (
-                !int.TryParse(
-                    yearValue.ToString(),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var parsedYear
-                )
-                || parsedYear < MinSearchYear
-            )
-            {
-                return new ServiceProblemResult(
-                    StatusCodes.Status400BadRequest,
-                    "invalid_year",
-                    $"year must be a whole number from {MinSearchYear}, for example 2027."
-                );
-            }
-
-            year = parsedYear;
+            var problem = ParseYear(yearValue.ToString(), "year", out year);
+            if (problem is not null)
+                return problem;
         }
 
         int? organisationNumber = null;
         if (query.TryGetValue("organisationNumber", out var organisationValue))
         {
-            if (
-                !int.TryParse(
-                    organisationValue.ToString(),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var parsedOrganisation
-                )
-                || parsedOrganisation < 1
-            )
-            {
-                return new ServiceProblemResult(
-                    StatusCodes.Status400BadRequest,
-                    "invalid_organisation_number",
-                    "organisationNumber must be a whole number, for example 500027."
-                );
-            }
-
-            organisationNumber = parsedOrganisation;
+            var problem = ParseOrganisationNumber(
+                organisationValue.ToString(),
+                "organisationNumber",
+                out organisationNumber
+            );
+            if (problem is not null)
+                return problem;
         }
 
         string? registrationNumber = null;
         if (query.TryGetValue("registrationNumber", out var registrationValue))
         {
             registrationNumber = registrationValue.ToString();
-            if (!RegistrationNumberPattern().IsMatch(registrationNumber))
-            {
-                return new ServiceProblemResult(
-                    StatusCodes.Status400BadRequest,
-                    "invalid_registration_number",
-                    "registrationNumber must be letters, digits, hyphens or underscores, up to 40 characters."
-                );
-            }
+            var problem = CheckRegistrationNumber(registrationNumber, "registrationNumber");
+            if (problem is not null)
+                return problem;
         }
 
         string? status = null;
         if (query.TryGetValue("status", out var statusValue))
         {
             status = statusValue.ToString();
-            if (!SearchStatuses.Contains(status, StringComparer.Ordinal))
-            {
-                return new ServiceProblemResult(
-                    StatusCodes.Status400BadRequest,
-                    "invalid_status",
-                    $"status must be one of {string.Join(", ", SearchStatuses)}."
-                );
-            }
+            var problem = CheckStatus(status, "status");
+            if (problem is not null)
+                return problem;
         }
 
         var (items, total) = await accreditations.SearchAsync(
@@ -160,6 +126,67 @@ public static partial class AccreditationApiEndpoints
             }
         );
     }
+
+    // The filter checks that /v1 search and /v2 fetch share; each names the parameter its client sent.
+    private static IResult? ParseYear(string value, string parameter, out int? year)
+    {
+        year = null;
+        if (
+            !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            || parsed < MinSearchYear
+        )
+        {
+            return new ServiceProblemResult(
+                StatusCodes.Status400BadRequest,
+                "invalid_year",
+                $"{parameter} must be a whole number from {MinSearchYear}, for example 2027."
+            );
+        }
+
+        year = parsed;
+        return null;
+    }
+
+    private static IResult? ParseOrganisationNumber(
+        string value,
+        string parameter,
+        out int? organisationNumber
+    )
+    {
+        organisationNumber = null;
+        if (
+            !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            || parsed < 1
+        )
+        {
+            return new ServiceProblemResult(
+                StatusCodes.Status400BadRequest,
+                "invalid_organisation_number",
+                $"{parameter} must be a whole number, for example 500027."
+            );
+        }
+
+        organisationNumber = parsed;
+        return null;
+    }
+
+    private static IResult? CheckRegistrationNumber(string value, string parameter) =>
+        RegistrationNumberPattern().IsMatch(value)
+            ? null
+            : new ServiceProblemResult(
+                StatusCodes.Status400BadRequest,
+                "invalid_registration_number",
+                $"{parameter} must be letters, digits, hyphens or underscores, up to 40 characters."
+            );
+
+    private static IResult? CheckStatus(string value, string parameter) =>
+        SearchStatuses.Contains(value, StringComparer.Ordinal)
+            ? null
+            : new ServiceProblemResult(
+                StatusCodes.Status400BadRequest,
+                "invalid_status",
+                $"{parameter} must be one of {string.Join(", ", SearchStatuses)}."
+            );
 
     private static async Task<IResult> GetRegistration(
         string organisationNumber,
