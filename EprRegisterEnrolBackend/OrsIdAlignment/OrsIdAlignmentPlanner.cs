@@ -207,9 +207,7 @@ public static partial class OrsIdAlignmentPlanner
             var to = newIds[from];
             var records = recordsById[from];
             var latest = records.MaxBy(r => r.Year)!;
-            var outcome = IsBlank(pair.To) ? OrsIdChangeOutcome.Generated
-                : to == from ? OrsIdChangeOutcome.Unchanged
-                : OrsIdChangeOutcome.Corrected;
+            var outcome = OutcomeOf(pair, from, to);
 
             pairResults.Add(
                 new(from, to, outcome, latest.SiteName, latest.Country, records.Select(r => r.Year).Distinct().Order().ToList())
@@ -260,6 +258,15 @@ public static partial class OrsIdAlignmentPlanner
             }
         }
         return warnings;
+    }
+
+    private static OrsIdChangeOutcome OutcomeOf(OrsIdPair pair, string from, string to)
+    {
+        if (IsBlank(pair.To))
+        {
+            return OrsIdChangeOutcome.Generated;
+        }
+        return to == from ? OrsIdChangeOutcome.Unchanged : OrsIdChangeOutcome.Corrected;
     }
 
     private static bool IsBlank(string? value) => string.IsNullOrWhiteSpace(value);

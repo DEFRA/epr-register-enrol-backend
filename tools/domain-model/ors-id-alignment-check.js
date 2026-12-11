@@ -15,7 +15,9 @@
 // years, site ids and ORS IDs only: no names or addresses, except the site names in D, which are business names.
 
 const legacy = db.getCollection("accreditationApplications");
-const valid = /^(?!000)[0-9]{3}$/;
+const valid = /^(?!000)\d{3}$/;
+// How many entries of each list to print; the counts are always complete.
+const SHOWN = 50;
 
 const byRegistration = new Map();
 legacy
@@ -101,17 +103,17 @@ for (const [registrationNumber, rows] of byRegistration) {
 
 print(`Registrations with overseas sites: ${byRegistration.size}`);
 print(`A. sites with no ORS ID (fix by hand): ${missing.length}`);
-printjson(missing.slice(0, 50));
+printjson(missing.slice(0, SHOWN));
 print(
     `B. sites with a malformed ORS ID (the alignment can correct these): ${malformed.length}`,
 );
-printjson(malformed.slice(0, 50));
+printjson(malformed.slice(0, SHOWN));
 print(
     `C. ORS IDs held by more than one site in a year (ambiguous_ors_id; fix by hand): ${sharedInAYear.length}`,
 );
-printjson(sharedInAYear.slice(0, 50));
+printjson(sharedInAYear.slice(0, SHOWN));
 print(
     `D. ORS IDs held under different site names in different years (check before aligning): ${namesDiffer.length}`,
 );
-printjson(namesDiffer.slice(0, 50));
-print("Each list is cut at 50 entries; the counts are complete.");
+printjson(namesDiffer.slice(0, SHOWN));
+print(`Each list is cut at ${SHOWN} entries; the counts are complete.`);

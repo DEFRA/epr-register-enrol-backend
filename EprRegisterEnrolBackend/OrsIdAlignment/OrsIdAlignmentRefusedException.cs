@@ -40,8 +40,12 @@ public static class OrsIdAlignmentProblems
     public static int StatusFor(IEnumerable<OrsIdProblem> errors)
     {
         var kinds = errors.Select(e => e.Kind).ToHashSet();
-        return kinds.Contains(OrsIdProblemKind.Invalid) ? StatusCodes.Status400BadRequest
-            : kinds.Contains(OrsIdProblemKind.Conflict) ? StatusCodes.Status409Conflict
+        if (kinds.Contains(OrsIdProblemKind.Invalid))
+        {
+            return StatusCodes.Status400BadRequest;
+        }
+        return kinds.Contains(OrsIdProblemKind.Conflict)
+            ? StatusCodes.Status409Conflict
             : StatusCodes.Status422UnprocessableEntity;
     }
 
