@@ -135,7 +135,7 @@ public sealed class OrsIdAlignmentService(
         OrsIdAlignmentRequest Request,
         OrsIdAlignmentUser User,
         List<OrsIdPair> Pairs,
-        string BodyHash
+        string Hash
     );
 
     private async Task<IResult> ApplyAsync(Alignment alignment, OrsIdRegistration readBefore, CancellationToken cancellationToken)
