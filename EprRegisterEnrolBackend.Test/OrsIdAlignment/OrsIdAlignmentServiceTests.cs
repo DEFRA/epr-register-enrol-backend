@@ -3,11 +3,13 @@ using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
+using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
@@ -79,26 +81,37 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                     : new CaseManagementOrsIdResult(false, _caseManagementUpdatesAnyway, "Case Management answered 409.")
             );
 
-    // Runs the work outside any transaction, then reports that the commit failed, as the real unit of work answers
-    // when the commit throws after the work returned.
-    private sealed class CommitFailsUnitOfWork : IDualWriteUnitOfWork
+    // Runs the work in the real unit of work, then fails, as the commit does when it throws after the work returned:
+    // the unit of work rolls everything back and answers 500.
+    private sealed class CommitFailsUnitOfWork(IDualWriteUnitOfWork inner) : IDualWriteUnitOfWork
     {
-        public async Task<IResult> RunAsync(
+        public Task<IResult> RunAsync(
             string operation,
             string applicationId,
             Func<IClientSessionHandle?, CancellationToken, Task<IResult>> work,
             CancellationToken cancellationToken = default
-        )
-        {
-            await work(null, cancellationToken);
-            return Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "The change could not be saved.");
-        }
+        ) =>
+            inner.RunAsync(
+                operation,
+                applicationId,
+                async (session, token) =>
+                {
+                    await work(session, token);
+                    throw new InvalidOperationException("The commit failed.");
+                },
+                cancellationToken
+            );
     }
 
-    private OrsIdAlignmentService Service(bool dualWrite = true, bool legacyWrites = true, IDualWriteUnitOfWork? unitOfWorkOverride = null)
+    private OrsIdAlignmentService Service(
+        bool dualWrite = true,
+        bool legacyWrites = true,
+        bool commitFails = false,
+        IChangeRequestPersistence? changeRequests = null
+    )
     {
         var meters = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
-        IDualWriteUnitOfWork unitOfWork = unitOfWorkOverride ?? (dualWrite
+        IDualWriteUnitOfWork unitOfWork = (dualWrite
             ? new DualWriteUnitOfWork(
                 _factory,
                 new ApplicationGroupMigrator(_applications, _stores, _clock),
@@ -107,17 +120,21 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                 NullLogger<DualWriteUnitOfWork>.Instance
             )
             : new LegacyOnlyUnitOfWork());
+        if (commitFails)
+        {
+            unitOfWork = new CommitFailsUnitOfWork(unitOfWork);
+        }
         return new OrsIdAlignmentService(
             new OrsIdRegistrationReader(
                 _applications,
-                null,
+                changeRequests,
                 new RegistrationVersionStore(() => _stores.Registrations, _factory, _clock),
                 new OverseasSiteVersionStore(() => _stores.OverseasSites, _factory, _clock)
             ),
             unitOfWork,
             new OrsIdAlignmentWriters(
                 _applications,
-                null,
+                changeRequests,
                 new OrsIdModelWriter(_stores),
                 new OrsIdAlignmentRecordStore(_factory, NullLoggerFactory.Instance)
             ),
@@ -131,7 +148,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
     private static OverseasSiteModel Site(int siteId, string orsId) =>
         new() { SiteId = siteId, OrsId = orsId, SiteName = $"Site {orsId}", Country = "France" };
 
-    private async Task SeedAsync()
+    private async Task SeedAsync(string? registrationId = ReExRegistrationId)
     {
         foreach (var (year, workItem) in new[] { (2026, WorkItem2026), (2027, WorkItem2027) })
         {
@@ -139,7 +156,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                 new AccreditationApplicationModel
                 {
                     OrganisationId = "6512a0f0c0ffee0000000001",
-                    RegistrationId = ReExRegistrationId,
+                    RegistrationId = registrationId,
                     OrgId = 999999,
                     OrganisationName = "Test Exporter Ltd",
                     Nation = Nation.England,
@@ -422,13 +439,146 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
 
         var (status, _) = await AlignAsync(
             Request(NewRequestId(), ("007", "003")),
-            service: Service(unitOfWorkOverride: new CommitFailsUnitOfWork())
+            service: Service(commitFails: true)
         );
 
         status.Should().Be(StatusCodes.Status500InternalServerError);
         await _caseWorking.Received(1).CorrectOrsIdsAsync(
             Arg.Is<CaseManagementOrsIdCorrection>(c =>
                 c.WorkItems.Count == 2 && c.WorkItems.All(w => w.Sites.Single() == new CaseManagementOrsIdSite("7", "003", "007"))
+            ),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    // RA-867 review: a put-back names the request it undoes, so Case Management can refuse a slow original afterwards.
+    [Fact]
+    public async Task AlignAsync_SendsCaseManagementTheRequestId_AndAPutBackNamesTheRequestItUndoes()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: false);
+        var requestId = NewRequestId();
+
+        await AlignAsync(Request(requestId, ("007", "003")));
+
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c => c.RequestId == requestId && c.ReversalOf == null),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c => c.ReversalOf == requestId && c.RequestId != requestId && c.RequestId != null),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    // RA-867 review: the dry run runs the domain model's checks too, so it answers as the real run does.
+    [Fact]
+    public async Task AlignAsync_DryRun_RefusesAnIdTheModelHoldsThatLegacyDoesNot_AsTheRealRunDoes()
+    {
+        await SeedAsync();
+        await AlignAsync(Request(NewRequestId(), ("007", "006")));
+        var registration = (await _stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Eq(r => r.ReExRegistrationId, ReExRegistrationId),
+            cancellationToken: Ct
+        ))!;
+        await _stores.OverseasSites.Versions.InsertAsync(
+            new OverseasSiteEntity { RegistrationId = registration.EntityId, OrsId = "005", Status = OverseasSiteStatus.Proposed },
+            new ChangeInfo { Reason = ChangeReason.ReExImport },
+            cancellationToken: Ct
+        );
+        var request = Request(NewRequestId(), ("006", "005"));
+
+        var (dryStatus, dryBody) = await AlignAsync(request, dryRun: true);
+        var (realStatus, realBody) = await AlignAsync(request);
+
+        dryStatus.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(dryBody).Should().Equal("ors_id_taken");
+        realStatus.Should().Be(dryStatus);
+        ErrorCodes(realBody).Should().Equal(ErrorCodes(dryBody));
+    }
+
+    [Fact]
+    public async Task AlignAsync_DryRun_PassesARegistrationTheModelDoesNotHoldYet()
+    {
+        await SeedAsync();
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")), dryRun: true);
+
+        status.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("dryRun").GetBoolean().Should().BeTrue();
+    }
+
+    // RA-867 review: with the model on, applications with no Re/Ex registration id cannot be matched to it, so the
+    // alignment is refused rather than changing legacy and Case Management alone.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AlignAsync_RefusesAnApplicationGroupWithNoReExRegistrationId(bool dryRun)
+    {
+        await SeedAsync(registrationId: null);
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")), dryRun);
+
+        status.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(body).Should().Equal("registration_id_missing");
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, Ct);
+    }
+
+    // RA-867 review: a granted new ORS's change-request item is rewritten in Reg-Accred, so Case Management's copy is
+    // corrected too; a new ORS still in flight is neither.
+    [Fact]
+    public async Task AlignAsync_CorrectsTheCaseManagementWorkItemOfAGrantedNewOrs_ButNotOneStillInFlight()
+    {
+        await SeedAsync();
+        var grantedItem = Guid.NewGuid();
+        var inFlightItem = Guid.NewGuid();
+        var changeRequest = new AccreditationChangeRequest
+        {
+            OrganisationId = "6512a0f0c0ffee0000000001",
+            RegistrationId = ReExRegistrationId,
+            MaterialType = MaterialType.Plastic,
+            Year = 2027,
+            Sites =
+            [
+                new ChangeRequestSite
+                {
+                    ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+                    SiteId = 90,
+                    SiteName = "Granted",
+                    OrsId = "007",
+                    Status = ChangeItemStatus.Approved,
+                    CaseManagementWorkItemId = grantedItem,
+                },
+                new ChangeRequestSite
+                {
+                    ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+                    SiteId = 91,
+                    SiteName = "In flight",
+                    OrsId = "012",
+                    Status = ChangeItemStatus.Submitted,
+                    CaseManagementWorkItemId = inFlightItem,
+                },
+            ],
+        };
+        var requests = Substitute.For<IChangeRequestPersistence>();
+        requests.ListForRegistrationAsync("6512a0f0c0ffee0000000001", ReExRegistrationId, MaterialType.Plastic, Arg.Any<CancellationToken>())
+            .Returns([changeRequest]);
+        requests.UpdateAsync(default!, default, default).ReturnsForAnyArgs(true);
+
+        var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "003")), service: Service(changeRequests: requests));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c =>
+                c.WorkItems.Any(w => w.WorkItemId == grantedItem && w.Sites.Single() == new CaseManagementOrsIdSite("90", "007", "003"))
+                && c.WorkItems.All(w => w.WorkItemId != inFlightItem)
             ),
             "alice-1",
             "Alice Example",

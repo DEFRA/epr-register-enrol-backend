@@ -1120,14 +1120,16 @@ paths:
         share one, whatever the years.
 
         **All or nothing.** The IDs change in the legacy applications (and their undo copies), the domain
-        model and open in-year change requests, in one transaction, and Case Management is asked to
-        correct its copies last, before the commit. If Case Management cannot be updated, nothing changes
+        model and in-year change requests, in one transaction, and Case Management is asked to
+        correct its copies last, before the commit. Closed change requests (granted, refused, withdrawn)
+        follow their ORS too, as their Case Management work items do, so a later correction still finds
+        them; a new ORS still in flight is pending and is neither changed nor sent. If Case Management cannot be updated, nothing changes
         anywhere (`502`); send the same request again. Problems the request does not touch are returned
         as `warnings` and do not stop it. Every problem found is returned, in one `errors` array; the
         status is the most fundamental kind present.
 
-        A dry run (`dryRun=true`) runs every check and answers with what would change; nothing is written
-        or sent. A request id already applied answers with its original result and `changed: false`; the
+        A dry run (`dryRun=true`) runs every check, the domain model's included, and answers with what
+        would change; nothing is written or sent. A request id already applied answers with its original result and `changed: false`; the
         same id with a different body is `422` `request_id_reused`.
       parameters:
         - name: registrationNumber
@@ -1147,7 +1149,9 @@ paths:
         - name: x-cdp-user-name
           in: header
           required: false
-          description: The user's display name, for Case Management's audit history. Part of the signature.
+          description: >-
+            The user's display name, for Case Management's audit history. Optional: without it the history
+            names the user by id only. Part of the signature.
           schema: { type: string }
           x-personal-data: true
       requestBody:
@@ -1169,7 +1173,10 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
         '401':
-          description: Not signed correctly, or no user named (`user_required`).
+          description: >-
+            No user named (`user_required`, in the `errors[]` shape of this operation), or not signed correctly
+            (the single-`code` problem every signed route gives: `missing_header`, `unknown_client`,
+            `invalid_timestamp`, `expired_timestamp`, `invalid_signature`, `reused_nonce`).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
@@ -1184,7 +1191,9 @@ paths:
             Nothing changed. `stale_ors_id` (no ORS holds a `from` any more), `ambiguous_ors_id` (one year
             holds two sites with a `from`), `duplicate_ors_id` (two pairs end on one ID), `ors_id_taken` (a
             `to` is held by an ORS outside the request, or a new ORS on an open change request, named by its
-            IYC-ORS reference), `concurrent_change` (send again), `registration_ambiguous`.
+            IYC-ORS reference), `concurrent_change` (send again), `registration_ambiguous`, `registration_id_missing` (the applications hold
+            no Re/Ex registration id, so the domain model cannot be matched), `model_out_of_step` (the domain
+            model holds no ORS for an ID legacy holds). A dry run gives the same answers.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }

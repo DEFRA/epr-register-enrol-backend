@@ -1028,6 +1028,8 @@ public class HttpCaseWorkingApiAdapter(
         {
             reason = correction.Reason,
             source = correction.Source,
+            requestId = correction.RequestId,
+            reversalOf = correction.ReversalOf,
             workItems = correction.WorkItems.Select(w => new
             {
                 workItemId = w.WorkItemId,

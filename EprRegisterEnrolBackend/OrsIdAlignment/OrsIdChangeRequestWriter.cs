@@ -9,8 +9,10 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 ///
 /// <list type="bullet">
 ///   <item>Every item holding an old ID gets the new one, closed (granted, refused, withdrawn) items included: Case
-///   Management corrects their work items too, and a later correction must find them (James, 2026-12-11). The
-///   request's <c>retiredOrsIds</c> are history and are not changed.</item>
+///   Management corrects their work items too, and a later correction must find them. Decided in the RA-867 design
+///   review (James Atherton, 2026-12-11), reversing the ticket's "closed requests are left as history": a closed item
+///   that kept the old ID would stop matching its ORS. The request's <c>retiredOrsIds</c> are history and are not
+///   changed.</item>
 ///   <item>An accredited site's item keeps its <c>SiteId</c>, because its grant finds the legacy site by
 ///   <c>SiteId</c> and <c>OrsId</c>, and the legacy <c>SiteId</c> does not change. A closed item keeps its
 ///   <c>SiteId</c> whatever it is: its grant has run.</item>
@@ -24,6 +26,12 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 /// </summary>
 public static class OrsIdChangeRequestWriter
 {
+    /// <summary>
+    /// Whether an item's ORS ID follows its ORS when the ORS is renumbered: every item but a new ORS still in flight,
+    /// which is pending and refused as a clash instead. The Case Management correction sends exactly these items.
+    /// </summary>
+    public static bool FollowsItsOrs(ChangeRequestSite item) => !(item.IsNewSite && item.Status.IsActive());
+
     public static async Task WriteAsync(
         IChangeRequestPersistence persistence,
         IReadOnlyList<AccreditationChangeRequest> requests,
@@ -50,7 +58,7 @@ public static class OrsIdChangeRequestWriter
     private static bool Correct(AccreditationChangeRequest request, IReadOnlyDictionary<string, string> newIdsByOldId)
     {
         var changed = false;
-        foreach (var item in request.Sites.Where(s => !(s.IsNewSite && s.Status.IsActive())))
+        foreach (var item in request.Sites.Where(FollowsItsOrs))
         {
             if (item.OrsId is not { } oldId || !newIdsByOldId.TryGetValue(oldId, out var newId) || newId == oldId)
             {

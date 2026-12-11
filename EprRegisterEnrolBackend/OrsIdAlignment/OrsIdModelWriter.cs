@@ -17,18 +17,39 @@ public sealed record OrsIdChangeContext(string? ChangedBy, string Reason);
 ///   <item>Each ORS is renumbered in place: a new version of the same entity, so every application's and
 ///   Accreditation's link to it stays valid.</item>
 ///   <item>Only one current ORS of a registration may hold an ID. A discarded ORS whose ID is needed is released
-///   (cleared) first, and an ORS whose new ID another ORS in the change still holds is cleared on the way, so a swap
-///   never holds the same ID twice.</item>
+///   (cleared) first, and every ORS holding an ID that another ORS in the change is moving to is cleared on the way,
+///   so a swap or a chain (001 to 002 and 002 to 003) never holds the same ID twice, whatever the order of the pairs.</item>
 ///   <item>Each Accreditation's copy of a corrected ID (<see cref="AccreditationOverseasSiteEntry.OrsId"/>) is updated:
 ///   the sync never rewrites an existing Accreditation.</item>
 /// </list>
 ///
 /// Every change is recorded with <see cref="ChangeReason.OrsIdCorrected"/>. An ID held by a model ORS outside the
-/// change is refused (<c>ors_id_taken</c>); a model with no ORS holding an old ID is out of step with legacy, which is
-/// a fault, so it throws and the whole alignment rolls back.
+/// change is refused (<c>ors_id_taken</c>), and so is a model with no ORS holding an old ID (<c>model_out_of_step</c>:
+/// it has drifted from legacy, so the alignment cannot be applied to both). <see cref="CheckAsync"/> runs just those
+/// checks, so a dry run says what a real run would.
 /// </summary>
 public sealed class OrsIdModelWriter(ApplicationGroupStores stores)
 {
+    private sealed record Loaded(
+        RegistrationEntity Registration,
+        Dictionary<string, string> Changes,
+        Dictionary<string, OverseasSiteEntity> Moving,
+        HashSet<ObjectId> ReleasedIds,
+        List<OverseasSiteEntity> Current
+    );
+
+    /// <summary>
+    /// Every check <see cref="WriteAsync"/> makes before writing, and no write. Throws when it would refuse. A
+    /// registration the model does not hold yet passes: the real run migrates it from legacy first.
+    /// </summary>
+    public async Task CheckAsync(
+        string reExRegistrationId,
+        IReadOnlyDictionary<string, string> newIdsByOldId,
+        IReadOnlyList<DiscardedOrs> released,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) => await LoadAsync(reExRegistrationId, newIdsByOldId, released, session, modelMayBeAbsent: true, cancellationToken);
+
     public async Task WriteAsync(
         string reExRegistrationId,
         IReadOnlyDictionary<string, string> newIdsByOldId,
@@ -38,42 +59,22 @@ public sealed class OrsIdModelWriter(ApplicationGroupStores stores)
         CancellationToken cancellationToken
     )
     {
-        var changes = newIdsByOldId.Where(kv => kv.Key != kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        if (changes.Count == 0 && released.Count == 0)
+        if (await LoadAsync(reExRegistrationId, newIdsByOldId, released, session, modelMayBeAbsent: false, cancellationToken) is not { } loaded)
         {
             return;
         }
-
-        var registration =
-            await stores.Registrations.Versions.FindCurrentAsync(
-                Builders<RegistrationEntity>.Filter.Eq(r => r.ReExRegistrationId, reExRegistrationId),
-                session,
-                cancellationToken
-            ) ?? throw new InvalidOperationException("The domain model has no Registration for this registration.");
-
-        var current = await stores.OverseasSites.Versions.FindAllCurrentAsync(
-            Builders<OverseasSiteEntity>.Filter.Eq(o => o.RegistrationId, registration.EntityId),
-            session,
-            cancellationToken
-        );
-        var moving = MovingOrss(current, changes);
-        // An ORS that is moving is renumbered, never also released.
-        var releasedIds = released
-            .Select(d => ObjectId.Parse(d.EntityId))
-            .Where(id => moving.Values.All(o => o.EntityId != id))
-            .ToHashSet();
-        RefuseIdsHeldOutsideTheChange(current, changes, moving, releasedIds);
+        var (registration, changes, moving, releasedIds, current) = loaded;
 
         foreach (var discarded in current.Where(o => releasedIds.Contains(o.EntityId) && o.OrsId is not null))
         {
             await SetOrsIdAsync(discarded, null, Change(context, discarded.OrsId!, ""), session, cancellationToken);
         }
 
-        // Clear, first, every ORS whose new ID another moving ORS still holds, so no two hold one ID at once.
-        var heldByAnotherMover = changes.Keys.ToHashSet(StringComparer.Ordinal);
+        // Clear, first, every ORS holding an ID that another moving ORS is moving to, so no two hold one ID at once.
+        var targets = changes.Values.ToHashSet(StringComparer.Ordinal);
         foreach (var (oldId, ors) in moving.ToList())
         {
-            if (heldByAnotherMover.Contains(changes[oldId]))
+            if (targets.Contains(oldId))
             {
                 moving[oldId] = await SetOrsIdAsync(ors, null, Change(context, oldId, ""), session, cancellationToken);
             }
@@ -93,6 +94,49 @@ public sealed class OrsIdModelWriter(ApplicationGroupStores stores)
         );
     }
 
+    // What the alignment changes in the model, or null when it changes nothing there. Refuses what cannot be written.
+    private async Task<Loaded?> LoadAsync(
+        string reExRegistrationId,
+        IReadOnlyDictionary<string, string> newIdsByOldId,
+        IReadOnlyList<DiscardedOrs> released,
+        IClientSessionHandle? session,
+        bool modelMayBeAbsent,
+        CancellationToken cancellationToken
+    )
+    {
+        var changes = newIdsByOldId.Where(kv => kv.Key != kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        if (changes.Count == 0 && released.Count == 0)
+        {
+            return null;
+        }
+
+        var registration = await stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Eq(r => r.ReExRegistrationId, reExRegistrationId),
+            session,
+            cancellationToken
+        );
+        if (registration is null)
+        {
+            return modelMayBeAbsent
+                ? null
+                : throw ModelOutOfStep("The domain model has no Registration for this registration.");
+        }
+
+        var current = await stores.OverseasSites.Versions.FindAllCurrentAsync(
+            Builders<OverseasSiteEntity>.Filter.Eq(o => o.RegistrationId, registration.EntityId),
+            session,
+            cancellationToken
+        );
+        var moving = MovingOrss(current, changes);
+        // An ORS that is moving is renumbered, never also released.
+        var releasedIds = released
+            .Select(d => ObjectId.Parse(d.EntityId))
+            .Where(id => moving.Values.All(o => o.EntityId != id))
+            .ToHashSet();
+        RefuseIdsHeldOutsideTheChange(current, changes, moving, releasedIds);
+        return new Loaded(registration, changes, moving, releasedIds, current);
+    }
+
     private static Dictionary<string, OverseasSiteEntity> MovingOrss(
         List<OverseasSiteEntity> current,
         Dictionary<string, string> changes
@@ -103,12 +147,16 @@ public sealed class OrsIdModelWriter(ApplicationGroupStores stores)
         {
             moving[oldId] =
                 current.SingleOrDefault(o => o.OrsId == oldId)
-                ?? throw new InvalidOperationException(
-                    "The domain model has no current ORS holding an ID the alignment corrects."
-                );
+                ?? throw ModelOutOfStep($"The domain model has no current ORS holding '{oldId}', which legacy holds.", oldId);
         }
         return moving;
     }
+
+    private static OrsIdAlignmentRefusedException ModelOutOfStep(string detail, params string[] orsIds) =>
+        new(
+            StatusCodes.Status409Conflict,
+            new OrsIdProblem(OrsIdProblemKind.Conflict, "model_out_of_step", detail + " Fix it by hand.", orsIds)
+        );
 
     private static void RefuseIdsHeldOutsideTheChange(
         List<OverseasSiteEntity> current,

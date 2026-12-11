@@ -165,7 +165,6 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
         var registration = (await Reader().ReadAsync(Number, null, Ct)).Registration!;
 
         registration.Holdings.Pending.Should().Equal(new PendingOrs("IYC-ORS-2027-0042", "012"));
-        registration.OpenChangeRequests.Should().Equal(open);
         // Closed requests are history in Reg-Accred, but their Case Management work items still hold the ID.
         registration.ChangeRequests.Should().Equal(open, closed);
     }
@@ -223,7 +222,6 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
 
         registration.RegistrationId.Should().BeNull();
         registration.Holdings.Sites.Should().ContainSingle();
-        registration.OpenChangeRequests.Should().BeEmpty();
         registration.Holdings.Discarded.Should().BeEmpty();
         await _requests.DidNotReceiveWithAnyArgs().ListForRegistrationAsync(default!, default!, default, Ct);
     }
@@ -235,7 +233,6 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
 
         var registration = (await Reader(inYearChanges: false).ReadAsync(Number, null, Ct)).Registration!;
 
-        registration.OpenChangeRequests.Should().BeEmpty();
         registration.Holdings.Pending.Should().BeEmpty();
     }
 }

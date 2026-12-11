@@ -30,6 +30,8 @@ const accreditations = db.getCollection("accreditationVersions");
 const applicationVersions = db.getCollection("applicationVersions");
 const alignments = db.getCollection("orsIdAlignments");
 const results = [];
+// Set by --eval 'var mode="..."': a global in mongosh, read through globalThis so it is declared here.
+const mode = globalThis.mode;
 
 function check(name, fn) {
     try {
@@ -48,7 +50,7 @@ function site(siteId, orsId, siteName, previous) {
         selected: true,
         operationCodes: [],
     };
-    if (previous)
+    if (previous) {
         doc.previousSites = [
             {
                 siteId,
@@ -58,6 +60,7 @@ function site(siteId, orsId, siteName, previous) {
                 operationCodes: [],
             },
         ];
+    }
     return doc;
 }
 

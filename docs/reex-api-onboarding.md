@@ -124,6 +124,9 @@ PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=tru
   new ID. Use `dryRun=true` first to see the result; nothing is written or sent.
 - **All or nothing.** Every problem comes back in one `errors` array and nothing changes. A `502`
   `case_management_update_failed` also changed nothing.
+- **Closed change requests follow their ORS.** A granted, refused or withdrawn in-year change request
+  holding a corrected ID gets the new ID too, as its Case Management work item does; a new ORS still in
+  flight is pending and is neither changed nor sent.
 - **Resend with the same `requestId`** after a timeout, a network error, a `502` or a `409`
   `concurrent_change`, signing it afresh. A request already applied answers with its original result
   and `changed: false`; the same `requestId` with a different body is `422` `request_id_reused`.
@@ -441,12 +444,20 @@ Errors are `application/problem+json` with `status`, `detail`, a stable `code` a
 | 404 | `registration_not_found` | no application from 2027 on for that organisation and registration |
 | 404 | `not_found` | no such route |
 | 400 | `invalid_organisation_number`, `invalid_registration_number`, `invalid_year`, `invalid_ors_id`, `invalid_paging`, `invalid_status` | bad input |
-| 405 | `method_not_allowed` | any method other than GET |
+| 405 | `method_not_allowed` | any method other than GET (the ORS ID alignment, under `/admin`, takes PUT) |
+| 400 | `invalid_request_id`, `reason_required`, `reason_too_long`, `pairs_required`, `from_required`, `invalid_ors_id` | bad input to the ORS ID alignment (`errors[]` shape, below) |
+| 401 | `user_required` | the ORS ID alignment needs `x-cdp-user-id` |
+| 409 | `stale_ors_id`, `ambiguous_ors_id`, `duplicate_ors_id`, `ors_id_taken`, `concurrent_change`, `registration_ambiguous`, `registration_id_missing`, `model_out_of_step` | the ORS ID alignment cannot be applied: nothing changed |
+| 422 | `duplicate_from`, `request_id_reused`, `ors_id_capacity_exceeded` | the ORS ID alignment was refused: nothing changed |
+| 502 | `case_management_update_failed` | Case Management could not be updated, so nothing changed: send the same request again |
+| 503 | `alignment_unavailable` | ORS IDs cannot be corrected at the moment |
 | 429 | `rate_limited` | too many requests: wait for the `Retry-After` seconds |
 | 503 | `query_timeout` | the database stopped a query for taking too long: retry, with a narrower search if you can |
 
-An unknown route (404 `not_found`) or a method other than GET (405) is answered before
-authentication, because it reveals nothing beyond the published API. Every route that returns
+The ORS ID alignment's own errors (the rows marked above) come as `errors[]`, a list of
+`{ code, detail, orsIds }` under one `title`, so every problem is returned at once; a signing failure on
+that route is the single-`code` problem above. An unknown route (404 `not_found`) or a method other than
+GET (405) is answered before authentication, because it reveals nothing beyond the published API. Every route that returns
 data checks the signature first.
 
 401 troubleshooting: check clock skew first, then that the payload has exactly two empty lines
@@ -481,6 +492,9 @@ first, and the notice period is agreed with each consumer.
 Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 ## What's new
+
+- `PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids` corrects a registration's ORS
+  IDs for a Re/Ex admin user (RA-867). It is the one write open to your client. See "Correcting ORS IDs".
 
 - Each item in `GET /v1/accreditations` now has the accreditation's `statusHistory`, the same as
   getting that accreditation, so you no longer need a call per accreditation for its status changes.
@@ -529,7 +543,7 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 - A request limit for each client (`429`, `rate_limited`, with `Retry-After`) and a time limit on
   queries (`503`, `query_timeout`).
 - Every error from `/v1`, including an unknown route (`404`, `not_found`) and a method other than
-  GET (`405`, `method_not_allowed`), is `application/problem+json` with a `code` and a `traceId`.
+  GET (`405`, `method_not_allowed`; the ORS ID alignment takes PUT), is `application/problem+json` with a `code` and a `traceId`.
 - A search for a year before 2027 is an empty page, and getting one is a `404`. This is now
   documented.
 

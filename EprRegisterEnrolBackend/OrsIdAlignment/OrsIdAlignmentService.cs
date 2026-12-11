@@ -35,15 +35,21 @@ public sealed record OrsIdAlignmentWriters(
 /// <list type="number">
 ///   <item>A malformed request is 400. A request id already applied answers with the result it got, marked
 ///   <c>changed: false</c>, or is refused (422 <c>request_id_reused</c>) if the body differs.</item>
-///   <item>A dry run reads the registration, runs every check (<see cref="OrsIdAlignmentPlanner"/>) and answers with
-///   what would change. Nothing is written and nothing is sent.</item>
+///   <item>A dry run reads the registration, runs every check (<see cref="OrsIdAlignmentPlanner"/>, then the domain
+///   model's: <see cref="OrsIdModelWriter.CheckAsync"/>) and answers with what would change. Nothing is written and
+///   nothing is sent.</item>
 ///   <item>A real run needs dual-write on and legacy writes on, so legacy and the model change in one transaction;
 ///   otherwise it is 503 <c>alignment_unavailable</c>. In the dual-write unit of work it reads and checks again, then
 ///   writes legacy (<see cref="OrsIdLegacyWriter"/>), the model (<see cref="OrsIdModelWriter"/>) and the open change
 ///   requests (<see cref="OrsIdChangeRequestWriter"/>), asks Case Management to correct its copies last, and keeps the
 ///   request (<see cref="OrsIdAlignmentRecordStore"/>). If Case Management refuses, everything rolls back and the
 ///   answer is 502 <c>case_management_update_failed</c>; any work items it changed anyway are put back.</item>
-///   <item>If the commit itself fails after Case Management applied its part, Case Management is put back too.</item>
+///   <item>If the commit itself fails after Case Management applied its part, Case Management is put back too. A
+///   put-back names the request it undoes, so Case Management never applies that request to a work item afterwards,
+///   even if the original call is still in flight.</item>
+///   <item>A registration whose applications hold no Re/Ex registration id cannot be matched to the domain model, so
+///   with the model on the alignment is refused (409 <c>registration_id_missing</c>) rather than changing legacy and
+///   Case Management alone.</item>
 /// </list>
 /// </summary>
 public sealed class OrsIdAlignmentService(
@@ -109,6 +115,14 @@ public sealed class OrsIdAlignmentService(
         }
         if (dryRun)
         {
+            try
+            {
+                await CheckModelAsync(registration, checkedPlan.Plan!, cancellationToken);
+            }
+            catch (OrsIdAlignmentRefusedException refused)
+            {
+                return refused.Result;
+            }
             return Results.Json(Body(request.RequestId!, registration, checkedPlan.Plan!, dryRun: true), s_json);
         }
 
@@ -189,17 +203,17 @@ public sealed class OrsIdAlignmentService(
         var newIds = NewIds(plan);
 
         // Built before the change requests are rewritten: Case Management holds the sites as they were.
-        var correction = CaseManagementCorrection(registration, newIds, request.Reason!);
+        var correction = CaseManagementCorrection(registration, newIds, request.Reason!, request.RequestId!);
 
         await OrsIdLegacyWriter.WriteAsync(writers.Applications, registration.Applications, newIds, session, token);
-        if (writers.ModelWriter is not null && registration.RegistrationId is { } reExRegistrationId && session is not null)
+        if (writers.ModelWriter is not null)
         {
             await writers.ModelWriter.WriteAsync(
-                reExRegistrationId,
+                RequireRegistrationId(registration),
                 newIds,
                 plan.Released,
                 new OrsIdChangeContext(user.UserId, request.Reason!),
-                session,
+                session ?? throw new InvalidOperationException("The domain model is written inside a transaction."),
                 token
             );
         }
@@ -247,6 +261,28 @@ public sealed class OrsIdAlignmentService(
         );
         return Results.Json(body, s_json);
     }
+
+    // The model's own checks, for a dry run, so it answers as the real run would.
+    private async Task CheckModelAsync(OrsIdRegistration registration, OrsIdAlignmentPlan plan, CancellationToken cancellationToken)
+    {
+        if (writers.ModelWriter is null)
+        {
+            return;
+        }
+        await writers.ModelWriter.CheckAsync(RequireRegistrationId(registration), NewIds(plan), plan.Released, null, cancellationToken);
+    }
+
+    // With the domain model on, an application with no Re/Ex registration id cannot be matched to it.
+    private static string RequireRegistrationId(OrsIdRegistration registration) =>
+        registration.RegistrationId
+        ?? throw new OrsIdAlignmentRefusedException(
+            StatusCodes.Status409Conflict,
+            Problem(
+                OrsIdProblemKind.Conflict,
+                "registration_id_missing",
+                "The applications with this registration number hold no Re/Ex registration id, so the domain model cannot be corrected with them. Fix it by hand."
+            )
+        );
 
     // Best effort, and never cancelled: the caller may have given up, but Case Management must not keep a correction
     // Reg-Accred rolled back. A failure is logged; a resend of the same request brings everything into line.
@@ -340,12 +376,13 @@ public sealed class OrsIdAlignmentService(
     /// <summary>
     /// Every Case Management work item holding a corrected ORS, as Case Management holds its sites: an application's
     /// work item under its legacy site ids, and every change request item's own work item (closed ones included) under
-    /// the item's site id.
+    /// the item's site id. A new ORS's item still in flight is left out: it is pending and not rewritten here.
     /// </summary>
     private static CaseManagementOrsIdCorrection CaseManagementCorrection(
         OrsIdRegistration registration,
         IReadOnlyDictionary<string, string> newIds,
-        string reason
+        string reason,
+        string requestId
     )
     {
         var workItems = new List<CaseManagementOrsIdWorkItem>();
@@ -367,7 +404,12 @@ public sealed class OrsIdAlignmentService(
         }
         foreach (var item in registration.ChangeRequests.SelectMany(r => r.Sites))
         {
-            if (item.CaseManagementWorkItemId is { } workItemId && !item.IsNewSite && item.OrsId is { } orsId && newIds.TryGetValue(orsId, out var to))
+            if (
+                item.CaseManagementWorkItemId is { } workItemId
+                && OrsIdChangeRequestWriter.FollowsItsOrs(item)
+                && item.OrsId is { } orsId
+                && newIds.TryGetValue(orsId, out var to)
+            )
             {
                 workItems.Add(
                     new CaseManagementOrsIdWorkItem(
@@ -377,7 +419,7 @@ public sealed class OrsIdAlignmentService(
                 );
             }
         }
-        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)]);
+        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)], requestId);
     }
 
     private static object Body(string requestId, OrsIdRegistration registration, OrsIdAlignmentPlan plan, bool dryRun)

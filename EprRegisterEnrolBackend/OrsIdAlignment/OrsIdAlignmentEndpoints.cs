@@ -21,7 +21,7 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 /// <para>
 /// Mapped beside the <c>/admin</c> group, not in it: the group's policy is admin-client-only and read-only, and a
 /// route's own policy is added to its group's, not used instead. Under the same prefix, so the admin API's error
-/// format and log redaction still apply. Only <see cref="ServiceClientPolicies.ReExClientId"/> may call it, and only
+/// format and log redaction still apply. Only <see cref="ServiceClientPolicies.ReExClientName"/> may call it, and only
 /// for a user named in the signed user headers.
 /// </para>
 /// </summary>

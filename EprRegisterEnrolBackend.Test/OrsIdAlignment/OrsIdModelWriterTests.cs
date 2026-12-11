@@ -193,12 +193,114 @@ public sealed class OrsIdModelWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task WriteAsync_FailsWhenTheModelHasNoOrsHoldingAnOldId()
+    public async Task WriteAsync_RefusesWhenTheModelHasNoOrsHoldingAnOldId()
     {
         await RegistrationAsync();
 
         var write = () => WriteAsync(new Dictionary<string, string> { ["007"] = "003" });
 
-        await write.Should().ThrowAsync<InvalidOperationException>();
+        (await write.Should().ThrowAsync<OrsIdAlignmentRefusedException>()).Which.Problem.Code.Should().Be("model_out_of_step");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_AppliesAChainOfPairs_InAnyOrderOfTheModelsOrss(bool holdersInsertedFirstToLast)
+    {
+        var registration = await RegistrationAsync();
+        OverseasSiteEntity first;
+        OverseasSiteEntity second;
+        if (holdersInsertedFirstToLast)
+        {
+            first = await OrsAsync(registration, "001");
+            second = await OrsAsync(registration, "002");
+        }
+        else
+        {
+            second = await OrsAsync(registration, "002");
+            first = await OrsAsync(registration, "001");
+        }
+
+        await WriteAsync(new Dictionary<string, string> { ["001"] = "002", ["002"] = "003" });
+
+        (await CurrentAsync(first))!.OrsId.Should().Be("002");
+        (await CurrentAsync(second))!.OrsId.Should().Be("003");
+    }
+
+    [Fact]
+    public async Task WriteAsync_AppliesAChainOfPairs_WhateverTheOrderTheyAreListedIn()
+    {
+        var registration = await RegistrationAsync();
+        var first = await OrsAsync(registration, "001");
+        var second = await OrsAsync(registration, "002");
+        var third = await OrsAsync(registration, "003");
+
+        await WriteAsync(new Dictionary<string, string> { ["003"] = "004", ["002"] = "003", ["001"] = "002" });
+
+        (await CurrentAsync(first))!.OrsId.Should().Be("002");
+        (await CurrentAsync(second))!.OrsId.Should().Be("003");
+        (await CurrentAsync(third))!.OrsId.Should().Be("004");
+    }
+
+    [Fact]
+    public async Task WriteAsync_AppliesACycleOfThree()
+    {
+        var registration = await RegistrationAsync();
+        var first = await OrsAsync(registration, "001");
+        var second = await OrsAsync(registration, "002");
+        var third = await OrsAsync(registration, "003");
+
+        await WriteAsync(new Dictionary<string, string> { ["001"] = "002", ["002"] = "003", ["003"] = "001" });
+
+        (await CurrentAsync(first))!.OrsId.Should().Be("002");
+        (await CurrentAsync(second))!.OrsId.Should().Be("003");
+        (await CurrentAsync(third))!.OrsId.Should().Be("001");
+    }
+
+    private async Task CheckAsync(IReadOnlyDictionary<string, string> newIds, string reExRegistrationId = ReExRegistrationId) =>
+        await new OrsIdModelWriter(_stores).CheckAsync(reExRegistrationId, newIds, [], null, Ct);
+
+    [Fact]
+    public async Task CheckAsync_RefusesWhatWriteAsyncWouldRefuse_AndWritesNothing()
+    {
+        var registration = await RegistrationAsync();
+        var ors = await OrsAsync(registration, "002");
+        await OrsAsync(registration, "004", OverseasSiteStatus.Proposed);
+
+        var check = () => CheckAsync(new Dictionary<string, string> { ["002"] = "004" });
+
+        (await check.Should().ThrowAsync<OrsIdAlignmentRefusedException>()).Which.Problem.Code.Should().Be("ors_id_taken");
+        (await CurrentAsync(ors))!.OrsId.Should().Be("002");
+        (await CurrentAsync(ors))!.Version.Should().Be(ors.Version);
+    }
+
+    [Fact]
+    public async Task CheckAsync_RefusesAnOldIdNoModelOrsHolds()
+    {
+        await RegistrationAsync();
+
+        var check = () => CheckAsync(new Dictionary<string, string> { ["007"] = "003" });
+
+        (await check.Should().ThrowAsync<OrsIdAlignmentRefusedException>()).Which.Problem.Code.Should().Be("model_out_of_step");
+    }
+
+    [Fact]
+    public async Task CheckAsync_PassesARegistrationTheModelDoesNotHoldYet()
+    {
+        var check = () => CheckAsync(new Dictionary<string, string> { ["007"] = "003" }, "not-yet-migrated");
+
+        await check.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task CheckAsync_PassesAChange_TheModelCanMake()
+    {
+        var registration = await RegistrationAsync();
+        await OrsAsync(registration, "001");
+        await OrsAsync(registration, "002");
+
+        var check = () => CheckAsync(new Dictionary<string, string> { ["001"] = "002", ["002"] = "003" });
+
+        await check.Should().NotThrowAsync();
     }
 }

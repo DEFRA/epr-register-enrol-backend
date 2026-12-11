@@ -31,12 +31,7 @@ public sealed record OrsIdRegistration(
     IReadOnlyList<AccreditationApplicationModel> Applications,
     IReadOnlyList<AccreditationChangeRequest> ChangeRequests,
     OrsIdHoldings Holdings
-)
-{
-    /// <summary>The change requests with an item still in flight: the only ones the alignment rewrites.</summary>
-    public IReadOnlyList<AccreditationChangeRequest> OpenChangeRequests { get; } =
-        [.. ChangeRequests.Where(r => r.Sites.Any(s => s.Status.IsActive()))];
-}
+);
 
 public sealed record OrsIdRegistrationLookup(OrsIdRegistrationLookupOutcome Outcome, OrsIdRegistration? Registration);
 

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 
 namespace EprRegisterEnrolBackend.Auth;
@@ -23,14 +22,18 @@ public static class ServiceClientPolicies
     public const string AdminClientName = "admin";
 
     /// <summary>
-    /// RA-867: Re/Ex's client, and only Re/Ex's client, by its client id. The one write a service client can make:
+    /// RA-867: Re/Ex's client, and only Re/Ex's client, by its configured name (<see cref="ReExClientName"/>), as the
+    /// <see cref="Admin"/> policy does, so a client id that differs by environment or case does not lock Re/Ex out. The one write a service client can make:
     /// the ORS ID alignment, on behalf of a Re/Ex admin user. Not limited to reads, and not the <see cref="Admin"/>
     /// policy: the admin client may not make the alignment, and Re/Ex may still not read the rest of <c>/admin</c>.
     /// </summary>
     public const string OrsIdAlignment = "ServiceClientOrsIdAlignment";
 
-    /// <summary>Re/Ex's client id, case-sensitive and the same in every environment (docs/reex-api-onboarding.md).</summary>
-    public const string ReExClientId = "epr-ReEx-Client";
+    /// <summary>
+    /// The configured <see cref="ServiceClientDefinition.Name"/> of Re/Ex's client (<c>reex</c> in cdp-app-config),
+    /// matched ignoring case.
+    /// </summary>
+    public const string ReExClientName = "reex";
 
     public static void AddServiceClientPolicies(this AuthorizationOptions options)
     {
@@ -41,7 +44,12 @@ public static class ServiceClientPolicies
                 policy
                     .AddAuthenticationSchemes(ServiceClientAuthenticationHandler.SchemeName)
                     .RequireAuthenticatedUser()
-                    .RequireClaim(ClaimTypes.NameIdentifier, ReExClientId)
+                    .RequireAssertion(context =>
+                        context.User.HasClaim(claim =>
+                            claim.Type == ServiceClientAuthenticationHandler.ClientNameClaimType
+                            && string.Equals(claim.Value, ReExClientName, StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
         );
         options.AddPolicy(
             Admin,
