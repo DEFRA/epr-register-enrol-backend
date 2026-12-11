@@ -923,10 +923,13 @@ ReEx `status` (`REGISTRATION_STATUS`: `created`, `approved`, `rejected`, `cancel
 onto the Registration, a new one or the current version, and a change is a new version with `lastChange.reason =
 ReExRefresh`. A seeded status copies ReEx's and is not checked against `VALID_REG_TRANSITIONS`, because ReEx masters
 it: the transitions below are ReEx's, not ones this service enforces. A missing or unrecognised ReEx status is logged at
-Error and fails the seed (§2.2 step 2), so a held status is never kept as if ReEx still said so. The migration makes no
-ReEx calls, so a Registration it creates is `created` until the next seed for it. The only other writers are the
-Development-only dev seeds (`DevRegistrationSeedService` and `DevExporterAccreditationSeedService`, through
-`RegistrationVersionDevSeed`), which insert their fixed registrations `approved`.
+Error and fails the seed (§2.2 step 2), so a held status is never kept as if ReEx still said so. Reads of the status
+for a decision (RA-885: the registration status endpoints and the change-request Approved gate) take ReEx's, not the
+held copy, and likewise fail when ReEx cannot answer (503) or sends a missing or unrecognised status (500), rather
+than fall back to the held status. The migration makes no ReEx calls, so a Registration it creates is `created` until
+the next seed for it. The only other writers are the Development-only dev seeds (`DevRegistrationSeedService` and
+`DevExporterAccreditationSeedService`, through `RegistrationVersionDevSeed`), which insert their fixed registrations
+`approved`.
 
 ```mermaid
 stateDiagram-v2
