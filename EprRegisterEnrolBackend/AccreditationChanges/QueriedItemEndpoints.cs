@@ -99,7 +99,6 @@ public static class QueriedItemEndpoints
             var requests = await services.Requests.ListAsync(organisationId, applicationId, services.CancellationToken);
             var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId));
             var item = request?.Sites.Find(s => s.ItemId == itemId);
-            // RA-667: a new ORS is answered on the registration's routes.
             // RA-667: a new ORS is answered on the registration's routes, as RA-856's update of a registered ORS is.
             if (request is null || item is null || item.IsNewSite || item.IsRegisteredUpdate)
                 return (Results.NotFound(), null);
