@@ -20,15 +20,23 @@ public enum OrsIdRegistrationLookupOutcome
 /// <summary>A registration as an ORS ID alignment reads it.</summary>
 /// <param name="RegistrationId">ReEx's registration id, shared by the applications; null if none holds one.</param>
 /// <param name="Applications">Every year's legacy application, earliest year first.</param>
-/// <param name="OpenChangeRequests">Change requests with an item still in flight; empty with in-year changes off.</param>
+/// <param name="ChangeRequests">
+/// Every change request, closed ones included: they are history in Reg-Accred, but their Case Management work items
+/// still hold the IDs. Empty with in-year changes off.
+/// </param>
 /// <param name="Holdings">Every ORS ID the registration holds, for <see cref="OrsIdAlignmentPlanner"/>.</param>
 public sealed record OrsIdRegistration(
     string RegistrationNumber,
     string? RegistrationId,
     IReadOnlyList<AccreditationApplicationModel> Applications,
-    IReadOnlyList<AccreditationChangeRequest> OpenChangeRequests,
+    IReadOnlyList<AccreditationChangeRequest> ChangeRequests,
     OrsIdHoldings Holdings
-);
+)
+{
+    /// <summary>The change requests with an item still in flight: the only ones the alignment rewrites.</summary>
+    public IReadOnlyList<AccreditationChangeRequest> OpenChangeRequests { get; } =
+        [.. ChangeRequests.Where(r => r.Sites.Any(s => s.Status.IsActive()))];
+}
 
 public sealed record OrsIdRegistrationLookup(OrsIdRegistrationLookupOutcome Outcome, OrsIdRegistration? Registration);
 
@@ -69,15 +77,15 @@ public sealed class OrsIdRegistrationReader(
         }
         var registrationId = registrationIds.SingleOrDefault();
 
-        var openChangeRequests = await OpenChangeRequestsAsync(applicationsOfNumber[0], registrationId, cancellationToken);
+        var changeRequests = await ChangeRequestsAsync(applicationsOfNumber[0], registrationId, cancellationToken);
         var holdings = new OrsIdHoldings(
             SiteRecords(applicationsOfNumber),
-            Pending(openChangeRequests),
+            Pending(changeRequests),
             await DiscardedAsync(registrationId, session, cancellationToken)
         );
         return new(
             OrsIdRegistrationLookupOutcome.Found,
-            new OrsIdRegistration(registrationNumber, registrationId, applicationsOfNumber, openChangeRequests, holdings)
+            new OrsIdRegistration(registrationNumber, registrationId, applicationsOfNumber, changeRequests, holdings)
         );
     }
 
@@ -91,7 +99,7 @@ public sealed class OrsIdRegistrationReader(
             .ToList();
 
     // With in-year changes off there is no change request persistence, and so no change request.
-    private async Task<List<AccreditationChangeRequest>> OpenChangeRequestsAsync(
+    private async Task<List<AccreditationChangeRequest>> ChangeRequestsAsync(
         AccreditationApplicationModel anyApplication,
         string? registrationId,
         CancellationToken cancellationToken
@@ -101,18 +109,18 @@ public sealed class OrsIdRegistrationReader(
         {
             return [];
         }
-        var all = await requests.ListForRegistrationAsync(
+        return await requests.ListForRegistrationAsync(
             anyApplication.OrganisationId,
             registrationId,
             anyApplication.MaterialType,
             cancellationToken
         );
-        return all.Where(r => r.Sites.Any(s => s.Status.IsActive())).ToList();
     }
 
-    // A new ORS's ID sits on its change request until the grant: it holds the ID but is in no application yet.
-    private static List<PendingOrs> Pending(IEnumerable<AccreditationChangeRequest> openChangeRequests) =>
-        openChangeRequests
+    // A new ORS's ID sits on its change request until the grant: it holds the ID but is in no application yet. Only
+    // an item still in flight holds it.
+    private static List<PendingOrs> Pending(IEnumerable<AccreditationChangeRequest> changeRequests) =>
+        changeRequests
             .SelectMany(r =>
                 r.Sites.Where(s => s.IsNewSite && s.Status.IsActive() && !string.IsNullOrWhiteSpace(s.OrsId))
                     .Select(s =>

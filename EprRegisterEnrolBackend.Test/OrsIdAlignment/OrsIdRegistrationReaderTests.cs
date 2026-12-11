@@ -166,6 +166,8 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
 
         registration.Holdings.Pending.Should().Equal(new PendingOrs("IYC-ORS-2027-0042", "012"));
         registration.OpenChangeRequests.Should().Equal(open);
+        // Closed requests are history in Reg-Accred, but their Case Management work items still hold the ID.
+        registration.ChangeRequests.Should().Equal(open, closed);
     }
 
     [Fact]
