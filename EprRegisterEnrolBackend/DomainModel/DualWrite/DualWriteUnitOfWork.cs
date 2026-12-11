@@ -37,6 +37,17 @@ public sealed class DualWriteUnitOfWork(
         {
             throw;
         }
+        catch (DualWriteAbortedException ex)
+        {
+            // The work chose to refuse: everything is rolled back and the caller gets the work's own answer. Not a
+            // fault, so not counted; the message is not logged, as it can name ids.
+            logger.LogInformation(
+                "Dual-write {Operation} was aborted by its work and rolled back: application {ApplicationId}",
+                operation,
+                applicationId
+            );
+            return ex.Result;
+        }
         catch (DomainRuleViolationException ex)
         {
             // A rule, not a fault: every retry fails the same way, so the caller is told which rule, not asked to

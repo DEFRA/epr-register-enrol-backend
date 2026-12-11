@@ -439,6 +439,36 @@ public sealed class DualWriteUnitOfWorkTests : IDisposable
         Assert.DoesNotContain("Jane", entry.Message);
     }
 
+    // RA-867: work that finds, part way through, that it must refuse rolls everything back and answers as it chose.
+    [Fact]
+    public async Task RunAsync_WorkAborts_RollsBackAndAnswersWithTheWorksResult()
+    {
+        var application = await SeedApplicationAsync();
+        var refusal = Results.Problem(statusCode: StatusCodes.Status502BadGateway, title: "Downstream refused");
+
+        var result = await UnitOfWork()
+            .RunAsync(
+                Operation,
+                application.Id.ToString()!,
+                async (session, token) =>
+                {
+                    await WriteBothAsync(application, session, token);
+                    throw new DualWriteAbortedException(refusal, "Jane Smith's downstream call failed");
+                },
+                Ct
+            );
+
+        Assert.Same(refusal, result);
+        Assert.Equal(ApplicationStatus.Saved, await StoredStatusAsync(application));
+        Assert.Null(await CurrentRegistrationAsync());
+        Assert.Empty(_failedOperations);
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.LogLevel);
+        Assert.Contains(application.Id.ToString()!, entry.Message);
+        Assert.DoesNotContain("Jane", entry.Message);
+    }
+
     [Fact]
     public async Task RunAsync_SyncFails_RollsBackTheWorkAndAnswers500()
     {
