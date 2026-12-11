@@ -4,6 +4,7 @@ using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
+using EprRegisterEnrolBackend.TestData;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -139,7 +140,13 @@ public sealed class RegistrationStatusBackfillMigration(
         var reEx = serviceProvider.GetRequiredService<IReExApiAdapter>();
 
         var registrations = await store.Versions.FindAllCurrentAsync(
-            Builders<RegistrationEntity>.Filter.Eq(x => x.Status, RegistrationStatus.Created),
+            Builders<RegistrationEntity>.Filter.Eq(x => x.Status, RegistrationStatus.Created)
+                // The RA-646 accreditation API fixtures (organisations 99xxxx) have made-up ReEx ids that ReEx answers
+                // with 404, so a lookup could only ever log an Error. They are not real registrations: leave them be.
+                & Builders<RegistrationEntity>.Filter.Nin(
+                    x => x.ReExRegistrationId,
+                    AccreditationApiTestData.ReExRegistrationIds
+                ),
             cancellationToken: cancellationToken,
             maxTime: ScanTimeout
         );
