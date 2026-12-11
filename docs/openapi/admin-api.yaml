@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Admin API (read)
+  title: Admin API (read, and Re/Ex's ORS ID alignment)
   version: 0.1.0-draft
   description: |
     DRAFT read-only API for internal Defra support tooling: the RREPW Reg-Accred admin service
@@ -14,6 +14,11 @@ info:
       (client ID plus HMAC-SHA256, `ServiceClientAuthenticationHandler`). The admin client's ID
       is configured in `ServiceClients`, and its secret is `AUTH_SHARED_SECRET__ADMIN`. Any other
       known client, such as ReEx, is refused with `403`.
+    * **One exception, and the one write (RA-867).**
+      `PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids` corrects a
+      registration's ORS IDs. Only ReEx's client (`epr-ReEx-Client`) may call it, on behalf of a
+      user named in the signed user headers; the admin client may not. ReEx still may not call
+      anything else here.
     * **Records are returned as stored, with little mapping.** Support staff need to see the
       data as the service holds it. That includes **personal data** (names, email addresses,
       phone numbers and addresses) and **commercially sensitive data** (the business plan).
@@ -57,6 +62,7 @@ tags:
   - name: Case management
   - name: Operator journey
   - name: Payments
+  - name: ORS ID alignment
 
 paths:
   /admin/accreditation-applications:
@@ -1095,6 +1101,115 @@ paths:
         '405': { $ref: '#/components/responses/MethodNotAllowed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/registrations/{registrationNumber}/overseas-sites/ors-ids:
+    put:
+      tags: [ORS ID alignment]
+      operationId: alignRegistrationOrsIds
+      summary: Correct a registration's ORS IDs (Re/Ex only)
+      description: |
+        **RA-867. The one write under `/admin`, and not for the admin client.** Re/Ex's backend
+        (`epr-ReEx-Client`) corrects the ORS IDs of a registration's overseas reprocessing sites (ORSs) on
+        behalf of a Re/Ex admin user, named in the signed `x-cdp-user-id` and `x-cdp-user-name` headers.
+        Any other client, the admin client included, is `403`. A request with no user is `401`
+        `user_required`.
+
+        Each pair names an ORS by the ID it holds now (`from`) and applies to every year's record of it.
+        A blank `to` gives the ORS a new ID: one above the highest the registration holds after the
+        change, in the order the pairs are sent. IDs are registration-wide: two different ORSs may not
+        share one, whatever the years.
+
+        **All or nothing.** The IDs change in the legacy applications (and their undo copies), the domain
+        model and open in-year change requests, in one transaction, and Case Management is asked to
+        correct its copies last, before the commit. If Case Management cannot be updated, nothing changes
+        anywhere (`502`); send the same request again. Problems the request does not touch are returned
+        as `warnings` and do not stop it. Every problem found is returned, in one `errors` array; the
+        status is the most fundamental kind present.
+
+        A dry run (`dryRun=true`) runs every check and answers with what would change; nothing is written
+        or sent. A request id already applied answers with its original result and `changed: false`; the
+        same id with a different body is `422` `request_id_reused`.
+      parameters:
+        - name: registrationNumber
+          in: path
+          required: true
+          description: The registration's current number. A previous number is not accepted.
+          schema: { type: string, example: R27ER5000270036PL }
+        - name: dryRun
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: x-cdp-user-id
+          in: header
+          required: true
+          description: The Re/Ex admin user the change is made for. Part of the signature.
+          schema: { type: string }
+        - name: x-cdp-user-name
+          in: header
+          required: false
+          description: The user's display name, for Case Management's audit history. Part of the signature.
+          schema: { type: string }
+          x-personal-data: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrsIdAlignmentRequest' }
+      responses:
+        '200':
+          description: What changed, or with `dryRun` what would change. A resend has `changed` false.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentResult' }
+        '400':
+          description: >-
+            Malformed: `invalid_request_id`, `reason_required`, `reason_too_long`, `pairs_required`,
+            `from_required`, or a `to` that is not blank or 001 to 999 (`invalid_ors_id`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '401':
+          description: Not signed correctly, or no user named (`user_required`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No registration has this current number (`registration_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '409':
+          description: >-
+            Nothing changed. `stale_ors_id` (no ORS holds a `from` any more), `ambiguous_ors_id` (one year
+            holds two sites with a `from`), `duplicate_ors_id` (two pairs end on one ID), `ors_id_taken` (a
+            `to` is held by an ORS outside the request, or a new ORS on an open change request, named by its
+            IYC-ORS reference), `concurrent_change` (send again), `registration_ambiguous`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '422':
+          description: >-
+            Nothing changed. `duplicate_from`, `request_id_reused`, `ors_id_capacity_exceeded` (no room
+            above 999).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502':
+          description: >-
+            Case Management could not be updated (`case_management_update_failed`), so nothing changed
+            anywhere. Send the same request again.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+        '503':
+          description: >-
+            `alignment_unavailable`: the IDs can only be corrected while legacy and the domain model are
+            written together (DomainModel DualWrite and LegacyWrites on).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
 
 components:
   parameters:
@@ -2367,3 +2482,87 @@ components:
           nullable: true
           description: '`AccreditationApplicationQuery`. Holds query responder contact details.'
           x-personal-data: true
+
+    # ---- ORS ID alignment (RA-867) --------------------------------------------------------------
+    OrsIdAlignmentRequest:
+      type: object
+      required: [requestId, pairs, reason]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: Made once per submission and sent again unchanged on any resend of it.
+        pairs:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/OrsIdPair' }
+        reason: { type: string, minLength: 1, maxLength: 500, example: Admin data correction }
+    OrsIdPair:
+      type: object
+      required: [from]
+      properties:
+        from:
+          type: string
+          description: The ID the ORS holds now, exactly as held, so a malformed ID can be corrected.
+          example: '007'
+        to:
+          type: string
+          nullable: true
+          description: The ID it should hold, 001 to 999. Blank or null gives it a new one.
+          example: '003'
+    OrsIdAlignmentResult:
+      type: object
+      required: [requestId, dryRun, changed, registrationNumber, pairs, released, warnings, applications]
+      properties:
+        requestId: { type: string, format: uuid }
+        dryRun: { type: boolean }
+        changed: { type: boolean, description: False when nothing changed, including on a resend. }
+        registrationNumber: { type: string }
+        pairs:
+          type: array
+          items:
+            type: object
+            required: [from, to, outcome, years]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              outcome: { type: string, enum: [unchanged, corrected, generated] }
+              siteName: { type: string, nullable: true }
+              country: { type: string, nullable: true }
+              years: { type: array, items: { type: integer } }
+        released:
+          type: array
+          description: IDs taken from discarded ORSs so they could be given out again.
+          items: { type: string }
+        warnings:
+          type: array
+          description: Problems on ORSs the request does not touch. They did not stop it.
+          items: { $ref: '#/components/schemas/OrsIdAlignmentProblemItem' }
+        applications:
+          type: array
+          description: The applications holding a changed ORS.
+          items:
+            type: object
+            properties:
+              applicationReference: { type: string, nullable: true }
+              accreditationNumber: { type: string, nullable: true }
+              year: { type: integer }
+    OrsIdAlignmentProblemItem:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, example: stale_ors_id }
+        detail: { type: string }
+        orsIds:
+          type: array
+          description: The ORS IDs, or IYC-ORS change request references, the problem is about.
+          items: { type: string }
+    OrsIdAlignmentProblem:
+      type: object
+      description: RFC 9457 problem details, with every problem found.
+      properties:
+        title: { type: string }
+        status: { type: integer }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/OrsIdAlignmentProblemItem' }

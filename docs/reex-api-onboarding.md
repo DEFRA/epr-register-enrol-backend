@@ -26,7 +26,7 @@ secret; both work until you have switched, then the old one is removed.
 
 ## Signing a request
 
-Send these headers on every request (all requests are `GET`):
+Send these headers on every request (all are `GET`, except the ORS ID correction below):
 
 | Header | Value |
 | --- | --- |
@@ -104,6 +104,29 @@ accreditation, never in search. Search items carry `statusTimeline` and, for exp
 accreditation's status history or tonnage band history. BES evidence is not served. The
 [Response reference](#response-reference) and [Common questions](#common-questions) below give the fields and rules, including which overseas
 sites and interim sites are returned.
+
+## Correcting ORS IDs (RA-867)
+
+One write is open to your client: correcting a registration's ORS IDs once regulators have approved
+the corrections, from your Admin UI. The full contract is in `docs/openapi/admin-api.yaml`
+(`alignRegistrationOrsIds`).
+
+```
+PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=true]
+{ "requestId": "<a new UUID per submission>", "reason": "Admin data correction",
+  "pairs": [ { "from": "007", "to": "003" }, { "from": "005", "to": null } ] }
+```
+
+- **Sign it for the user.** Send `x-cdp-user-id` (and `x-cdp-user-name`) for the Re/Ex admin user, and
+  put them in the payload in place of the two empty lines. A request with no user is `401`
+  `user_required`.
+- **A pair names an ORS by the ID it holds now** and applies to every year. A blank `to` gives it a
+  new ID. Use `dryRun=true` first to see the result; nothing is written or sent.
+- **All or nothing.** Every problem comes back in one `errors` array and nothing changes. A `502`
+  `case_management_update_failed` also changed nothing.
+- **Resend with the same `requestId`** after a timeout, a network error, a `502` or a `409`
+  `concurrent_change`, signing it afresh. A request already applied answers with its original result
+  and `changed: false`; the same `requestId` with a different body is `422` `request_id_reused`.
 
 ## Response reference
 
