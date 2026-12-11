@@ -1190,8 +1190,8 @@ paths:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
         '422':
           description: >-
-            Nothing changed. `duplicate_from`, `request_id_reused`, `ors_id_capacity_exceeded` (no room
-            above 999).
+            Nothing changed. `duplicate_from`, `request_id_reused` (already applied with a different body,
+            or for another registration), `ors_id_capacity_exceeded` (no room above 999).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
