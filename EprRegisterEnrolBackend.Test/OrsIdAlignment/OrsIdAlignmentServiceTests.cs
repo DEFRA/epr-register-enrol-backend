@@ -1,0 +1,317 @@
+using System.Diagnostics.Metrics;
+using System.Text.Json;
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel;
+using EprRegisterEnrolBackend.DomainModel.DualWrite;
+using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
+using EprRegisterEnrolBackend.OrsIdAlignment;
+using EprRegisterEnrolBackend.Registrations;
+using EprRegisterEnrolBackend.Test.TestSupport;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NSubstitute;
+
+namespace EprRegisterEnrolBackend.Test.OrsIdAlignment;
+
+// RA-867: the alignment as a whole: checked, written to legacy and the model in one transaction with Case Management
+// last, kept by request id, and either all of it or none of it.
+public sealed class OrsIdAlignmentServiceTests : IDisposable
+{
+    private const string Number = "R27ER5000270036PL";
+    private const string ReExRegistrationId = "6512a0f0c0ffee0000000002";
+    private static readonly Guid WorkItem2026 = Guid.Parse("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a26");
+    private static readonly Guid WorkItem2027 = Guid.Parse("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a27");
+    private static readonly OrsIdAlignmentUser Alice = new("alice-1", "Alice Example");
+
+    private readonly string _databaseName;
+    private readonly TestMongoDbClientFactory _factory;
+    private readonly AccreditationApplicationPersistence _applications;
+    private readonly ApplicationGroupStores _stores;
+    private readonly ICaseWorkingApiAdapter _caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+    private readonly TestClock _clock = new(new DateTime(2026, 12, 11, 3, 0, 0, DateTimeKind.Utc));
+
+    public OrsIdAlignmentServiceTests(MongoIntegrationFixture fixture)
+    {
+        _databaseName = MongoIntegrationFixture.NewDatabaseName("ors_id_service");
+        _factory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
+        _applications = new AccreditationApplicationPersistence(_factory, NullLoggerFactory.Instance);
+        var logs = NullLoggerFactory.Instance;
+        _stores = new ApplicationGroupStores(
+            new OrganisationPersistence(_factory, logs),
+            new RegistrationPersistence(_factory, logs, _clock),
+            new OverseasSitePersistence(_factory, logs, _clock),
+            new ApplicationVersionPersistence(_factory, logs, _clock),
+            new AccreditationPersistence(_factory, logs, _clock),
+            new MigrationConflictPersistence(_factory, logs)
+        );
+        StubCaseManagement();
+    }
+
+    public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    // Configured once, in the constructor: stubbing the substitute again would call this with a null argument.
+    private bool _caseManagementApplies = true;
+    private Guid[] _caseManagementUpdatesAnyway = [];
+
+    private void CaseManagementAnswers(bool applied, params Guid[] updated)
+    {
+        _caseManagementApplies = applied;
+        _caseManagementUpdatesAnyway = updated;
+    }
+
+    private void StubCaseManagement() =>
+        _caseWorking
+            .CorrectOrsIdsAsync(default!, default!, default, default)
+            .ReturnsForAnyArgs(call =>
+                _caseManagementApplies
+                    ? new CaseManagementOrsIdResult(true, [.. call.Arg<CaseManagementOrsIdCorrection>().WorkItems.Select(w => w.WorkItemId)], null)
+                    : new CaseManagementOrsIdResult(false, _caseManagementUpdatesAnyway, "Case Management answered 409.")
+            );
+
+    private OrsIdAlignmentService Service(bool dualWrite = true, bool legacyWrites = true)
+    {
+        var meters = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
+        IDualWriteUnitOfWork unitOfWork = dualWrite
+            ? new DualWriteUnitOfWork(
+                _factory,
+                new ApplicationGroupMigrator(_applications, _stores, _clock),
+                new ApplicationModelSync(_applications, _stores, _clock, NullLogger<ApplicationModelSync>.Instance),
+                new DualWriteMetrics(meters),
+                NullLogger<DualWriteUnitOfWork>.Instance
+            )
+            : new LegacyOnlyUnitOfWork();
+        return new OrsIdAlignmentService(
+            new OrsIdRegistrationReader(
+                _applications,
+                null,
+                new RegistrationVersionStore(() => _stores.Registrations, _factory, _clock),
+                new OverseasSiteVersionStore(() => _stores.OverseasSites, _factory, _clock)
+            ),
+            unitOfWork,
+            _applications,
+            null,
+            new OrsIdModelWriter(_stores),
+            _caseWorking,
+            new OrsIdAlignmentRecordStore(_factory, NullLoggerFactory.Instance),
+            Options.Create(new DomainModelConfig { DualWrite = dualWrite, LegacyWrites = legacyWrites }),
+            _clock,
+            NullLogger<OrsIdAlignmentService>.Instance
+        );
+    }
+
+    private static OverseasSiteModel Site(int siteId, string orsId) =>
+        new() { SiteId = siteId, OrsId = orsId, SiteName = $"Site {orsId}", Country = "France" };
+
+    private async Task SeedAsync()
+    {
+        foreach (var (year, workItem) in new[] { (2026, WorkItem2026), (2027, WorkItem2027) })
+        {
+            (await _applications.CreateAsync(
+                new AccreditationApplicationModel
+                {
+                    OrganisationId = "6512a0f0c0ffee0000000001",
+                    RegistrationId = ReExRegistrationId,
+                    OrgId = 999999,
+                    OrganisationName = "Test Exporter Ltd",
+                    Nation = Nation.England,
+                    Year = year,
+                    MaterialType = MaterialType.Plastic,
+                    ApplicationStatus = ApplicationStatus.Approved,
+                    ApplicationReference = $"AP{year}",
+                    RegistrationReference = Number,
+                    CaseManagementWorkItemId = workItem,
+                    OverseasSites = new AccreditationApplicationOverseasSites { Sites = [Site(7, "007"), Site(2, "002")] },
+                }
+            )).Should().NotBeNull();
+        }
+    }
+
+    private static OrsIdAlignmentRequest Request(string requestId, params (string From, string? To)[] pairs) =>
+        new(requestId, [.. pairs.Select(p => new OrsIdPair(p.From, p.To))], "Admin data correction");
+
+    private static string NewRequestId() => Guid.NewGuid().ToString();
+
+    private async Task<List<string?>> LegacyOrsIdsAsync() =>
+        [.. (await _applications.GetByRegistrationReferenceAsync(Number, null, Ct)).SelectMany(a => a.OverseasSites!.Sites).Select(s => s.OrsId)];
+
+    private async Task<List<string?>> ModelOrsIdsAsync() =>
+        [.. (await _stores.OverseasSites.Versions.FindAllCurrentAsync(Builders<OverseasSiteEntity>.Filter.Empty, cancellationToken: Ct)).Select(o => o.OrsId).Order()];
+
+    private static async Task<(int Status, JsonElement Body)> ExecuteAsync(IResult result)
+    {
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().AddProblemDetails().BuildServiceProvider() };
+        var body = new MemoryStream();
+        context.Response.Body = body;
+        await result.ExecuteAsync(context);
+        body.Position = 0;
+        var json = body.Length == 0 ? default : await JsonSerializer.DeserializeAsync<JsonElement>(body);
+        return (context.Response.StatusCode, json);
+    }
+
+    private async Task<(int Status, JsonElement Body)> AlignAsync(OrsIdAlignmentRequest request, bool dryRun = false, OrsIdAlignmentService? service = null) =>
+        await ExecuteAsync(await (service ?? Service()).AlignAsync(Number, request, Alice, dryRun, Ct));
+
+    private static IEnumerable<string?> ErrorCodes(JsonElement body) =>
+        body.GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("code").GetString());
+
+    [Fact]
+    public async Task AlignAsync_CorrectsLegacyTheModelAndCaseManagement_AndSaysWhatChanged()
+    {
+        await SeedAsync();
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("changed").GetBoolean().Should().BeTrue();
+        body.GetProperty("dryRun").GetBoolean().Should().BeFalse();
+        var pair = body.GetProperty("pairs").EnumerateArray().Single();
+        pair.GetProperty("to").GetString().Should().Be("003");
+        pair.GetProperty("outcome").GetString().Should().Be("corrected");
+        pair.GetProperty("years").EnumerateArray().Select(y => y.GetInt32()).Should().Equal(2026, 2027);
+        (await LegacyOrsIdsAsync()).Should().Equal("003", "002", "003", "002");
+        (await ModelOrsIdsAsync()).Should().Equal("002", "003");
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c =>
+                c.Reason == "Admin data correction"
+                && c.Source == "Re/Ex admin"
+                && c.WorkItems.Select(w => w.WorkItemId).SequenceEqual(new[] { WorkItem2026, WorkItem2027 })
+                && c.WorkItems.All(w => w.Sites.Single() == new CaseManagementOrsIdSite("7", "007", "003"))
+            ),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    [Fact]
+    public async Task AlignAsync_DryRun_SaysWhatWouldChange_AndChangesNothing()
+    {
+        await SeedAsync();
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", null)), dryRun: true);
+
+        status.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("dryRun").GetBoolean().Should().BeTrue();
+        body.GetProperty("pairs").EnumerateArray().Single().GetProperty("to").GetString().Should().Be("003");
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task AlignAsync_SameRequestAgain_ChangesNothing_AndReturnsTheOriginalResult()
+    {
+        await SeedAsync();
+        var request = Request(NewRequestId(), ("007", "003"));
+        await AlignAsync(request);
+        _caseWorking.ClearReceivedCalls();
+
+        var (status, body) = await AlignAsync(request);
+
+        status.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("changed").GetBoolean().Should().BeFalse();
+        body.GetProperty("pairs").EnumerateArray().Single().GetProperty("to").GetString().Should().Be("003");
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task AlignAsync_SameRequestIdWithADifferentBody_IsRefused()
+    {
+        await SeedAsync();
+        var requestId = NewRequestId();
+        await AlignAsync(Request(requestId, ("007", "003")));
+
+        var (status, body) = await AlignAsync(Request(requestId, ("002", "004")));
+
+        status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        ErrorCodes(body).Should().Equal("request_id_reused");
+    }
+
+    [Fact]
+    public async Task AlignAsync_CaseManagementRefuses_ChangesNothing_AndPutsBackWhatItChanged()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: false, updated: WorkItem2026);
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")));
+
+        status.Should().Be(StatusCodes.Status502BadGateway);
+        ErrorCodes(body).Should().Equal("case_management_update_failed");
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+        (await ModelOrsIdsAsync()).Should().NotContain("003");
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c =>
+                c.WorkItems.Single().WorkItemId == WorkItem2026
+                && c.WorkItems.Single().Sites.Single() == new CaseManagementOrsIdSite("7", "003", "007")
+            ),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    [Fact]
+    public async Task AlignAsync_RefusesARequestTheCheckerRejects_WithEveryProblem()
+    {
+        await SeedAsync();
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("009", "003"), ("007", "002")));
+
+        status.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(body).Should().BeEquivalentTo(["stale_ors_id"]);
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+    }
+
+    [Fact]
+    public async Task AlignAsync_IsNotFound_ForANumberNoApplicationHolds()
+    {
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")));
+
+        status.Should().Be(StatusCodes.Status404NotFound);
+        ErrorCodes(body).Should().Equal("registration_not_found");
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AlignAsync_IsUnavailable_UnlessDualWriteAndLegacyWritesAreOn(bool dualWrite, bool legacyWrites)
+    {
+        await SeedAsync();
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")), service: Service(dualWrite, legacyWrites));
+
+        status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        ErrorCodes(body).Should().Equal("alignment_unavailable");
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+    }
+
+    [Theory]
+    [InlineData("not-a-guid", "Admin data correction", "invalid_request_id")]
+    [InlineData("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01", " ", "reason_required")]
+    public async Task AlignAsync_RefusesAMalformedRequest(string requestId, string reason, string code)
+    {
+        var (status, body) = await AlignAsync(new OrsIdAlignmentRequest(requestId, [new OrsIdPair("007", "003")], reason));
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        ErrorCodes(body).Should().Equal(code);
+    }
+
+    [Fact]
+    public async Task AlignAsync_RefusesARequestWithNoPairs()
+    {
+        var (status, body) = await AlignAsync(new OrsIdAlignmentRequest(NewRequestId(), [], "Admin data correction"));
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        ErrorCodes(body).Should().Equal("pairs_required");
+    }
+}

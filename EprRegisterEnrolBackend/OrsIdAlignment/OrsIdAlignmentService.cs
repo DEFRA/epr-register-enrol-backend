@@ -1,0 +1,411 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel;
+using EprRegisterEnrolBackend.DomainModel.DualWrite;
+using Microsoft.Extensions.Options;
+using MongoDB.Driver;
+
+namespace EprRegisterEnrolBackend.OrsIdAlignment;
+
+/// <summary>An ORS ID alignment request as Re/Ex sends it.</summary>
+public sealed record OrsIdAlignmentRequest(string? RequestId, IReadOnlyList<OrsIdPair?>? Pairs, string? Reason);
+
+/// <summary>The Re/Ex admin user the request is made for, from the signed headers.</summary>
+public sealed record OrsIdAlignmentUser(string UserId, string? UserName);
+
+/// <summary>
+/// RA-867: applies an ORS ID alignment to a registration: all of it or none of it.
+///
+/// <list type="number">
+///   <item>A malformed request is 400. A request id already applied answers with the result it got, marked
+///   <c>changed: false</c>, or is refused (422 <c>request_id_reused</c>) if the body differs.</item>
+///   <item>A dry run reads the registration, runs every check (<see cref="OrsIdAlignmentPlanner"/>) and answers with
+///   what would change. Nothing is written and nothing is sent.</item>
+///   <item>A real run needs dual-write on and legacy writes on, so legacy and the model change in one transaction;
+///   otherwise it is 503 <c>alignment_unavailable</c>. In the dual-write unit of work it reads and checks again, then
+///   writes legacy (<see cref="OrsIdLegacyWriter"/>), the model (<see cref="OrsIdModelWriter"/>) and the open change
+///   requests (<see cref="OrsIdChangeRequestWriter"/>), asks Case Management to correct its copies last, and keeps the
+///   request (<see cref="OrsIdAlignmentRecordStore"/>). If Case Management refuses, everything rolls back and the
+///   answer is 502 <c>case_management_update_failed</c>; any work items it changed anyway are put back.</item>
+///   <item>If the commit itself fails after Case Management applied its part, Case Management is put back too.</item>
+/// </list>
+/// </summary>
+public sealed class OrsIdAlignmentService(
+    OrsIdRegistrationReader reader,
+    IDualWriteUnitOfWork unitOfWork,
+    IAccreditationApplicationPersistence applications,
+    IChangeRequestPersistence? changeRequests,
+    OrsIdModelWriter? modelWriter,
+    ICaseWorkingApiAdapter caseWorking,
+    OrsIdAlignmentRecordStore records,
+    IOptions<DomainModelConfig> domainModel,
+    TimeProvider clock,
+    ILogger<OrsIdAlignmentService> logger
+)
+{
+    public const string Operation = "OrsIdAlignment";
+    public const string Source = "Re/Ex admin";
+    public const int MaxReasonLength = 500;
+
+    private static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web);
+
+    public async Task<IResult> AlignAsync(
+        string registrationNumber,
+        OrsIdAlignmentRequest request,
+        OrsIdAlignmentUser user,
+        bool dryRun,
+        CancellationToken cancellationToken
+    )
+    {
+        if (Malformed(request) is { } malformed)
+        {
+            return Refuse(StatusCodes.Status400BadRequest, malformed);
+        }
+        var pairs = request.Pairs!.Select(p => p!).ToList();
+        var bodyHash = BodyHash(pairs, request.Reason!);
+
+        if (!dryRun)
+        {
+            if (!domainModel.Value.DualWrite || !domainModel.Value.LegacyWrites)
+            {
+                return Refuse(
+                    StatusCodes.Status503ServiceUnavailable,
+                    Problem(
+                        OrsIdProblemKind.Unprocessable,
+                        "alignment_unavailable",
+                        "ORS IDs can only be corrected while legacy and the domain model are written together."
+                    )
+                );
+            }
+            if (await AlreadyAppliedAsync(request.RequestId!, bodyHash, null, cancellationToken) is { } answered)
+            {
+                return answered;
+            }
+        }
+
+        var lookup = await reader.ReadAsync(registrationNumber, null, cancellationToken);
+        if (NotFoundOrAmbiguous(lookup) is { } unreadable)
+        {
+            return unreadable;
+        }
+        var registration = lookup.Registration!;
+        var checkedPlan = OrsIdAlignmentPlanner.Plan(registration.Holdings, pairs);
+        if (!checkedPlan.IsValid)
+        {
+            return OrsIdAlignmentProblems.Response(OrsIdAlignmentProblems.StatusFor(checkedPlan.Errors), checkedPlan.Errors);
+        }
+        if (dryRun)
+        {
+            return Results.Json(Body(request.RequestId!, registration, checkedPlan.Plan!, dryRun: true), s_json);
+        }
+
+        return await ApplyAsync(registrationNumber, request, user, pairs, bodyHash, registration, cancellationToken);
+    }
+
+    private async Task<IResult> ApplyAsync(
+        string registrationNumber,
+        OrsIdAlignmentRequest request,
+        OrsIdAlignmentUser user,
+        List<OrsIdPair> pairs,
+        string bodyHash,
+        OrsIdRegistration readBefore,
+        CancellationToken cancellationToken
+    )
+    {
+        CaseManagementOrsIdCorrection? appliedInCaseManagement = null;
+        var latest = readBefore.Applications[^1];
+
+        var result = await unitOfWork.RunAsync(
+            Operation,
+            latest.Id.ToString()!,
+            async (session, token) =>
+            {
+                appliedInCaseManagement = null;
+                if (await AlreadyAppliedAsync(request.RequestId!, bodyHash, session, token) is { } answered)
+                {
+                    return answered;
+                }
+
+                var lookup = await reader.ReadAsync(registrationNumber, session, token);
+                if (NotFoundOrAmbiguous(lookup) is not null)
+                {
+                    throw OrsIdAlignmentRefusedException.ConcurrentChange(
+                        "The registration changed while its ORS IDs were being corrected."
+                    );
+                }
+                var registration = lookup.Registration!;
+                var checkedPlan = OrsIdAlignmentPlanner.Plan(registration.Holdings, pairs);
+                if (!checkedPlan.IsValid)
+                {
+                    throw new OrsIdAlignmentRefusedException(
+                        OrsIdAlignmentProblems.StatusFor(checkedPlan.Errors),
+                        checkedPlan.Errors
+                    );
+                }
+                var plan = checkedPlan.Plan!;
+                var newIds = NewIds(plan);
+
+                // Built before the change requests are rewritten: Case Management holds the sites as they were.
+                var correction = CaseManagementCorrection(registration, newIds, request.Reason!);
+
+                await OrsIdLegacyWriter.WriteAsync(applications, registration.Applications, newIds, session, token);
+                if (modelWriter is not null && registration.RegistrationId is { } reExRegistrationId && session is not null)
+                {
+                    await modelWriter.WriteAsync(
+                        reExRegistrationId,
+                        newIds,
+                        plan.Released,
+                        new OrsIdChangeContext(user.UserId, request.Reason!),
+                        session,
+                        token
+                    );
+                }
+                if (changeRequests is not null)
+                {
+                    await OrsIdChangeRequestWriter.WriteAsync(changeRequests, registration.OpenChangeRequests, newIds, session, token);
+                }
+
+                if (correction.WorkItems.Count > 0)
+                {
+                    var answer = await caseWorking.CorrectOrsIdsAsync(correction, user.UserId, user.UserName, token);
+                    if (!answer.Applied)
+                    {
+                        await PutBackAsync(correction, answer.UpdatedWorkItemIds, user, token);
+                        throw new OrsIdAlignmentRefusedException(
+                            StatusCodes.Status502BadGateway,
+                            Problem(
+                                OrsIdProblemKind.Unprocessable,
+                                "case_management_update_failed",
+                                "Case Management could not be updated, so nothing was changed. Send the same request again."
+                            )
+                        );
+                    }
+                    appliedInCaseManagement = correction;
+                }
+
+                var body = Body(request.RequestId!, registration, plan, dryRun: false);
+                await records.InsertAsync(
+                    new OrsIdAlignmentRecord
+                    {
+                        RequestId = request.RequestId!,
+                        RegistrationNumber = registrationNumber,
+                        BodyHash = bodyHash,
+                        ResultJson = JsonSerializer.Serialize(body, s_json),
+                        AppliedAt = clock.GetUtcNow().UtcDateTime,
+                        AppliedBy = user.UserId,
+                    },
+                    session,
+                    token
+                );
+                logger.LogInformation(
+                    "ORS IDs corrected on registration {RegistrationNumber}: {Pairs} pairs, request {RequestId}",
+                    registrationNumber,
+                    pairs.Count,
+                    request.RequestId
+                );
+                return Results.Json(body, s_json);
+            },
+            cancellationToken
+        );
+
+        // The commit failed after Case Management applied its part: put Case Management back as well.
+        if (appliedInCaseManagement is not null && result is IStatusCodeHttpResult { StatusCode: >= 500 })
+        {
+            await PutBackAsync(
+                appliedInCaseManagement,
+                [.. appliedInCaseManagement.WorkItems.Select(w => w.WorkItemId)],
+                user,
+                CancellationToken.None
+            );
+        }
+        return result;
+    }
+
+    // Best effort: a failure is logged, and a resend of the same request brings everything into line.
+    private async Task PutBackAsync(
+        CaseManagementOrsIdCorrection correction,
+        IReadOnlyList<Guid> workItemIds,
+        OrsIdAlignmentUser user,
+        CancellationToken cancellationToken
+    )
+    {
+        if (workItemIds.Count == 0)
+        {
+            return;
+        }
+        var reversed = await caseWorking.CorrectOrsIdsAsync(correction.Reversed([.. workItemIds]), user.UserId, user.UserName, cancellationToken);
+        if (!reversed.Applied)
+        {
+            logger.LogError(
+                "Case Management kept ORS ID corrections on {Count} work items that Reg-Accred rolled back; a resend of the same request brings them into line",
+                workItemIds.Count
+            );
+        }
+    }
+
+    private async Task<IResult?> AlreadyAppliedAsync(
+        string requestId,
+        string bodyHash,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        var record = await records.GetAsync(requestId, session, cancellationToken);
+        if (record is null)
+        {
+            return null;
+        }
+        if (record.BodyHash != bodyHash)
+        {
+            return Refuse(
+                StatusCodes.Status422UnprocessableEntity,
+                Problem(
+                    OrsIdProblemKind.Unprocessable,
+                    "request_id_reused",
+                    "This request id was already applied with a different body."
+                )
+            );
+        }
+        var replay = JsonNode.Parse(record.ResultJson)!.AsObject();
+        replay["changed"] = false;
+        return Results.Json(replay, s_json);
+    }
+
+    private static IResult? NotFoundOrAmbiguous(OrsIdRegistrationLookup lookup) =>
+        lookup.Outcome switch
+        {
+            OrsIdRegistrationLookupOutcome.NotFound => Refuse(
+                StatusCodes.Status404NotFound,
+                Problem(OrsIdProblemKind.Unprocessable, "registration_not_found", "No registration has this as its current number.")
+            ),
+            OrsIdRegistrationLookupOutcome.Ambiguous => Refuse(
+                StatusCodes.Status409Conflict,
+                Problem(
+                    OrsIdProblemKind.Conflict,
+                    "registration_ambiguous",
+                    "Applications with this registration number belong to more than one registration. Fix it by hand."
+                )
+            ),
+            _ => null,
+        };
+
+    private static OrsIdProblem? Malformed(OrsIdAlignmentRequest request)
+    {
+        if (!Guid.TryParse(request.RequestId, out _))
+        {
+            return Problem(OrsIdProblemKind.Invalid, "invalid_request_id", "requestId must be a UUID.");
+        }
+        if (string.IsNullOrWhiteSpace(request.Reason))
+        {
+            return Problem(OrsIdProblemKind.Invalid, "reason_required", "A reason is required.");
+        }
+        if (request.Reason.Length > MaxReasonLength)
+        {
+            return Problem(OrsIdProblemKind.Invalid, "reason_too_long", $"The reason must be {MaxReasonLength} characters or fewer.");
+        }
+        if (request.Pairs is null || request.Pairs.Count == 0 || request.Pairs.Any(p => p is null))
+        {
+            return Problem(OrsIdProblemKind.Invalid, "pairs_required", "At least one from/to pair is required.");
+        }
+        return null;
+    }
+
+    private static Dictionary<string, string> NewIds(OrsIdAlignmentPlan plan) =>
+        plan.Pairs.Where(p => p.To != p.From).ToDictionary(p => p.From, p => p.To, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Every Case Management work item holding a corrected ORS, as Case Management holds its sites: an application's
+    /// work item under its legacy site ids, and every change request item's own work item (closed ones included) under
+    /// the item's site id.
+    /// </summary>
+    private static CaseManagementOrsIdCorrection CaseManagementCorrection(
+        OrsIdRegistration registration,
+        IReadOnlyDictionary<string, string> newIds,
+        string reason
+    )
+    {
+        var workItems = new List<CaseManagementOrsIdWorkItem>();
+        foreach (var application in registration.Applications)
+        {
+            if (application.CaseManagementWorkItemId is not { } workItemId)
+            {
+                continue;
+            }
+            var sites = (application.OverseasSites?.Sites ?? [])
+                .Where(s => s.OrsId is not null && newIds.ContainsKey(s.OrsId))
+                .Select(s => new CaseManagementOrsIdSite(s.SiteId.ToString(System.Globalization.CultureInfo.InvariantCulture), s.OrsId!, newIds[s.OrsId!]))
+                .ToList();
+            if (sites.Count > 0)
+            {
+                workItems.Add(new CaseManagementOrsIdWorkItem(workItemId, sites));
+            }
+        }
+        foreach (var item in registration.ChangeRequests.SelectMany(r => r.Sites))
+        {
+            if (item.CaseManagementWorkItemId is { } workItemId && !item.IsNewSite && item.OrsId is { } orsId && newIds.TryGetValue(orsId, out var to))
+            {
+                workItems.Add(
+                    new CaseManagementOrsIdWorkItem(
+                        workItemId,
+                        [new CaseManagementOrsIdSite(item.SiteId.ToString(System.Globalization.CultureInfo.InvariantCulture), orsId, to)]
+                    )
+                );
+            }
+        }
+        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)]);
+    }
+
+    private static object Body(string requestId, OrsIdRegistration registration, OrsIdAlignmentPlan plan, bool dryRun)
+    {
+        var changedOldIds = plan.SiteChanges.Select(c => c.Site.OrsId).ToHashSet(StringComparer.Ordinal);
+        return new
+        {
+            requestId,
+            dryRun,
+            changed = plan.Changed,
+            registrationNumber = registration.RegistrationNumber,
+            pairs = plan.Pairs.Select(p => new
+            {
+                from = p.From,
+                to = p.To,
+                outcome = p.Outcome.ToString().ToLowerInvariant(),
+                siteName = p.SiteName,
+                country = p.Country,
+                years = p.Years,
+            }),
+            released = plan.Released.Select(d => d.OrsId),
+            warnings = plan.Warnings.Select(OrsIdAlignmentProblems.Item),
+            applications = registration
+                .Applications.Where(a => (a.OverseasSites?.Sites ?? []).Any(s => changedOldIds.Contains(s.OrsId)))
+                .Select(a => new
+                {
+                    applicationReference = a.ApplicationReference,
+                    accreditationNumber = a.AccreditationReference,
+                    year = a.Year,
+                }),
+        };
+    }
+
+    private static string BodyHash(IEnumerable<OrsIdPair> pairs, string reason)
+    {
+        var canonical = JsonSerializer.Serialize(
+            new
+            {
+                pairs = pairs.Select(p => new { from = p.From, to = string.IsNullOrWhiteSpace(p.To) ? null : p.To }),
+                reason,
+            }
+        );
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    private static OrsIdProblem Problem(OrsIdProblemKind kind, string code, string detail) => new(kind, code, detail, []);
+
+    private static IResult Refuse(int statusCode, OrsIdProblem problem) =>
+        OrsIdAlignmentProblems.Response(statusCode, [problem]);
+}
