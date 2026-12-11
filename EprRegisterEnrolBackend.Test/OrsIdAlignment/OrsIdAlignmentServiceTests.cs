@@ -79,10 +79,26 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                     : new CaseManagementOrsIdResult(false, _caseManagementUpdatesAnyway, "Case Management answered 409.")
             );
 
-    private OrsIdAlignmentService Service(bool dualWrite = true, bool legacyWrites = true)
+    // Runs the work outside any transaction, then reports that the commit failed, as the real unit of work answers
+    // when the commit throws after the work returned.
+    private sealed class CommitFailsUnitOfWork : IDualWriteUnitOfWork
+    {
+        public async Task<IResult> RunAsync(
+            string operation,
+            string applicationId,
+            Func<IClientSessionHandle?, CancellationToken, Task<IResult>> work,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await work(null, cancellationToken);
+            return Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "The change could not be saved.");
+        }
+    }
+
+    private OrsIdAlignmentService Service(bool dualWrite = true, bool legacyWrites = true, IDualWriteUnitOfWork? unitOfWorkOverride = null)
     {
         var meters = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
-        IDualWriteUnitOfWork unitOfWork = dualWrite
+        IDualWriteUnitOfWork unitOfWork = unitOfWorkOverride ?? (dualWrite
             ? new DualWriteUnitOfWork(
                 _factory,
                 new ApplicationGroupMigrator(_applications, _stores, _clock),
@@ -90,7 +106,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                 new DualWriteMetrics(meters),
                 NullLogger<DualWriteUnitOfWork>.Instance
             )
-            : new LegacyOnlyUnitOfWork();
+            : new LegacyOnlyUnitOfWork());
         return new OrsIdAlignmentService(
             new OrsIdRegistrationReader(
                 _applications,
@@ -304,6 +320,68 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
 
         status.Should().Be(StatusCodes.Status400BadRequest);
         ErrorCodes(body).Should().Equal(code);
+    }
+
+    [Fact]
+    public async Task AlignAsync_CommitFailsAfterCaseManagementApplied_PutsCaseManagementBack()
+    {
+        await SeedAsync();
+
+        var (status, _) = await AlignAsync(
+            Request(NewRequestId(), ("007", "003")),
+            service: Service(unitOfWorkOverride: new CommitFailsUnitOfWork())
+        );
+
+        status.Should().Be(StatusCodes.Status500InternalServerError);
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c =>
+                c.WorkItems.Count == 2 && c.WorkItems.All(w => w.Sites.Single() == new CaseManagementOrsIdSite("7", "003", "007"))
+            ),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    [Fact]
+    public async Task AlignAsync_IsAmbiguous_WhenTheNumbersApplicationsBelongToTwoRegistrations()
+    {
+        await SeedAsync();
+        await _applications.CreateAsync(
+            new AccreditationApplicationModel
+            {
+                OrganisationId = "6512a0f0c0ffee0000000001",
+                RegistrationId = "6512a0f0c0ffee0000000099",
+                MaterialType = MaterialType.Plastic,
+                Year = 2028,
+                RegistrationReference = Number,
+            }
+        );
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "003")), dryRun: true);
+
+        status.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(body).Should().Equal("registration_ambiguous");
+    }
+
+    [Fact]
+    public async Task AlignAsync_RefusesAReasonOverTheLimit()
+    {
+        var (status, body) = await AlignAsync(
+            new OrsIdAlignmentRequest(NewRequestId(), [new OrsIdPair("007", "003")], new string('r', OrsIdAlignmentService.MaxReasonLength + 1))
+        );
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        ErrorCodes(body).Should().Equal("reason_too_long");
+    }
+
+    [Fact]
+    public async Task AlignAsync_RefusesANullPair()
+    {
+        var (status, body) = await AlignAsync(new OrsIdAlignmentRequest(NewRequestId(), [null], "Admin data correction"));
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        ErrorCodes(body).Should().Equal("pairs_required");
     }
 
     [Fact]

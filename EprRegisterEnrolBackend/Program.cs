@@ -14,6 +14,7 @@ using EprRegisterEnrolBackend.CdpUploader.Services;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.Organisation.Endpoints;
+using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.Payments;
 using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.ReEx.Config;
@@ -186,6 +187,8 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         sp.GetRequiredService<RegistrationVersionStore>(),
         sp.GetRequiredService<OverseasSiteVersionStore>()
     ));
+    // RA-867: Re/Ex's correction of a registration's ORS IDs.
+    builder.Services.AddOrsIdAlignment();
 
     // RA-448: registration/accreditation number generation
     builder.Services.AddSingleton<
@@ -564,6 +567,8 @@ static WebApplication SetupApplication(WebApplication app)
     app.UseAccreditationApiEndpoints();
     // RA-740: the admin service client's read-only API, under /admin
     app.UseAdminApiEndpoints();
+    // RA-867: the one write under /admin, for Re/Ex's client only, beside the read-only admin group.
+    app.UseOrsIdAlignmentEndpoints();
     // The in-year changes journey, behind a flag, off by default, until it ships (unmapped, its routes
     // return 404): RA-425's current registration status, for the frontend's material dashboard pages,
     // and RA-492's change requests against a granted accreditation.

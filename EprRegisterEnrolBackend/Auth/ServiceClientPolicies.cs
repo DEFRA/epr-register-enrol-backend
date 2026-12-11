@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 
 namespace EprRegisterEnrolBackend.Auth;
@@ -21,9 +22,27 @@ public static class ServiceClientPolicies
     /// <summary>The configured name of the admin service client (<c>ServiceClients__Clients__N__Name</c>).</summary>
     public const string AdminClientName = "admin";
 
+    /// <summary>
+    /// RA-867: Re/Ex's client, and only Re/Ex's client, by its client id. The one write a service client can make:
+    /// the ORS ID alignment, on behalf of a Re/Ex admin user. Not limited to reads, and not the <see cref="Admin"/>
+    /// policy: the admin client may not make the alignment, and Re/Ex may still not read the rest of <c>/admin</c>.
+    /// </summary>
+    public const string OrsIdAlignment = "ServiceClientOrsIdAlignment";
+
+    /// <summary>Re/Ex's client id, case-sensitive and the same in every environment (docs/reex-api-onboarding.md).</summary>
+    public const string ReExClientId = "epr-ReEx-Client";
+
     public static void AddServiceClientPolicies(this AuthorizationOptions options)
     {
         options.AddPolicy(Read, policy => RequireReadingClient(policy));
+        options.AddPolicy(
+            OrsIdAlignment,
+            policy =>
+                policy
+                    .AddAuthenticationSchemes(ServiceClientAuthenticationHandler.SchemeName)
+                    .RequireAuthenticatedUser()
+                    .RequireClaim(ClaimTypes.NameIdentifier, ReExClientId)
+        );
         options.AddPolicy(
             Admin,
             policy =>
