@@ -126,18 +126,19 @@ public sealed class OrsIdAlignmentService(
             return Results.Json(Body(request.RequestId!, registration, checkedPlan.Plan!, dryRun: true), s_json);
         }
 
-        return await ApplyAsync(registrationNumber, request, user, pairs, bodyHash, registration, cancellationToken);
+        return await ApplyAsync(new Alignment(registrationNumber, request, user, pairs, bodyHash), registration, cancellationToken);
     }
 
-    private async Task<IResult> ApplyAsync(
-        string registrationNumber,
-        OrsIdAlignmentRequest request,
-        OrsIdAlignmentUser user,
-        List<OrsIdPair> pairs,
-        string bodyHash,
-        OrsIdRegistration readBefore,
-        CancellationToken cancellationToken
-    )
+    /// <summary>One checked alignment request: what each attempt of the transaction applies.</summary>
+    private sealed record Alignment(
+        string RegistrationNumber,
+        OrsIdAlignmentRequest Request,
+        OrsIdAlignmentUser User,
+        List<OrsIdPair> Pairs,
+        string BodyHash
+    );
+
+    private async Task<IResult> ApplyAsync(Alignment alignment, OrsIdRegistration readBefore, CancellationToken cancellationToken)
     {
         // Every correction sent to Case Management, kept across the transaction's retries. If the alignment does not
         // commit, for any reason, each is sent back reversed: always safe, as Case Management leaves a site already
@@ -151,8 +152,7 @@ public sealed class OrsIdAlignmentService(
             var result = await unitOfWork.RunAsync(
                 Operation,
                 latest.Id.ToString()!,
-                (session, token) =>
-                    ApplyInTransactionAsync(registrationNumber, request, user, pairs, bodyHash, sentToCaseManagement, session, token),
+                (session, token) => ApplyInTransactionAsync(alignment, sentToCaseManagement, session, token),
                 cancellationToken
             );
             committed = result is IStatusCodeHttpResult { StatusCode: null or < 300 };
@@ -164,23 +164,20 @@ public sealed class OrsIdAlignmentService(
             {
                 foreach (var correction in sentToCaseManagement)
                 {
-                    await PutBackAsync(correction, user);
+                    await PutBackAsync(correction, alignment.User);
                 }
             }
         }
     }
 
     private async Task<IResult> ApplyInTransactionAsync(
-        string registrationNumber,
-        OrsIdAlignmentRequest request,
-        OrsIdAlignmentUser user,
-        List<OrsIdPair> pairs,
-        string bodyHash,
+        Alignment alignment,
         List<CaseManagementOrsIdCorrection> sentToCaseManagement,
         IClientSessionHandle? session,
         CancellationToken token
     )
     {
+        var (registrationNumber, request, user, pairs, bodyHash) = alignment;
         if (await AlreadyAppliedAsync(request.RequestId!, bodyHash, session, token) is { } answered)
         {
             return answered;

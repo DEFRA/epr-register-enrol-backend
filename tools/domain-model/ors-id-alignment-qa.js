@@ -22,6 +22,8 @@ const REG = "QA-RA867-REG";
 const ORG_NUMBER = 999867;
 const EARLIER_YEAR = 2026;
 const LATER_YEAR = 2027;
+const FARO_SITE_ID = 7;
+const SEEDED_ORS_COUNT = 3;
 const VALID_ORS_ID = /^(?!000)\d{3}$/;
 const legacy = db.getCollection("accreditationApplications");
 const registrations = db.getCollection("registrationVersions");
@@ -127,7 +129,7 @@ if (mode === "cleanup") {
                 sites: [
                     site(1, "001", "Lisbon"),
                     site(2, "002", "Porto"),
-                    site(7, "007", "Faro", year === LATER_YEAR ? "007" : null),
+                    site(FARO_SITE_ID, "007", "Faro", year === LATER_YEAR ? "007" : null),
                 ],
             },
         });
@@ -237,7 +239,9 @@ if (mode === "cleanup") {
         });
         check(
             "No current ORS was created by the alignment (still three)",
-            () => current.filter((o) => o.status !== "Discarded").length === 3,
+            () =>
+                current.filter((o) => o.status !== "Discarded").length ===
+                SEEDED_ORS_COUNT,
         );
         check(
             "Every corrected ORS version says why (reason OrsIdCorrected)",
@@ -248,10 +252,7 @@ if (mode === "cleanup") {
                         "lastChange.reason": "OrsIdCorrected",
                     })
                     .toArray()
-                    .every(
-                        (o) =>
-                            o.lastChange.details && o.lastChange.details.from,
-                    ),
+                    .every((o) => Boolean(o.lastChange.details?.from)),
         );
     } else {
         print("(no domain model records yet: run a real alignment first)");

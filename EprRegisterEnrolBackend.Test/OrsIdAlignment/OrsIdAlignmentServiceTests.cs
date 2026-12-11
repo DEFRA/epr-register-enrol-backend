@@ -570,7 +570,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         var requests = Substitute.For<IChangeRequestPersistence>();
         requests.ListForRegistrationAsync("6512a0f0c0ffee0000000001", ReExRegistrationId, MaterialType.Plastic, Arg.Any<CancellationToken>())
             .Returns([changeRequest]);
-        requests.UpdateAsync(default!, default, default).ReturnsForAnyArgs(true);
+        requests.UpdateAsync(default!, Ct, default).ReturnsForAnyArgs(true);
 
         var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "003")), service: Service(changeRequests: requests));
 
