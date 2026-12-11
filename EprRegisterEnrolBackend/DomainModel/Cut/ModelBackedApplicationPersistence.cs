@@ -612,6 +612,30 @@ public sealed class ModelBackedApplicationPersistence(
         );
     }
 
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        var registration = await stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Eq(r => r.RegistrationNumber, registrationNumber),
+            session,
+            cancellationToken
+        );
+        if (registration?.ReExRegistrationId is not { } reExRegistrationId)
+        {
+            return [];
+        }
+
+        var results = await ProjectCurrentAsync(OnRegistrationOnly(reExRegistrationId), session, cancellationToken);
+        return results
+            .Where(a => a.RegistrationReference == registrationNumber)
+            .OrderBy(a => a.Year)
+            .ThenBy(a => a.Id)
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<string>> GetOrsIdsByRegistrationAsync(
         string registrationId,
         IClientSessionHandle? session = null

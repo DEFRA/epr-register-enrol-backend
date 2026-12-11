@@ -133,6 +133,17 @@ public interface IAccreditationApplicationPersistence
     );
 
     /// <summary>
+    /// RA-867: every application holding <paramref name="registrationNumber"/> as its current registration
+    /// number (<c>RegistrationReference</c>), in any status and any year, earliest year first. A previous
+    /// number does not match. Backed by the <c>registration_reference</c> index.
+    /// </summary>
+    Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
     /// RA-603: every interim site's SiteNumber across every application under a registration.
     /// The interim counterpart of <see cref="GetOrsIdsByRegistrationAsync"/> - interim numbers are
     /// their own 001-999 set, but scoped the same way, because a registration spans years and a

@@ -177,6 +177,29 @@ public class AccreditationApplicationPersistence(
             .OfType<string>()
             .ToList();
 
+    public Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registrationNumber);
+        return GetByRegistrationReferenceCoreAsync(registrationNumber, session, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceCoreAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) =>
+        await Find(
+                Builders<AccreditationApplicationModel>.Filter.Eq(a => a.RegistrationReference, registrationNumber),
+                session
+            )
+            .SortBy(a => a.Year)
+            .ThenBy(a => a.Id)
+            .ToListAsync(cancellationToken);
+
     // RA-603: every interim site, withdrawn ones included - their numbers stay claimed for as
     // long as the record does, which under AC05 is permanently.
     public async Task<IReadOnlyList<string>> GetInterimSiteNumbersByRegistrationAsync(
@@ -1023,6 +1046,13 @@ public class AccreditationApplicationPersistence(
             new CreateIndexModel<AccreditationApplicationModel>(
                 builder.Ascending(a => a.ApplicationReference),
                 new CreateIndexOptions { Unique = true, Sparse = true }
+            ),
+            // RA-867: backs GetByRegistrationReferenceAsync, the ORS ID alignment's lookup of every year's
+            // application by registration number alone. The (OrgId, RegistrationReference, Year) index
+            // above cannot serve it, because the lookup has no organisation number.
+            new CreateIndexModel<AccreditationApplicationModel>(
+                builder.Ascending(a => a.RegistrationReference),
+                new CreateIndexOptions { Name = "registration_reference" }
             ),
             // Backs GetByCaseManagementWorkItemIdAsync, called on every inbound Case Management
             // service query push —

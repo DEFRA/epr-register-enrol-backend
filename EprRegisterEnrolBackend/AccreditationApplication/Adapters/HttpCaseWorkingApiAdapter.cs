@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.Utils;
 using Microsoft.Extensions.Options;
 
@@ -1007,6 +1008,84 @@ public class HttpCaseWorkingApiAdapter(
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
+
+    public async Task<CaseManagementOrsIdResult> CorrectOrsIdsAsync(
+        CaseManagementOrsIdCorrection correction,
+        string userId,
+        string? userName,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError("CaseWorking API URL is not configured. Cannot correct ORS IDs.");
+            return CaseManagementOrsIdResult.NotApplied("The Case Management URL is not configured.");
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/ors-ids";
+        var body = new
+        {
+            reason = correction.Reason,
+            source = correction.Source,
+            requestId = correction.RequestId,
+            reversalOf = correction.ReversalOf,
+            workItems = correction.WorkItems.Select(w => new
+            {
+                workItemId = w.WorkItemId,
+                sites = w.Sites.Select(s => new
+                {
+                    siteId = s.SiteId,
+                    fromOrsId = s.FromOrsId,
+                    toOrsId = s.ToOrsId,
+                }),
+            }),
+        };
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Put, endpoint, body, userId, userName);
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            var updated = UpdatedWorkItems(responseBody);
+            if (response.IsSuccessStatusCode)
+            {
+                return new CaseManagementOrsIdResult(true, updated, null);
+            }
+
+            LogManagementBeError(LogLevel.Warning, (int)response.StatusCode, endpoint, responseBody);
+            return new CaseManagementOrsIdResult(
+                false,
+                updated,
+                $"Case Management answered {(int)response.StatusCode}."
+            );
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
+            return CaseManagementOrsIdResult.NotApplied("Case Management could not be reached.");
+        }
+    }
+
+    // The work items ManagementBe answered "updated" for, from a 200 or a 409's workItems list; none when the body has
+    // no such list.
+    private static List<Guid> UpdatedWorkItems(string responseBody)
+    {
+        try
+        {
+            return JsonNode.Parse(responseBody)?["workItems"] is JsonArray items
+                ? [
+                    .. items
+                        .Where(i => i?["outcome"]?.GetValue<string>() == "updated")
+                        .Select(i => Guid.Parse(i!["workItemId"]!.GetValue<string>())),
+                ]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 
     public async Task NotifySiteAddedAsync(
         AccreditationApplicationModel application,

@@ -21,9 +21,36 @@ public static class ServiceClientPolicies
     /// <summary>The configured name of the admin service client (<c>ServiceClients__Clients__N__Name</c>).</summary>
     public const string AdminClientName = "admin";
 
+    /// <summary>
+    /// RA-867: Re/Ex's client, and only Re/Ex's client, by its configured name (<see cref="ReExClientName"/>), as the
+    /// <see cref="Admin"/> policy does, so a client id that differs by environment or case does not lock Re/Ex out. The one write a service client can make:
+    /// the ORS ID alignment, on behalf of a Re/Ex admin user. Not limited to reads, and not the <see cref="Admin"/>
+    /// policy: the admin client may not make the alignment, and Re/Ex may still not read the rest of <c>/admin</c>.
+    /// </summary>
+    public const string OrsIdAlignment = "ServiceClientOrsIdAlignment";
+
+    /// <summary>
+    /// The configured <see cref="ServiceClientDefinition.Name"/> of Re/Ex's client (<c>reex</c> in cdp-app-config),
+    /// matched ignoring case.
+    /// </summary>
+    public const string ReExClientName = "reex";
+
     public static void AddServiceClientPolicies(this AuthorizationOptions options)
     {
         options.AddPolicy(Read, policy => RequireReadingClient(policy));
+        options.AddPolicy(
+            OrsIdAlignment,
+            policy =>
+                policy
+                    .AddAuthenticationSchemes(ServiceClientAuthenticationHandler.SchemeName)
+                    .RequireAuthenticatedUser()
+                    .RequireAssertion(context =>
+                        context.User.HasClaim(claim =>
+                            claim.Type == ServiceClientAuthenticationHandler.ClientNameClaimType
+                            && string.Equals(claim.Value, ReExClientName, StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
+        );
         options.AddPolicy(
             Admin,
             policy =>

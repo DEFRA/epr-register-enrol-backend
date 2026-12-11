@@ -89,4 +89,11 @@ public enum ChangeReason
     /// cause was given it from the legacy document.
     /// </summary>
     WithdrawalCauseBackfilled,
+
+    /// <summary>
+    /// RA-867: an ORS ID alignment gave an ORS a corrected ORS ID, released a discarded ORS's ID for reuse, or updated
+    /// an Accreditation's copy of a corrected ID. The details hold <c>from</c>, <c>to</c> (empty when released or
+    /// cleared on the way to a swap) and the alignment's <c>reason</c>.
+    /// </summary>
+    OrsIdCorrected,
 }

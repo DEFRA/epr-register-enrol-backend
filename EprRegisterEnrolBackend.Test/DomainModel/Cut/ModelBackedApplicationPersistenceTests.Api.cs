@@ -190,6 +190,23 @@ public sealed partial class ModelBackedApplicationPersistenceTests
         Assert.Equal(legacy.Select(a => a.Id), model.Select(a => a.Id));
     }
 
+    // RA-867: the ORS ID alignment's lookup, by registration number alone, finds what legacy finds.
+    [Theory]
+    [InlineData("R27EX1234567P", true)]
+    [InlineData("R27EX0000001P", true)]
+    [InlineData("R27EX9999999P", false)]
+    public async Task GetByRegistrationReference_FindsTheSameApplications(string registration, bool exists)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ApiDataAsync();
+
+        var legacy = await _legacy.GetByRegistrationReferenceAsync(registration, null, ct);
+        var model = await _model.GetByRegistrationReferenceAsync(registration, null, ct);
+
+        Assert.Equal(exists, legacy.Count > 0);
+        Assert.Equal(legacy.Select(a => a.Id), model.Select(a => a.Id));
+    }
+
     // RA-702's load protection: the API passes a time limit, and the model's lookup query asks the server for it, as
     // legacy's does. The server stopping a query past it is what answers 503 query_timeout.
     [Fact]
