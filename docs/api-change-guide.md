@@ -1,6 +1,6 @@
 # Changing the Accreditation API safely
 
-For developers changing anything a client of the Accreditation API (`/v1`) can see. Other services, first
+For developers changing anything a client of the Accreditation API (`/v1` and `/v2`) can see. Other services, first
 ReEx, depend on it and release on their own schedule, so a change that passes our tests can still break them.
 
 Items marked **(proposed)** are not yet agreed team rules. Everything else describes the repository as it is.
@@ -29,6 +29,7 @@ Page sizes today (the constants are in `AccreditationApiEndpoints`):
 | --- | --- | --- |
 | `GET /v1/accreditations` (search) | 20 (`DefaultLimit`) | 500 (`MaxSearchLimit`, raised from 100 by RA-820) |
 | `…/overseas-sites` | 20 (`DefaultLimit`) | 100 (`MaxLimit`) |
+| `GET /v2/accreditations/fetch` (`page[size]`) | 20 (`DefaultLimit`) | 500 (`MaxFetchSize`, the same as search) |
 
 It is written down in:
 
@@ -38,7 +39,7 @@ It is written down in:
 | [Onboarding guide](reex-api-onboarding.md) | what consumers read: policy, examples, errors, test data, "What's new" |
 | [Mapping document](openapi/registration-accreditation-api.v2.mapping.md) | where each field comes from, and the rules behind it |
 
-The "v2" in the file names is the second draft of the spec. The API's paths are `/v1`.
+The "v2" in the file names is the second draft of the spec, not the path version: it describes both `/v1` and `/v2`.
 
 The Swagger page at `/swagger` is generated from the code and is **not** the contract. The `/v1` handlers don't
 declare their response types, so don't use it to check a response shape.
@@ -123,16 +124,17 @@ When you add one, update:
 
 ## Versioning
 
-- The version is in the path. All routes start `/v1`, written out in `AccreditationApiEndpoints`. There is one
-  version, and no version header or versioning library.
+- The version is in the path. Routes start `/v1`, written out in `AccreditationApiEndpoints`, apart from the
+  `/v2` fetch route (RA-778), in `AccreditationApiEndpoints.Fetch.cs`. There is no version header or
+  versioning library. `/v2` has only that route, and returns the same records as `/v1`.
 - The spec's `info.version` (`0.2.0-draft`) describes the document. It is not the path version, and we have no
   rule for when to change it.
 - Once the shape is settled, a breaking change goes into a new version served **alongside** the old one. We don't
   switch a version off without telling consumers first, and the notice period is agreed with each one.
 
-We have not built a second version yet. **(proposed)** When we first need one, agree it and the notice period
-with consumers, serve it alongside `/v1` with its own response types, spec and tests, and keep the `/v1` tests
-passing unchanged until `/v1` is removed.
+**(proposed)** Agree a new version and the notice period with consumers, serve it alongside the old one with
+its own response types, spec and tests, and keep the old tests passing unchanged until it is removed. No date
+is agreed for removing the `/v1` search.
 
 ## Keeping the spec and the code in step
 
@@ -144,7 +146,7 @@ So change the code and the documents **in the same pull request**:
 
 | Update | When |
 | --- | --- |
-| `AccreditationApiDtos.cs`, `AccreditationApiMapper.cs`, `AccreditationApiEndpoints.cs` | the behaviour changes |
+| `AccreditationApiDtos.cs`, `AccreditationApiMapper.cs`, `AccreditationApiEndpoints.cs` (and the `Fetch` files) | the behaviour changes |
 | `GrantedAccreditations.cs`, `RegistrationApplications.cs` | which records are served, or where they are read from, changes |
 | OpenAPI spec, including `required` and descriptions | any visible change |
 | `ServiceClients:FirstAccreditationYear` (set in `appsettings.json`, default in `ServiceClients.cs`) | the first year served changes. It is only configuration, but it changes which records are served |
@@ -290,5 +292,7 @@ As of 27 November 2026. Remove each one when it is fixed.
   again after the cut (`DomainModel:LegacyWrites` off). `ReadFromModel` loads applications one at a time, and
   after the cut each page appears to rebuild every approved accreditation. In the code, the query time limit
   covers only the first query there. Measure again before turning either on.
+- The `/v2` fetch route has not been performance tested. With `DomainModel:ReadFromModel` and the cut on, each
+  batch finds its records the way a search page does, so a full walk repeats that work for every batch (RA-778).
 - The spec's introduction still says no authentication scheme is defined. The API uses HMAC request signing, as
   the onboarding guide describes.

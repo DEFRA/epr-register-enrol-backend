@@ -37,7 +37,7 @@ info:
     * **The business plan is not available through this API.** The accreditation owns the plan
       entered in the frontend and reviewed by the regulator, but it is commercially sensitive.
     * **`accreditationReference` is now `accreditationNumber`**, and every path is versioned
-      under `/v1`.
+      under `/v1`, apart from the `/v2` fetch route, which reads every record by cursor.
 
     **Identifiers are business references, never Mongo ObjectIds.** `organisationNumber` is the
     numeric ReEx org number (`OrgId`, e.g. 500500). `registrationNumber`, `accreditationNumber`
@@ -210,6 +210,50 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v2/accreditations/fetch:
+    get:
+      tags: [Accreditations]
+      operationId: fetchAccreditations
+      summary: Read every accreditation, batch by batch
+      description: |
+        For a client that reads every record. Request the first batch, then follow `links.next` as
+        given until it is `null`. Records come in a fixed order and no sort is accepted. There are no
+        totals. A batch may hold fewer records than `page[size]`, so only a `null` `next` means the end.
+        Each accreditation is returned at most once. A walk is not a snapshot: one granted while you
+        are walking may only appear in your next walk.
+
+        The records are `AccreditationSearchItem`s, as the `/v1` search returns them, and the same
+        years are served. The names follow JSON:API's `filter` and `page` conventions, but the records
+        are not JSON:API resource objects, so the response is `application/json`. A query parameter not
+        listed here is a `400`.
+      parameters:
+        - $ref: '#/components/parameters/FetchYear'
+        - $ref: '#/components/parameters/FetchOrganisationNumber'
+        - $ref: '#/components/parameters/FetchRegistrationNumber'
+        - $ref: '#/components/parameters/FetchStatus'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+      responses:
+        '200':
+          description: The next batch of accreditations. Filters combine with AND.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/FetchMeta'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/AccreditationSearchItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
   parameters:
     OrganisationNumber:
@@ -277,6 +321,43 @@ components:
       description: Only accreditations of this registration, e.g. `R27ER5000270036PL`.
       schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,40}$' }
 
+    FetchYear:
+      name: filter[accreditationYear]
+      in: query
+      description: Accreditation year.
+      schema: { type: integer, format: int32, minimum: 2000 }
+    FetchOrganisationNumber:
+      name: filter[organisationNumber]
+      in: query
+      description: Only accreditations of this organisation (the numeric ReEx organisation number), e.g. 500027.
+      schema: { type: integer, format: int32, minimum: 1 }
+    FetchRegistrationNumber:
+      name: filter[registrationNumber]
+      in: query
+      description: Only accreditations of this registration, e.g. `R27ER5000270036PL`.
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,40}$' }
+    FetchStatus:
+      name: filter[latestStatus.status]
+      in: query
+      description: Only accreditations with one of these statuses, comma-separated. Only `approved` is served today.
+      style: form
+      explode: false
+      schema:
+        type: array
+        items: { type: string, enum: [approved, suspended, cancelled, withdrawn] }
+    PageSize:
+      name: page[size]
+      in: query
+      description: The most records in a batch. A larger value than the maximum is a `400`, not capped.
+      schema: { type: integer, minimum: 1, maximum: 500, default: 20 }
+    PageAfter:
+      name: page[after]
+      in: query
+      description: >-
+        The cursor from the previous `links.next`. Opaque: don't build or change it. It only works with
+        the same route, filters and client it was issued for.
+      schema: { type: string }
+
   responses:
     BadRequest:
       description: Invalid query or path parameter.
@@ -333,6 +414,28 @@ components:
         pageNumber: { type: integer, minimum: 1 }
         limit: { type: integer, minimum: 1 }
         totalItems: { type: integer, minimum: 0 }
+    FetchMeta:
+      type: object
+      required: [links, meta]
+      properties:
+        links:
+          type: object
+          required: [self, next]
+          properties:
+            self: { type: string, description: This request, as a relative URL. }
+            next:
+              type: string
+              nullable: true
+              description: The next batch, as a relative URL to follow as given. `null` at the end.
+        meta:
+          type: object
+          required: [page]
+          properties:
+            page:
+              type: object
+              required: [size]
+              properties:
+                size: { type: integer, minimum: 1, description: The batch size applied. }
     Problem:
       type: object
       description: RFC 9457 problem details.
