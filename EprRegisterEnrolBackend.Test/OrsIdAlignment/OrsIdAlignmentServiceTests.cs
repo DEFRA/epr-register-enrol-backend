@@ -115,11 +115,13 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
                 new OverseasSiteVersionStore(() => _stores.OverseasSites, _factory, _clock)
             ),
             unitOfWork,
-            _applications,
-            null,
-            new OrsIdModelWriter(_stores),
+            new OrsIdAlignmentWriters(
+                _applications,
+                null,
+                new OrsIdModelWriter(_stores),
+                new OrsIdAlignmentRecordStore(_factory, NullLoggerFactory.Instance)
+            ),
             _caseWorking,
-            new OrsIdAlignmentRecordStore(_factory, NullLoggerFactory.Instance),
             Options.Create(new DomainModelConfig { DualWrite = dualWrite, LegacyWrites = legacyWrites }),
             _clock,
             NullLogger<OrsIdAlignmentService>.Instance
@@ -221,7 +223,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         body.GetProperty("dryRun").GetBoolean().Should().BeTrue();
         body.GetProperty("pairs").EnumerateArray().Single().GetProperty("to").GetString().Should().Be("003");
         (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
-        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, default);
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, Ct);
     }
 
     [Fact]
@@ -237,7 +239,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         status.Should().Be(StatusCodes.Status200OK);
         body.GetProperty("changed").GetBoolean().Should().BeFalse();
         body.GetProperty("pairs").EnumerateArray().Single().GetProperty("to").GetString().Should().Be("003");
-        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, default);
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, Ct);
     }
 
     [Fact]
@@ -254,7 +256,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task AlignAsync_CaseManagementRefuses_ChangesNothing_AndPutsBackWhatItChanged()
+    public async Task AlignAsync_CaseManagementRefuses_ChangesNothing_AndPutsBackEveryWorkItemItWasSent()
     {
         await SeedAsync();
         CaseManagementAnswers(applied: false, updated: WorkItem2026);
@@ -267,9 +269,100 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         (await ModelOrsIdsAsync()).Should().NotContain("003");
         await _caseWorking.Received(1).CorrectOrsIdsAsync(
             Arg.Is<CaseManagementOrsIdCorrection>(c =>
-                c.WorkItems.Single().WorkItemId == WorkItem2026
-                && c.WorkItems.Single().Sites.Single() == new CaseManagementOrsIdSite("7", "003", "007")
+                c.WorkItems.Select(w => w.WorkItemId).SequenceEqual(new[] { WorkItem2026, WorkItem2027 })
+                && c.WorkItems.All(w => w.Sites.Single() == new CaseManagementOrsIdSite("7", "003", "007"))
             ),
+            "alice-1",
+            "Alice Example",
+            Arg.Any<CancellationToken>()
+        );
+    }
+
+    // RA-867 review: Case Management may have applied its part even when its answer is lost (a timeout), so a
+    // refusal puts back every work item it was sent. A site already as it was is left unchanged there.
+    [Fact]
+    public async Task AlignAsync_CaseManagementTimesOut_PutsBackEveryWorkItemItWasSent()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: false);
+
+        var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "003")));
+
+        status.Should().Be(StatusCodes.Status502BadGateway);
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c => c.WorkItems.Count == 2 && c.WorkItems.All(w => w.Sites.Single().ToOrsId == "007")),
+            "alice-1",
+            "Alice Example",
+            // Put back with a token that cannot be cancelled, whatever the caller's said.
+            Arg.Is<CancellationToken>(token => !token.CanBeCanceled)
+        );
+    }
+
+    // RA-867 review: if the caller gives up after Case Management applied its part, the transaction rolls back and
+    // Case Management is put back, whatever the caller's token says.
+    [Fact]
+    public async Task AlignAsync_CancelledAfterCaseManagementApplied_PutsCaseManagementBack()
+    {
+        await SeedAsync();
+        using var cancel = new CancellationTokenSource();
+        _caseWorking
+            .When(c =>
+                c.CorrectOrsIdsAsync(
+                    Arg.Is<CaseManagementOrsIdCorrection>(x => x.WorkItems.All(w => w.Sites.Single().ToOrsId == "003")),
+                    Arg.Any<string>(),
+                    Arg.Any<string?>(),
+                    Arg.Any<CancellationToken>()
+                )
+            )
+            .Do(_ => cancel.Cancel());
+
+        var align = () => Service().AlignAsync(Number, Request(NewRequestId(), ("007", "003")), Alice, false, cancel.Token);
+
+        await align.Should().ThrowAsync<OperationCanceledException>();
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "002", "007", "002");
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c => c.WorkItems.Count == 2 && c.WorkItems.All(w => w.Sites.Single().ToOrsId == "007")),
+            "alice-1",
+            "Alice Example",
+            // Put back with a token that cannot be cancelled, whatever the caller's said.
+            Arg.Is<CancellationToken>(token => !token.CanBeCanceled)
+        );
+    }
+
+    // RA-867 review: a request id already applied for one registration is not an answer for another.
+    [Fact]
+    public async Task AlignAsync_SameRequestForAnotherRegistration_IsRefused()
+    {
+        await SeedAsync();
+        var request = Request(NewRequestId(), ("007", "003"));
+        await AlignAsync(request);
+
+        var (status, body) = await ExecuteAsync(await Service().AlignAsync("R27ER9999999999PL", request, Alice, false, Ct));
+
+        status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        ErrorCodes(body).Should().Equal("request_id_reused");
+    }
+
+    // RA-867 review: Case Management only ever received an application's selected sites, so a deselected site's
+    // correction is not sent to that application's work item. Legacy is still corrected.
+    [Fact]
+    public async Task AlignAsync_SendsCaseManagementOnlyTheSitesEachApplicationSelected()
+    {
+        await SeedAsync();
+        var y2027 = (await _applications.GetByRegistrationReferenceAsync(Number, null, Ct)).Single(a => a.Year == 2027);
+        await _applications.UpdateFieldsAsync(
+            y2027.Id!.Value,
+            null,
+            Builders<AccreditationApplicationModel>.Update.Set("overseasSites.sites.0.selected", false),
+            cancellationToken: Ct
+        );
+
+        var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "003")));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        (await LegacyOrsIdsAsync()).Should().Equal("003", "002", "003", "002");
+        await _caseWorking.Received(1).CorrectOrsIdsAsync(
+            Arg.Is<CaseManagementOrsIdCorrection>(c => c.WorkItems.Single().WorkItemId == WorkItem2026),
             "alice-1",
             "Alice Example",
             Arg.Any<CancellationToken>()

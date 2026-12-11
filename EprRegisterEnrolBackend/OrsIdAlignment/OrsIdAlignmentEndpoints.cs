@@ -41,13 +41,15 @@ public static class OrsIdAlignmentEndpoints
         services.AddSingleton(sp => new OrsIdAlignmentService(
             sp.GetRequiredService<OrsIdRegistrationReader>(),
             sp.GetRequiredService<IDualWriteUnitOfWork>(),
-            sp.GetRequiredService<IAccreditationApplicationPersistence>(),
-            // Exists only with in-year changes on.
-            sp.GetService<IChangeRequestPersistence>(),
-            // Exists only with the domain model expanded; without it dual-write is off and the alignment is refused.
-            sp.GetService<ApplicationGroupStores>() is { } stores ? new OrsIdModelWriter(stores) : null,
+            new OrsIdAlignmentWriters(
+                sp.GetRequiredService<IAccreditationApplicationPersistence>(),
+                // Exists only with in-year changes on.
+                sp.GetService<IChangeRequestPersistence>(),
+                // Exists only with the domain model expanded; without it dual-write is off and the alignment is refused.
+                sp.GetService<ApplicationGroupStores>() is { } stores ? new OrsIdModelWriter(stores) : null,
+                sp.GetRequiredService<OrsIdAlignmentRecordStore>()
+            ),
             sp.GetRequiredService<ICaseWorkingApiAdapter>(),
-            sp.GetRequiredService<OrsIdAlignmentRecordStore>(),
             sp.GetRequiredService<IOptions<DomainModelConfig>>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<OrsIdAlignmentService>>()

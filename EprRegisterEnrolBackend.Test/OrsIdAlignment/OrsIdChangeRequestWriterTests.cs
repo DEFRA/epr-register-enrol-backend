@@ -78,24 +78,39 @@ public class OrsIdChangeRequestWriterTests
         registered.Should().BeEquivalentTo(new { SiteId = 3, OrsId = "003" });
     }
 
+    // RA-867 review (James, 2026-12-11): closed items follow their ORS too, so Case Management, which corrects every
+    // work item, stays in step with them. Their SiteId, which their grant used, never changes.
     [Fact]
-    public async Task WriteAsync_LeavesClosedItemsNewSitesAndOtherIdsAlone()
+    public async Task WriteAsync_GivesAClosedItemTheNewId_AndKeepsItsSiteId()
     {
-        var granted = Item(AccreditationChangeRequest.UpdateOverseasSiteChangeType, 7, "007", ChangeItemStatus.Approved);
-        var newSite = Item(AccreditationChangeRequest.AddNewOverseasSiteChangeType, 90, "007", ChangeItemStatus.InProgress);
-        var other = Item(AccreditationChangeRequest.UpdateOverseasSiteChangeType, 2, "002");
-        var request = Request(granted, newSite, other);
+        var granted = Item(AccreditationChangeRequest.UpdateOverseasSiteChangeType, 7, "007", ChangeItemStatus.Approved, selected: false);
+        var refused = Item(AccreditationChangeRequest.WithdrawOverseasSiteChangeType, 7, "007", ChangeItemStatus.Rejected);
+        var request = Request(granted, refused);
 
         await WriteAsync([request], ("007", "003"));
 
-        request.Sites.Select(s => s.OrsId).Should().Equal("007", "007", "002");
+        granted.Should().BeEquivalentTo(new { SiteId = 7, OrsId = "003" });
+        refused.Should().BeEquivalentTo(new { SiteId = 7, OrsId = "003" });
+        await _persistence.Received(1).UpdateAsync(request, Ct, _session);
+    }
+
+    [Fact]
+    public async Task WriteAsync_LeavesPendingNewSitesAndOtherIdsAlone()
+    {
+        var newSite = Item(AccreditationChangeRequest.AddNewOverseasSiteChangeType, 90, "007", ChangeItemStatus.InProgress);
+        var other = Item(AccreditationChangeRequest.UpdateOverseasSiteChangeType, 2, "002");
+        var request = Request(newSite, other);
+
+        await WriteAsync([request], ("007", "003"));
+
+        request.Sites.Select(s => s.OrsId).Should().Equal("007", "002");
         await _persistence.DidNotReceiveWithAnyArgs().UpdateAsync(default!, Ct, default);
     }
 
     [Fact]
     public async Task WriteAsync_RefusesAConcurrentChangeToARequest()
     {
-        _persistence.UpdateAsync(default!, default, default).ReturnsForAnyArgs(false);
+        _persistence.UpdateAsync(default!, Ct, default).ReturnsForAnyArgs(false);
 
         var write = () => WriteAsync([Request(Item(AccreditationChangeRequest.UpdateOverseasSiteChangeType, 7, "007"))], ("007", "003"));
 

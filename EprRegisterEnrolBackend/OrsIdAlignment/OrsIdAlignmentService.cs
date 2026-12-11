@@ -19,6 +19,16 @@ public sealed record OrsIdAlignmentRequest(string? RequestId, IReadOnlyList<OrsI
 /// <summary>The Re/Ex admin user the request is made for, from the signed headers.</summary>
 public sealed record OrsIdAlignmentUser(string UserId, string? UserName);
 
+/// <summary>Where an alignment writes: legacy, open change requests (with in-year changes on), the model, and its record.</summary>
+/// <param name="ChangeRequests">Null with in-year changes off.</param>
+/// <param name="ModelWriter">Null unless the domain model is expanded; dual-write is then off and the alignment refused.</param>
+public sealed record OrsIdAlignmentWriters(
+    IAccreditationApplicationPersistence Applications,
+    IChangeRequestPersistence? ChangeRequests,
+    OrsIdModelWriter? ModelWriter,
+    OrsIdAlignmentRecordStore Records
+);
+
 /// <summary>
 /// RA-867: applies an ORS ID alignment to a registration: all of it or none of it.
 ///
@@ -39,11 +49,8 @@ public sealed record OrsIdAlignmentUser(string UserId, string? UserName);
 public sealed class OrsIdAlignmentService(
     OrsIdRegistrationReader reader,
     IDualWriteUnitOfWork unitOfWork,
-    IAccreditationApplicationPersistence applications,
-    IChangeRequestPersistence? changeRequests,
-    OrsIdModelWriter? modelWriter,
+    OrsIdAlignmentWriters writers,
     ICaseWorkingApiAdapter caseWorking,
-    OrsIdAlignmentRecordStore records,
     IOptions<DomainModelConfig> domainModel,
     TimeProvider clock,
     ILogger<OrsIdAlignmentService> logger
@@ -68,7 +75,7 @@ public sealed class OrsIdAlignmentService(
             return Refuse(StatusCodes.Status400BadRequest, malformed);
         }
         var pairs = request.Pairs!.Select(p => p!).ToList();
-        var bodyHash = BodyHash(pairs, request.Reason!);
+        var bodyHash = BodyHash(registrationNumber, pairs, request.Reason!);
 
         if (!dryRun)
         {
@@ -118,133 +125,144 @@ public sealed class OrsIdAlignmentService(
         CancellationToken cancellationToken
     )
     {
-        CaseManagementOrsIdCorrection? appliedInCaseManagement = null;
+        // Every correction sent to Case Management, kept across the transaction's retries. If the alignment does not
+        // commit, for any reason, each is sent back reversed: always safe, as Case Management leaves a site already
+        // holding the ID it is asked for unchanged.
+        var sentToCaseManagement = new List<CaseManagementOrsIdCorrection>();
+        var committed = false;
         var latest = readBefore.Applications[^1];
 
-        var result = await unitOfWork.RunAsync(
-            Operation,
-            latest.Id.ToString()!,
-            async (session, token) =>
-            {
-                appliedInCaseManagement = null;
-                if (await AlreadyAppliedAsync(request.RequestId!, bodyHash, session, token) is { } answered)
-                {
-                    return answered;
-                }
-
-                var lookup = await reader.ReadAsync(registrationNumber, session, token);
-                if (NotFoundOrAmbiguous(lookup) is not null)
-                {
-                    throw OrsIdAlignmentRefusedException.ConcurrentChange(
-                        "The registration changed while its ORS IDs were being corrected."
-                    );
-                }
-                var registration = lookup.Registration!;
-                var checkedPlan = OrsIdAlignmentPlanner.Plan(registration.Holdings, pairs);
-                if (!checkedPlan.IsValid)
-                {
-                    throw new OrsIdAlignmentRefusedException(
-                        OrsIdAlignmentProblems.StatusFor(checkedPlan.Errors),
-                        checkedPlan.Errors
-                    );
-                }
-                var plan = checkedPlan.Plan!;
-                var newIds = NewIds(plan);
-
-                // Built before the change requests are rewritten: Case Management holds the sites as they were.
-                var correction = CaseManagementCorrection(registration, newIds, request.Reason!);
-
-                await OrsIdLegacyWriter.WriteAsync(applications, registration.Applications, newIds, session, token);
-                if (modelWriter is not null && registration.RegistrationId is { } reExRegistrationId && session is not null)
-                {
-                    await modelWriter.WriteAsync(
-                        reExRegistrationId,
-                        newIds,
-                        plan.Released,
-                        new OrsIdChangeContext(user.UserId, request.Reason!),
-                        session,
-                        token
-                    );
-                }
-                if (changeRequests is not null)
-                {
-                    await OrsIdChangeRequestWriter.WriteAsync(changeRequests, registration.OpenChangeRequests, newIds, session, token);
-                }
-
-                if (correction.WorkItems.Count > 0)
-                {
-                    var answer = await caseWorking.CorrectOrsIdsAsync(correction, user.UserId, user.UserName, token);
-                    if (!answer.Applied)
-                    {
-                        await PutBackAsync(correction, answer.UpdatedWorkItemIds, user, token);
-                        throw new OrsIdAlignmentRefusedException(
-                            StatusCodes.Status502BadGateway,
-                            Problem(
-                                OrsIdProblemKind.Unprocessable,
-                                "case_management_update_failed",
-                                "Case Management could not be updated, so nothing was changed. Send the same request again."
-                            )
-                        );
-                    }
-                    appliedInCaseManagement = correction;
-                }
-
-                var body = Body(request.RequestId!, registration, plan, dryRun: false);
-                await records.InsertAsync(
-                    new OrsIdAlignmentRecord
-                    {
-                        RequestId = request.RequestId!,
-                        RegistrationNumber = registrationNumber,
-                        BodyHash = bodyHash,
-                        ResultJson = JsonSerializer.Serialize(body, s_json),
-                        AppliedAt = clock.GetUtcNow().UtcDateTime,
-                        AppliedBy = user.UserId,
-                    },
-                    session,
-                    token
-                );
-                logger.LogInformation(
-                    "ORS IDs corrected on registration {RegistrationNumber}: {Pairs} pairs, request {RequestId}",
-                    registrationNumber,
-                    pairs.Count,
-                    request.RequestId
-                );
-                return Results.Json(body, s_json);
-            },
-            cancellationToken
-        );
-
-        // The commit failed after Case Management applied its part: put Case Management back as well.
-        if (appliedInCaseManagement is not null && result is IStatusCodeHttpResult { StatusCode: >= 500 })
+        try
         {
-            await PutBackAsync(
-                appliedInCaseManagement,
-                [.. appliedInCaseManagement.WorkItems.Select(w => w.WorkItemId)],
-                user,
-                CancellationToken.None
+            var result = await unitOfWork.RunAsync(
+                Operation,
+                latest.Id.ToString()!,
+                (session, token) =>
+                    ApplyInTransactionAsync(registrationNumber, request, user, pairs, bodyHash, sentToCaseManagement, session, token),
+                cancellationToken
             );
+            committed = result is IStatusCodeHttpResult { StatusCode: null or < 300 };
+            return result;
         }
-        return result;
+        finally
+        {
+            if (!committed)
+            {
+                foreach (var correction in sentToCaseManagement)
+                {
+                    await PutBackAsync(correction, user);
+                }
+            }
+        }
     }
 
-    // Best effort: a failure is logged, and a resend of the same request brings everything into line.
-    private async Task PutBackAsync(
-        CaseManagementOrsIdCorrection correction,
-        IReadOnlyList<Guid> workItemIds,
+    private async Task<IResult> ApplyInTransactionAsync(
+        string registrationNumber,
+        OrsIdAlignmentRequest request,
         OrsIdAlignmentUser user,
-        CancellationToken cancellationToken
+        List<OrsIdPair> pairs,
+        string bodyHash,
+        List<CaseManagementOrsIdCorrection> sentToCaseManagement,
+        IClientSessionHandle? session,
+        CancellationToken token
     )
     {
-        if (workItemIds.Count == 0)
+        if (await AlreadyAppliedAsync(request.RequestId!, bodyHash, session, token) is { } answered)
         {
-            return;
+            return answered;
         }
-        var reversed = await caseWorking.CorrectOrsIdsAsync(correction.Reversed([.. workItemIds]), user.UserId, user.UserName, cancellationToken);
+
+        var lookup = await reader.ReadAsync(registrationNumber, session, token);
+        if (NotFoundOrAmbiguous(lookup) is not null)
+        {
+            throw OrsIdAlignmentRefusedException.ConcurrentChange(
+                "The registration changed while its ORS IDs were being corrected."
+            );
+        }
+        var registration = lookup.Registration!;
+        var checkedPlan = OrsIdAlignmentPlanner.Plan(registration.Holdings, pairs);
+        if (!checkedPlan.IsValid)
+        {
+            throw new OrsIdAlignmentRefusedException(OrsIdAlignmentProblems.StatusFor(checkedPlan.Errors), checkedPlan.Errors);
+        }
+        var plan = checkedPlan.Plan!;
+        var newIds = NewIds(plan);
+
+        // Built before the change requests are rewritten: Case Management holds the sites as they were.
+        var correction = CaseManagementCorrection(registration, newIds, request.Reason!);
+
+        await OrsIdLegacyWriter.WriteAsync(writers.Applications, registration.Applications, newIds, session, token);
+        if (writers.ModelWriter is not null && registration.RegistrationId is { } reExRegistrationId && session is not null)
+        {
+            await writers.ModelWriter.WriteAsync(
+                reExRegistrationId,
+                newIds,
+                plan.Released,
+                new OrsIdChangeContext(user.UserId, request.Reason!),
+                session,
+                token
+            );
+        }
+        if (writers.ChangeRequests is not null)
+        {
+            await OrsIdChangeRequestWriter.WriteAsync(writers.ChangeRequests, registration.ChangeRequests, newIds, session, token);
+        }
+
+        if (correction.WorkItems.Count > 0)
+        {
+            sentToCaseManagement.Add(correction);
+            var answer = await caseWorking.CorrectOrsIdsAsync(correction, user.UserId, user.UserName, token);
+            if (!answer.Applied)
+            {
+                throw new OrsIdAlignmentRefusedException(
+                    StatusCodes.Status502BadGateway,
+                    Problem(
+                        OrsIdProblemKind.Unprocessable,
+                        "case_management_update_failed",
+                        "Case Management could not be updated, so nothing was changed. Send the same request again."
+                    )
+                );
+            }
+        }
+
+        var body = Body(request.RequestId!, registration, plan, dryRun: false);
+        await writers.Records.InsertAsync(
+            new OrsIdAlignmentRecord
+            {
+                RequestId = request.RequestId!,
+                RegistrationNumber = registrationNumber,
+                BodyHash = bodyHash,
+                ResultJson = JsonSerializer.Serialize(body, s_json),
+                AppliedAt = clock.GetUtcNow().UtcDateTime,
+                AppliedBy = user.UserId,
+            },
+            session,
+            token
+        );
+        logger.LogInformation(
+            "ORS IDs corrected on registration {RegistrationNumber}: {Pairs} pairs, request {RequestId}",
+            registrationNumber,
+            pairs.Count,
+            request.RequestId
+        );
+        return Results.Json(body, s_json);
+    }
+
+    // Best effort, and never cancelled: the caller may have given up, but Case Management must not keep a correction
+    // Reg-Accred rolled back. A failure is logged; a resend of the same request brings everything into line.
+    private async Task PutBackAsync(CaseManagementOrsIdCorrection correction, OrsIdAlignmentUser user)
+    {
+        var reversed = await caseWorking.CorrectOrsIdsAsync(
+            correction.Reversed([.. correction.WorkItems.Select(w => w.WorkItemId)]),
+            user.UserId,
+            user.UserName,
+            CancellationToken.None
+        );
         if (!reversed.Applied)
         {
             logger.LogError(
-                "Case Management kept ORS ID corrections on {Count} work items that Reg-Accred rolled back; a resend of the same request brings them into line",
-                workItemIds.Count
+                "Case Management may keep ORS ID corrections on {Count} work items that Reg-Accred rolled back; a resend of the same request brings them into line",
+                correction.WorkItems.Count
             );
         }
     }
@@ -256,7 +274,7 @@ public sealed class OrsIdAlignmentService(
         CancellationToken cancellationToken
     )
     {
-        var record = await records.GetAsync(requestId, session, cancellationToken);
+        var record = await writers.Records.GetAsync(requestId, session, cancellationToken);
         if (record is null)
         {
             return null;
@@ -337,8 +355,9 @@ public sealed class OrsIdAlignmentService(
             {
                 continue;
             }
+            // Case Management was sent only the application's selected sites (HttpCaseWorkingApiAdapter).
             var sites = (application.OverseasSites?.Sites ?? [])
-                .Where(s => s.OrsId is not null && newIds.ContainsKey(s.OrsId))
+                .Where(s => s.Selected && s.OrsId is not null && newIds.ContainsKey(s.OrsId))
                 .Select(s => new CaseManagementOrsIdSite(s.SiteId.ToString(System.Globalization.CultureInfo.InvariantCulture), s.OrsId!, newIds[s.OrsId!]))
                 .ToList();
             if (sites.Count > 0)
@@ -392,11 +411,13 @@ public sealed class OrsIdAlignmentService(
         };
     }
 
-    private static string BodyHash(IEnumerable<OrsIdPair> pairs, string reason)
+    // The registration number is part of it, so a request id applied for one registration is not an answer for another.
+    private static string BodyHash(string registrationNumber, IEnumerable<OrsIdPair> pairs, string reason)
     {
         var canonical = JsonSerializer.Serialize(
             new
             {
+                registrationNumber,
                 pairs = pairs.Select(p => new { from = p.From, to = string.IsNullOrWhiteSpace(p.To) ? null : p.To }),
                 reason,
             }
