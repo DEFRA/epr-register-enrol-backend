@@ -308,6 +308,12 @@ public sealed record RegistrationApplicationDto
     /// <summary>The application's status, such as <c>Saved</c>, <c>Submitted</c> or <c>Approved</c>.</summary>
     public required string ApplicationStatus { get; init; }
 
+    /// <summary>
+    /// When the application was started, in UTC. Starting it copies the operator's previous
+    /// accreditation from ReEx, overseas sites included.
+    /// </summary>
+    public required DateTime CreatedAt { get; init; }
+
     /// <summary>Present once the application holds an accreditation number.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AccreditationNumber { get; init; }
