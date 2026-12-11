@@ -342,10 +342,14 @@ public static class ChangeRequestRules
     /// RA-875: an item's own charge, as <see cref="ChargeFor"/> counts it: as stored when the request was submitted, at
     /// today's price while it is a draft (or if none was stored); 0 for an item that isn't charged.
     /// </summary>
-    public static int ChargeOf(AccreditationChangeRequest request, ChangeRequestSite site) =>
-        !IsChargeable(site) ? 0
-        : request.Status != ChangeRequestStatus.InProgress && site.ChargePence is { } stored ? stored
-        : OverseasSiteChargePence;
+    public static int ChargeOf(AccreditationChangeRequest request, ChangeRequestSite site)
+    {
+        if (!IsChargeable(site))
+            return 0;
+        return request.Status != ChangeRequestStatus.InProgress && site.ChargePence is { } stored
+            ? stored
+            : OverseasSiteChargePence;
+    }
 
     public static OverseasSiteModel? FindSite(AccreditationApplicationModel accreditation, int siteId) =>
         accreditation.OverseasSites?.Sites.FirstOrDefault(s => s.SiteId == siteId);
