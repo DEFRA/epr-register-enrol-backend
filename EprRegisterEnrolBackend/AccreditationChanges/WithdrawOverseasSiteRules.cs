@@ -19,7 +19,7 @@ public static class WithdrawOverseasSiteRules
     /// <summary>A withdrawal is complete while its ORS is still approved on the accreditation.</summary>
     public static List<string> MissingFields(OverseasSiteModel? site) =>
         site is not null
-        && ChangeRequestRules.AccreditationStatus(site) == SiteAccreditationStatus.Accredited
+        && ChangeRequestRules.AccreditationStatus(site) == SiteAccreditationStatus.Approved
             ? []
             : [NotApproved];
 }

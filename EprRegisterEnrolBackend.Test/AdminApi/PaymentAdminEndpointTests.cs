@@ -98,7 +98,14 @@ public class PaymentAdminEndpointTests : IDisposable
             Finished = true,
             Paid = PaymentStatusRules.IsPaid(status),
             GovUkPay = method == PaymentMethod.GovUkPay
-                ? new GovUkPayDetails { Account = "test", ReturnTokenHash = "sha256:" + id, PaymentId = "gp-" + id }
+                ? new GovUkPayDetails
+                {
+                    // RA-860: the paid one records its service; the declined one predates services being recorded.
+                    Service = id == "card-paid" ? "EA" : null,
+                    Account = "test",
+                    ReturnTokenHash = "sha256:" + id,
+                    PaymentId = "gp-" + id,
+                }
                 : null,
             Offline = method == PaymentMethod.Offline
                 ? new OfflinePaymentDetails { RecordedBy = "caseworker-1", RecordedByName = "A Caseworker" }
@@ -147,6 +154,20 @@ public class PaymentAdminEndpointTests : IDisposable
         var response = await Get(Base);
         var body = await response.Content.ReadAsStringAsync(Ct);
         body.Should().NotContain("A Caseworker").And.NotContain("caseworker-1");
+    }
+
+    // RA-860: which agency's GOV.UK Pay service took a card payment; none for older card payments and offline ones.
+    [Fact]
+    public async Task Rows_NameTheGovUkPayServiceWhereRecorded()
+    {
+        var page = JsonDocument.Parse(await (await Get(Base)).Content.ReadAsStringAsync(Ct)).RootElement;
+        var services = page.GetProperty("items")
+            .EnumerateArray()
+            .ToDictionary(i => i.GetProperty("paymentId").GetString()!, i => i.GetProperty("govUkPayService").GetString());
+
+        services.Should().Equal(
+            new Dictionary<string, string?> { ["card-paid"] = "EA", ["card-declined"] = null, ["offline"] = null }
+        );
     }
 
     [Fact]

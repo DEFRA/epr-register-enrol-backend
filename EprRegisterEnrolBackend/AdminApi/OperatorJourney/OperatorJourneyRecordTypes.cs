@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -7,18 +8,20 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 
 /// <summary>
-/// RA-753: the five record types of AC02, with the filters the ticket lists for each (AC07). RA-755 adds the exact
-/// id filters that find the records linking back to one, for the Admin UI's Linked records panels.
+/// The six Operator journey record types: RA-753's five of AC02, with the filters the ticket lists for each (AC07),
+/// and RA-823's migration conflicts. RA-755 adds the exact id filters that find the records linking back to one, for
+/// the Admin UI's Linked records panels.
 /// </summary>
 public static class OperatorJourneyRecordTypes
 {
     public static IReadOnlyList<IOperatorJourneyRecordType> All { get; } =
     [
         new AccreditationRecordType(),
-        new AccreditationApplicationRecordType(),
+        new ApplicationRecordType(),
         new RegistrationRecordType(),
         new OrganisationRecordType(),
         new OverseasSiteRecordType(),
+        new MigrationConflictRecordType(),
     ];
 
     // Search field and filter names shared by several types.
@@ -199,14 +202,31 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
     }
 }
 
-internal sealed class AccreditationApplicationRecordType : VersionedRecordType<ApplicationEntity>
+/// <summary>
+/// RA-753, RA-824: the applications of every <see cref="ApplicationType"/> in <c>applicationVersions</c>, narrowed by the
+/// <c>applicationType</c> filter. The accreditation year is an accreditation application's own, so <c>year</c> is taken
+/// only with exactly <c>applicationType=Accreditation</c>: with any other type the search would drop those records for
+/// a filter that does not apply to them, so it is refused instead (RA-824 AC03). Material and nation are the linked
+/// registration's, so each filter also takes <c>NotKnown</c>, which finds the applications it cannot otherwise match
+/// rather than leave them out (RA-824 AC03).
+/// </summary>
+internal sealed class ApplicationRecordType : VersionedRecordType<ApplicationEntity>
 {
     private const string ApplicationReference = "applicationReference";
     private const string CaseManagementWorkItemId = "caseManagementWorkItemId";
+    private const string ApplicationTypeFilter = "applicationType";
     private const string DetailsYear = "details.year";
 
-    public override string Path => "accreditation-applications";
-    public override string EndpointName => "SearchOperatorJourneyAccreditationApplications";
+    /// <summary>
+    /// The material or nation of an application with no registration to take it from, and, for nation, of one whose
+    /// registration holds none. An application's <c>registrationId</c> is null until it is linked (a draft whose
+    /// registration is not yet migrated). One naming no current registration is
+    /// broken stored data: NotKnown takes it too, so its row fails the search loudly rather than be left out.
+    /// </summary>
+    internal const string NotKnown = "NotKnown";
+
+    public override string Path => "applications";
+    public override string EndpointName => "SearchOperatorJourneyApplications";
 
     public override IReadOnlyList<string> SearchFields { get; } =
     [
@@ -220,10 +240,15 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
 
     public override IReadOnlyList<SearchFilter> Filters { get; } =
     [
+        SearchFilter.EnumNames<ApplicationType>(ApplicationTypeFilter, "invalid_application_type"),
         SearchFilter.EnumNames<ApplicationStatus>(OperatorJourneyRecordTypes.Status, "invalid_status"),
         SearchFilter.Year(),
-        OperatorJourneyRecordTypes.MaterialFilter,
-        OperatorJourneyRecordTypes.NationFilter,
+        SearchFilter.OneOf(
+            OperatorJourneyRecordTypes.Material,
+            "invalid_material",
+            [.. Enum.GetNames<MaterialType>(), NotKnown]
+        ),
+        SearchFilter.OneOf(OperatorJourneyRecordTypes.Nation, "invalid_nation", [.. Enum.GetNames<Nation>(), NotKnown]),
         OperatorJourneyRecordTypes.RegistrationIdFilter,
         OperatorJourneyRecordTypes.ReExOrganisationIdFilter,
         SearchFilter.Guids(CaseManagementWorkItemId, "invalid_case_management_work_item_id"),
@@ -231,10 +256,14 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
 
     public override string CollectionName => DomainModelCollections.ApplicationVersions;
 
-    // applicationVersions holds every application type; this record type is the accreditation applications.
-    protected override FilterDefinition<ApplicationEntity> Scope => base.Scope & ApplicationFields.Accreditations;
-
-    public override BsonDocument? TypeRestriction => ApplicationFields.AccreditationsDocument;
+    public override SearchProblem? CheckCombination(OperatorJourneySearch search) =>
+        search.Values(OperatorJourneyRecordTypes.Year).Count > 0
+        && !search.Values<ApplicationType>(ApplicationTypeFilter).SequenceEqual([ApplicationType.Accreditation])
+            ? new SearchProblem(
+                "year_needs_accreditation_only",
+                "year is the accreditation year, which only accreditation applications have. Send it with applicationType=Accreditation and no other applicationType, or leave year out."
+            )
+            : null;
 
     protected override async Task<FilterDefinition<ApplicationEntity>> MatchAsync(
         OperatorJourneySearch search,
@@ -244,22 +273,30 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
     {
         var filter = search.Text is { } text ? await TextMatchAsync(text, search, store, cancellationToken) : Filter.Empty;
 
+        if (search.Values<ApplicationType>(ApplicationTypeFilter) is { Count: > 0 } types)
+            filter &= Filter.In(a => a.ApplicationType, types);
         if (search.Values<ApplicationStatus>(OperatorJourneyRecordTypes.Status) is { Count: > 0 } statuses)
             filter &= Filter.In(a => a.Status, statuses);
         if (search.WholeNumbers(OperatorJourneyRecordTypes.Year) is { Count: > 0 } years)
             filter &= Filter.In(DetailsYear, years);
 
-        // Material and nation are the registration's, so an application with none yet matches neither.
-        var materials = search.Values<MaterialType>(OperatorJourneyRecordTypes.Material);
-        var nations = search.Values<Nation>(OperatorJourneyRecordTypes.Nation);
-        if (materials.Count > 0 || nations.Count > 0)
-        {
-            var registrationIds = await store.RegistrationIdsAsync(
-                OperatorJourneyRecordTypes.RegistrationsOf(materials, nations),
+        // Material and nation are the registration's: NotKnown finds the applications with none to take them from.
+        if (search.Values(OperatorJourneyRecordTypes.Material) is { Count: > 0 } materials)
+            filter &= await ThroughRegistrationAsync(
+                materials,
+                known => OperatorJourneyRecordTypes.RegistrationsOf(known.Select(Enum.Parse<MaterialType>).ToList(), []),
+                holdingNone: null,
+                store,
                 cancellationToken
             );
-            filter &= Filter.In(a => a.RegistrationId, registrationIds.Select(id => (ObjectId?)id));
-        }
+        if (search.Values(OperatorJourneyRecordTypes.Nation) is { Count: > 0 } nations)
+            filter &= await ThroughRegistrationAsync(
+                nations,
+                known => OperatorJourneyRecordTypes.RegistrationsOf([], known.Select(Enum.Parse<Nation>).ToList()),
+                holdingNone: Builders<RegistrationEntity>.Filter.Eq(r => r.Nation, null),
+                store,
+                cancellationToken
+            );
 
         if (search.ObjectIds(OperatorJourneyRecordTypes.RegistrationId) is { Count: > 0 } linkedRegistrationIds)
             filter &= Filter.In(a => a.RegistrationId, linkedRegistrationIds.Select(id => (ObjectId?)id));
@@ -269,6 +306,43 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
             filter &= Filter.In(a => a.CaseManagementWorkItemId, workItemIds.Select(id => (Guid?)id));
 
         return filter;
+    }
+
+    /// <summary>
+    /// The applications a material or nation filter's values match: those whose current registration has one of the
+    /// values given, and, with <see cref="NotKnown"/>, those with no current registration (the <c>$nin</c> also takes a
+    /// null <c>registrationId</c>) or, when <paramref name="holdingNone"/> is given, whose registration holds none.
+    /// </summary>
+    private static async Task<FilterDefinition<ApplicationEntity>> ThroughRegistrationAsync(
+        IReadOnlyList<string> values,
+        Func<IReadOnlyList<string>, FilterDefinition<RegistrationEntity>> registrationsWith,
+        FilterDefinition<RegistrationEntity>? holdingNone,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var matches = new List<FilterDefinition<ApplicationEntity>>();
+        var known = values.Where(value => value != NotKnown).Distinct(StringComparer.Ordinal).ToList();
+        if (known.Count > 0)
+            matches.Add(await LinkedToAsync(registrationsWith(known), store, cancellationToken));
+        if (values.Contains(NotKnown, StringComparer.Ordinal))
+        {
+            var current = await store.RegistrationIdsAsync(Builders<RegistrationEntity>.Filter.Empty, cancellationToken);
+            matches.Add(Filter.Nin(a => a.RegistrationId, current.Select(id => (ObjectId?)id)));
+            if (holdingNone is not null)
+                matches.Add(await LinkedToAsync(holdingNone, store, cancellationToken));
+        }
+        return Filter.Or(matches);
+    }
+
+    private static async Task<FilterDefinition<ApplicationEntity>> LinkedToAsync(
+        FilterDefinition<RegistrationEntity> registrations,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var ids = await store.RegistrationIdsAsync(registrations, cancellationToken);
+        return Filter.In(a => a.RegistrationId, ids.Select(id => (ObjectId?)id));
     }
 
     // q against the application's own references, its registration's number, and the organisation it names.
@@ -334,14 +408,15 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
                 (application, i) =>
                 {
                     var registration = registrations[i];
-                    var details = (AccreditationDetails)application.Details;
+                    var (accreditationNumber, year) = AccreditationNumberAndYear(application);
                     return (object)
                         new OperatorJourneyApplicationDto(
                             application.EntityId.ToString(),
+                            application.ApplicationType,
                             application.ApplicationReference,
-                            details.ReservedAccreditationNumber,
+                            accreditationNumber,
                             application.Status,
-                            details.Year,
+                            year,
                             registration?.EntityId.ToString(),
                             registration?.RegistrationNumber,
                             registration?.Material,
@@ -353,6 +428,19 @@ internal sealed class AccreditationApplicationRecordType : VersionedRecordType<A
             )
             .ToList();
     }
+
+    // The reserved accreditation number and the accreditation year are an accreditation application's own; the other
+    // types have neither, so they are null. A details type not listed here fails the search rather than show a row
+    // that guesses: a new application type must be added here, and to the row's documentation, when it is added.
+    internal static (string? AccreditationNumber, int? Year) AccreditationNumberAndYear(ApplicationEntity application) =>
+        application.Details switch
+        {
+            AccreditationDetails accreditation => (accreditation.ReservedAccreditationNumber, accreditation.Year),
+            OrsChangeDetails or TonnageChangeDetails or NewRegistrationDetails or AnnualChargeDetails => (null, null),
+            _ => throw new InvalidOperationException(
+                $"Application {application.EntityId} has details of type {application.Details.GetType().Name}, which the Operator journey search does not show."
+            ),
+        };
 }
 
 internal sealed class RegistrationRecordType : VersionedRecordType<RegistrationEntity>
@@ -655,4 +743,111 @@ internal sealed class OverseasSiteRecordType : VersionedRecordType<OverseasSiteE
             )
             .ToList();
     }
+}
+
+/// <summary>
+/// RA-823: the conflicts the Operator journey migration recorded in <c>migrationConflicts</c> (design doc §6.1). One
+/// document per conflict, never versioned, and no organisation to look up: the row is the conflict's own ids. Every
+/// <c>q</c> field is matched whole (AC02: "every conflict that names that ID"), each by its own index: the ReEx
+/// registration and ORS ids as stored text, case included, and the three ObjectIds as 24 hex characters in either case.
+/// </summary>
+internal sealed class MigrationConflictRecordType : OperatorJourneyRecordType<MigrationConflict>
+{
+    private const string ReExRegistrationId = "reExRegistrationId";
+    private const string ApplicationId = "applicationId";
+    private const string OrsId = "orsId";
+    private const string Kind = "kind";
+
+    public override string Path => "migration-conflicts";
+    public override string EndpointName => "SearchOperatorJourneyMigrationConflicts";
+
+    public override IReadOnlyList<string> SearchFields { get; } =
+    [
+        OperatorJourneySearch.IdField,
+        ReExRegistrationId,
+        OperatorJourneyRecordTypes.RegistrationId,
+        ApplicationId,
+        OrsId,
+    ];
+
+    public override IReadOnlyList<SearchFilter> Filters { get; } =
+        [SearchFilter.EnumNames<MigrationConflictKind>(Kind, "invalid_kind")];
+
+    public override string CollectionName => DomainModelCollections.MigrationConflicts;
+
+    // Conflicts are not versioned: every one is searched.
+    protected override FilterDefinition<MigrationConflict> Scope => Filter.Empty;
+
+    // Most recently recorded first (AC04). The conflicts' recordedAt_id index holds this order.
+    protected override SortDefinition<MigrationConflict> Order =>
+        Builders<MigrationConflict>.Sort.Descending(c => c.RecordedAt).Descending(c => c.Id);
+
+    protected override Task<FilterDefinition<MigrationConflict>> MatchAsync(
+        OperatorJourneySearch search,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    )
+    {
+        var filter = Filter.Empty;
+        if (search.Text is { } text)
+        {
+            var matches = new List<FilterDefinition<MigrationConflict>>();
+            AddIdMatch(search, c => c.Id, matches);
+            if (search.Searches(ReExRegistrationId))
+                matches.Add(Filter.Eq(c => c.ReExRegistrationId, text));
+            if (search.Searches(OrsId))
+                matches.Add(Filter.Eq(c => c.OrsId, text));
+            if (ObjectId.TryParse(text, out var id))
+            {
+                if (search.Searches(OperatorJourneyRecordTypes.RegistrationId))
+                    matches.Add(Filter.Eq(c => c.RegistrationId, id));
+
+                // A conflict names an application whether it lists it or kept its values.
+                if (search.Searches(ApplicationId))
+                {
+                    matches.Add(Filter.AnyEq(c => c.ApplicationIds, id));
+                    matches.Add(Filter.Eq(c => c.WinnerApplicationId, id));
+                }
+            }
+
+            filter &= AnyOf(matches);
+        }
+
+        if (search.Values<MigrationConflictKind>(Kind) is { Count: > 0 } kinds)
+            filter &= Filter.In(c => c.Kind, kinds);
+
+        return Task.FromResult(filter);
+    }
+
+    protected override Task<IReadOnlyList<object>> RowsAsync(
+        IReadOnlyList<MigrationConflict> page,
+        OperatorJourneyStore store,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult<IReadOnlyList<object>>(
+            page.Select(conflict =>
+                    (object)
+                        new OperatorJourneyMigrationConflictDto(
+                            conflict.Id.ToString(),
+                            conflict.Kind,
+                            conflict.ReExRegistrationId,
+                            conflict.RegistrationId?.ToString(),
+                            conflict.OrsId,
+                            conflict.SiteNumber,
+                            ApplicationCount(conflict),
+                            conflict.RecordedAt
+                        )
+                )
+                .ToList()
+        );
+
+    /// <summary>
+    /// The applications concerned (AC04): those listed and the one whose values were kept, which a details conflict
+    /// does not list (<see cref="MigrationConflict.ApplicationIds"/>). Each counted once, however it is held.
+    /// </summary>
+    internal static int ApplicationCount(MigrationConflict conflict) =>
+        conflict
+            .ApplicationIds.Concat(conflict.WinnerApplicationId is { } winner ? [winner] : [])
+            .Distinct()
+            .Count();
 }

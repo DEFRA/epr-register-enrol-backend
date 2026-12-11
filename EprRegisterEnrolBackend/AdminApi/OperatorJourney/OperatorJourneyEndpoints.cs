@@ -102,10 +102,23 @@ public static class OperatorJourneyEndpoints
         if (AdminApiEndpoints.ParsePaging(query, out var pageNumber, out var limit) is { } badPaging)
             return badPaging;
 
+        var search = new OperatorJourneySearch(text, fields, filters);
+        if (recordType.CheckCombination(search) is { } refused)
+        {
+            LogRefused(
+                loggerFactory,
+                recordType,
+                refused.Code,
+                string.Join(", ", filters.Values.SelectMany(values => values).Select(value => value.Length)),
+                "search"
+            );
+            return AdminApiEndpoints.Bad(refused.Code, refused.Detail);
+        }
+
         try
         {
             var (items, total) = await recordType.SearchAsync(
-                new OperatorJourneySearch(text, fields, filters),
+                search,
                 store,
                 (long)(pageNumber - 1) * limit,
                 limit,

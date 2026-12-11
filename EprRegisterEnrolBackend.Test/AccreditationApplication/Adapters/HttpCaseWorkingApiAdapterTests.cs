@@ -2023,6 +2023,64 @@ public class HttpCaseWorkingApiAdapterTests
         root.TryGetProperty("removedBesFileIds", out _).Should().BeFalse();
     }
 
+    // RA-667 task 013: the resume is routed by type: a new ORS (approved or registered) is answered on its own route.
+    [Fact]
+    public async Task ResumeChangeRequestItemFromQueryAsync_ANewOrs_PostsToTheNewOrsResumeFromQueryUrl()
+    {
+        var workItemId = Guid.NewGuid();
+        var (adapter, handler) = CreateAdapter();
+        var item = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            SiteId = -1,
+            SiteName = "Site",
+            CaseManagementWorkItemId = workItemId,
+        };
+
+        var result = await adapter.ResumeChangeRequestItemFromQueryAsync(
+            item,
+            QueryContact(),
+            QueryResponse(),
+            TestContext.Current.CancellationToken
+        );
+
+        result.IsSuccess.Should().BeTrue();
+        handler
+            .CapturedRequest!.RequestUri!.ToString()
+            .Should()
+            .Be($"{TestUrl}/work-items/add-new-overseas-site/{workItemId}/resume-from-query");
+    }
+
+    // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id alone.
+    [Fact]
+    public async Task ResumeChangeRequestItemFromQueryAsync_SendsAnAddedInterimSiteByItsChangeId()
+    {
+        var (adapter, handler) = CreateAdapter();
+        var changeId = Guid.NewGuid();
+
+        await adapter.ResumeChangeRequestItemFromQueryAsync(
+            QueriedItem(Guid.NewGuid()),
+            QueryContact(),
+            QueryResponse() with
+            {
+                InterimSites =
+                [
+                    new InterimSiteResponse(5, "003", new Dictionary<string, string?> { ["townOrCity"] = "Nice" }),
+                    new InterimSiteResponse(null, null, new Dictionary<string, string?> { ["siteName"] = "Added" }, changeId),
+                ],
+            },
+            TestContext.Current.CancellationToken
+        );
+
+        var interims = JsonDocument.Parse(handler.CapturedRequestBody!).RootElement.GetProperty("interimSites");
+        interims[0].TryGetProperty("changeId", out _).Should().BeFalse();
+        var added = interims[1];
+        added.GetProperty("changeId").GetGuid().Should().Be(changeId);
+        added.TryGetProperty("siteId", out _).Should().BeFalse();
+        added.TryGetProperty("siteNumber", out _).Should().BeFalse();
+        added.GetProperty("changes").GetProperty("siteName").GetString().Should().Be("Added");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -2543,6 +2601,39 @@ public class HttpCaseWorkingApiAdapterTests
             .Should().Equal("operationCodes", "conditionsOfExport");
     }
 
+    // RA-667: an add's interim site changes go to Case Management with it, as an update's do.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_SendsAnAddsInterimSiteChanges()
+    {
+        var (adapter, handler) = ChangeRequestAdapter();
+        var (request, accreditation) = CreateChangeRequest();
+        request.Sites[0].InterimSiteChanges =
+        [
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = new InterimSiteDetails
+                {
+                    SiteName = "Izmir Depot",
+                    AddressLine1 = "1 Quay",
+                    TownOrCity = "Izmir",
+                    Country = "Turkey",
+                    ContactName = "Alex",
+                    ContactEmail = "alex@example.com",
+                    ContactPhone = "0123",
+                    OperationCodes = ["R3"],
+                },
+            },
+        ];
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var site = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!["sites"]![0]!;
+        var change = site["interimSiteChanges"]!.AsArray().Single()!;
+        change["action"]!.GetValue<string>().Should().Be("add");
+        change["proposed"]!["siteName"]!.GetValue<string>().Should().Be("Izmir Depot");
+    }
+
     // RA-659: a request holding no accreditation is sent with its registration as the applicant, and a site that
     // belongs to no accreditation is sent without an accreditation application id, as are its ORS details it has none
     // of. The request-level accreditation application id is gone: each site carries its own.
@@ -2661,6 +2752,115 @@ public class HttpCaseWorkingApiAdapterTests
         site["contactEmail"]!.GetValue<string>().Should().Be("ana@example.com");
         site["contactPhone"]!.GetValue<string>().Should().Be("+351 21 000 0000");
         site["operationCodes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("R3", "R13");
+    }
+
+    // RA-667: a new ORS added to the accreditation ("New approved ORS") is sent selected, with its accreditation
+    // application id, its accreditation answers in re-accreditation's shape, its BES evidence and its own charge; the
+    // request carries the charge and payment reference. A new registered ORS beside it stays free and answer-less.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewApprovedOrs_SendsItsAccreditationAnswersAndCharge()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(-1, "IYC-ORS-2026-00001"), WorkItem(-2, "IYC-ORS-2026-00002"))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, accreditation) = CreateChangeRequest();
+        var approved = NewOrs(-1, "016");
+        approved.Selected = true;
+        approved.AccreditationApplicationId = accreditation.ApplicationId;
+        approved.Answers.Country = "India";
+        approved.Answers.BaselCodes = ["B3011", "B3020"];
+        approved.Answers.RejectedLoadsArrangements = "Returned to the UK.";
+        approved.Answers.ConditionsOfExport = false;
+        approved.BesEvidence = new BesEvidenceModel
+        {
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel { FileId = "f1", Filename = "bes.pdf", ScanStatus = "Clean", S3Key = "k1" },
+            ],
+        };
+        var registered = NewOrs(-2, "017");
+        request.Sites = [registered, approved];
+        request.SetCharge(ChangeRequestRules.Charge(1));
+        request.PaymentReference = "PR/IYC/0001";
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var body = JsonNode.Parse(handler.CapturedRequestBody!)!;
+        body["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        var payload = body["payload"]!.AsObject();
+        payload["chargePence"]!.GetValue<int>().Should().Be(32800);
+        payload["paymentReference"]!.GetValue<string>().Should().Be("PR/IYC/0001");
+        payload["accreditationReference"]!.GetValue<string>().Should().Be(accreditation.AccreditationReference);
+        var sites = payload["sites"]!.AsArray().Select(s => s!.AsObject()).ToList();
+        // The charged site is sent first.
+        var site = sites[0];
+        site["orsId"]!.GetValue<string>().Should().Be("016");
+        site["typeId"]!.GetValue<string>().Should().Be("add-new-overseas-site");
+        site["selected"]!.GetValue<bool>().Should().BeTrue();
+        site["accreditationApplicationId"]!.GetValue<string>().Should().Be(accreditation.ApplicationId);
+        site["chargePence"]!.GetValue<int>().Should().Be(32800);
+        site["code1"]!.GetValue<string>().Should().Be("B3011");
+        site["code2"]!.GetValue<string>().Should().Be("B3020");
+        site["repatriatedLoads"]!.GetValue<string>().Should().Be("Returned to the UK.");
+        site["conditionsOfExport"]!.GetValue<bool>().Should().BeFalse();
+        site["besEvidence"]!["files"]!.AsArray().Single()!["filename"]!.GetValue<string>()
+            .Should().Be("bes.pdf");
+        var free = sites[1];
+        free["orsId"]!.GetValue<string>().Should().Be("017");
+        free["selected"]!.GetValue<bool>().Should().BeFalse();
+        free["chargePence"]!.GetValue<int>().Should().Be(0);
+        free["accreditationApplicationId"].Should().BeNull();
+        free.ContainsKey("code1").Should().BeFalse();
+        free.ContainsKey("repatriatedLoads").Should().BeFalse();
+    }
+
+    // RA-667 task 012: a new approved ORS's interim sites go with it, as an add's do; a new registered ORS has none.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_NewApprovedOrs_SendsItsInterimSiteChanges()
+    {
+        var handler = new CapturingHttpMessageHandler(
+            HttpStatusCode.Created,
+            AddOrsResponse(TestSubmissionReference, WorkItem(-1, "IYC-ORS-2026-00001"), WorkItem(-2, "IYC-ORS-2026-00002"))
+        );
+        var adapter = AdapterFor(handler);
+        var (request, accreditation) = CreateChangeRequest();
+        var approved = NewOrs(-1, "016");
+        approved.Selected = true;
+        approved.AccreditationApplicationId = accreditation.ApplicationId;
+        approved.InterimSiteChanges =
+        [
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = new InterimSiteDetails
+                {
+                    SiteName = "Vigo Depot",
+                    AddressLine1 = "1 Calle Mayor",
+                    TownOrCity = "Vigo",
+                    Country = "Spain",
+                    ContactName = "Luis",
+                    ContactEmail = "luis@example.com",
+                    ContactPhone = "0123",
+                    OperationCodes = ["R3"],
+                },
+            },
+        ];
+        var registered = NewOrs(-2, "017");
+        request.Sites = [approved, registered];
+        request.SetCharge(ChangeRequestRules.Charge(1));
+        request.PaymentReference = "PR/IYC/0001";
+
+        await adapter.SubmitChangeRequestAsync(request, accreditation, TestContext.Current.CancellationToken);
+
+        var sites = JsonNode.Parse(handler.CapturedRequestBody!)!["payload"]!["sites"]!.AsArray()
+            .Select(s => s!.AsObject()).ToList();
+        var change = sites.Single(s => s["orsId"]!.GetValue<string>() == "016")["interimSiteChanges"]!.AsArray().Single()!;
+        change["action"]!.GetValue<string>().Should().Be("add");
+        change["proposed"]!["siteName"]!.GetValue<string>().Should().Be("Vigo Depot");
+        sites.Single(s => s["orsId"]!.GetValue<string>() == "017").ContainsKey("interimSiteChanges")
+            .Should().BeFalse();
     }
 
     // RA-659 task 005: in a mixed submission the accreditation's add is sent with its accreditation application id and

@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 
 namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 
@@ -23,12 +24,17 @@ public sealed record OperatorJourneyAccreditationDto(
     DateTime UpdatedAt
 );
 
+/// <summary>
+/// RA-824: an application of any type. <c>AccreditationNumber</c> and <c>Year</c> are an accreditation application's
+/// own, so they are null for every other type.
+/// </summary>
 public sealed record OperatorJourneyApplicationDto(
     string Id,
+    ApplicationType ApplicationType,
     string? ApplicationReference,
     string? AccreditationNumber,
     ApplicationStatus Status,
-    int Year,
+    int? Year,
     string? RegistrationId,
     string? RegistrationNumber,
     MaterialType? Material,
@@ -65,6 +71,21 @@ public sealed record OperatorJourneyOverseasSiteDto(
     string? RegistrationNumber,
     OperatorJourneyOrganisationDto Organisation,
     DateTime UpdatedAt
+);
+
+/// <summary>
+/// RA-823: one recorded migration conflict (AC04). Ids, ORS ids and site numbers only, as stored. The ReEx registration
+/// id is the stored text, which is blank when the Legacy application held none.
+/// </summary>
+public sealed record OperatorJourneyMigrationConflictDto(
+    string Id,
+    MigrationConflictKind Kind,
+    string ReExRegistrationId,
+    string? RegistrationId,
+    string? OrsId,
+    string? SiteNumber,
+    int ApplicationCount,
+    DateTime RecordedAt
 );
 
 /// <summary>The countries current overseas sites hold, for the <c>country</c> filter.</summary>

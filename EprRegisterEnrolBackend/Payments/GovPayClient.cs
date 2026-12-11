@@ -46,69 +46,67 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
             : null;
 }
 
+/// <summary>
+/// RA-719: a payment to create in GOV.UK Pay. <see cref="Language"/> is GOV.UK Pay's page language, en or cy.
+/// </summary>
+public sealed record NewGovPayPayment(
+    int AmountPence,
+    string Reference,
+    string Description,
+    string ReturnUrl,
+    string Language
+);
+
 public interface IGovPayClient
 {
-    /// <summary>POST /v1/payments. <paramref name="language"/> is GOV.UK Pay's page language, en or cy.</summary>
-    Task<GovPayResponse> CreatePaymentAsync(
-        int amountPence,
-        string reference,
-        string description,
-        string returnUrl,
-        string language,
-        CancellationToken ct
-    );
+    /// <summary>POST /v1/payments, in the GOV.UK Pay service of the agency whose code is <paramref name="service"/>.</summary>
+    Task<GovPayResponse> CreatePaymentAsync(string service, NewGovPayPayment payment, CancellationToken ct);
 
-    /// <summary>GET /v1/payments/{paymentId}.</summary>
-    Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct);
+    /// <summary>GET /v1/payments/{paymentId}, from the GOV.UK Pay service that took the payment.</summary>
+    Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct);
 }
 
-/// <summary>RA-719: GOV.UK Pay's public API, authenticated with the account's API key.</summary>
+/// <summary>RA-719: GOV.UK Pay's public API. RA-860: authenticated with the API key of the agency's service.</summary>
 public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGovPayClient
 {
     private readonly GovPayConfig _config = options.Value;
 
-    public Task<GovPayResponse> CreatePaymentAsync(
-        int amountPence,
-        string reference,
-        string description,
-        string returnUrl,
-        string language,
-        CancellationToken ct
-    ) =>
+    public Task<GovPayResponse> CreatePaymentAsync(string service, NewGovPayPayment payment, CancellationToken ct) =>
         SendAsync(
+            service,
             HttpMethod.Post,
             "v1/payments",
             JsonContent.Create(
                 new
                 {
-                    amount = amountPence,
-                    reference,
-                    description,
-                    return_url = returnUrl,
-                    language,
+                    amount = payment.AmountPence,
+                    reference = payment.Reference,
+                    description = payment.Description,
+                    return_url = payment.ReturnUrl,
+                    language = payment.Language,
                 }
             ),
             ct
         );
 
-    public Task<GovPayResponse> GetPaymentAsync(string paymentId, CancellationToken ct) =>
-        SendAsync(HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
+    public Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct) =>
+        SendAsync(service, HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
 
     private async Task<GovPayResponse> SendAsync(
+        string service,
         HttpMethod method,
         string path,
         HttpContent? content,
         CancellationToken ct
     )
     {
-        if (string.IsNullOrWhiteSpace(_config.ApiKey))
-            throw new InvalidOperationException("GOV.UK Pay is not configured: GOV_PAY__API_KEY is not set.");
+        var apiKey = _config.ApiKeyFor(service) ?? throw new GovPayNotConfiguredException(service);
 
         using var request = new HttpRequestMessage(method, new Uri(new Uri(_config.BaseUrl.TrimEnd('/') + "/"), path))
         {
             Content = content,
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         using var response = await http.SendAsync(request, ct);

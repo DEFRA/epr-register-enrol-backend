@@ -6,6 +6,7 @@ using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.CdpUploader.Config;
 using EprRegisterEnrolBackend.CdpUploader.Models;
 using EprRegisterEnrolBackend.CdpUploader.Services;
+using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -54,7 +55,8 @@ public static class AccreditationChangeEndpoints
             DeleteBesEvidenceFile
         );
         group.MapPost("requests/current/submit", Submit);
-        // RA-682 AC04: an ORS update's interim site changes. Each needs the ORS's update item in the draft.
+        // RA-682 AC04: an ORS update's interim site changes. Each needs the ORS's update item in the draft, or
+        // (RA-667) its add item.
         group.MapPost("requests/current/sites/{siteId:int}/interim-sites", AddInterimSiteChange);
         group.MapPatch("requests/current/sites/{siteId:int}/interim-sites/{interimSiteId:int}", ChangeInterimSite);
         group.MapDelete("requests/current/sites/{siteId:int}/interim-sites/{interimSiteId:int}", RemoveInterimSite);
@@ -353,13 +355,13 @@ public static class AccreditationChangeEndpoints
         var status = site is null ? null : ChangeRequestRules.AccreditationStatus(site);
         if (status is null)
             return Results.NotFound();
-        var accredited = status == SiteAccreditationStatus.Accredited;
+        var approved = status == SiteAccreditationStatus.Approved;
         var needsApproved = isUpdate || isWithdrawal;
-        if (!needsApproved && accredited)
+        if (!needsApproved && approved)
             return Results.Conflict("This overseas site is already approved.");
-        if (isUpdate && !accredited)
+        if (isUpdate && !approved)
             return Results.Conflict("Only an approved overseas site's details can be changed.");
-        if (isWithdrawal && !accredited)
+        if (isWithdrawal && !approved)
             return Results.Conflict("Only an approved overseas site can be withdrawn.");
         return null;
     }
@@ -479,7 +481,17 @@ public static class AccreditationChangeEndpoints
                 }
             );
 
-        // The ticket locks these four fields once the ORS holds a value for them.
+        // RA-667: conditions of export are only asked of steel and aluminium; an answer for another material is refused
+        // so it can't excuse the site from BES evidence.
+        if (body.ConditionsOfExport is not null && !ConditionsOfExportRule.AppliesTo(draft.MaterialType))
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    [ChangeRequestRules.ConditionsOfExport] = [ConditionsOfExportRule.NotApplicableMessage],
+                }
+            );
+
+        // The ticket locks these fields once the ORS holds a value for them.
         var locked = ChangeRequestRules.LockedFields(
             ChangeRequestRules.FindSite(accreditation!, siteId)
         );
@@ -491,6 +503,8 @@ public static class AccreditationChangeEndpoints
                     Coordinates = body.Coordinates,
                     OperationCodes = body.OperationCodes,
                     ConditionsOfExport = body.ConditionsOfExport,
+                    BaselCodes = body.BaselCodes,
+                    RejectedLoadsArrangements = body.RejectedLoadsArrangements,
                 }
             )
             .Where(locked.Contains)
@@ -509,6 +523,8 @@ public static class AccreditationChangeEndpoints
         answers.Coordinates = body.Coordinates?.Trim() ?? answers.Coordinates;
         answers.OperationCodes = body.OperationCodes ?? answers.OperationCodes;
         answers.ConditionsOfExport = body.ConditionsOfExport ?? answers.ConditionsOfExport;
+        answers.BaselCodes = body.BaselCodes is null ? answers.BaselCodes : BaselOecdCodes.Normalise(body.BaselCodes);
+        answers.RejectedLoadsArrangements = body.RejectedLoadsArrangements?.Trim() ?? answers.RejectedLoadsArrangements;
 
         return await SaveAndViewAsync(draft, accreditation!, services);
     }
@@ -564,9 +580,12 @@ public static class AccreditationChangeEndpoints
         var site = ChangeRequestRules.FindSite(accreditation!, siteId);
         if (item is null || site is null)
             return (Results.NotFound(), null);
-        if (!item.IsUpdate)
+        // RA-667: adding a registered ORS to the accreditation (RA-492) manages its interim sites as an update does.
+        if (item.Kind is not (SiteChangeKind.Update or SiteChangeKind.AddToAccreditation))
             return (
-                Results.Conflict("Interim sites can only be changed as part of a change to an approved overseas site."),
+                Results.Conflict(
+                    "Interim sites can only be changed when adding an overseas site to the accreditation or changing an approved one."
+                ),
                 null
             );
         if (draft.IsFixed(item))
@@ -773,16 +792,49 @@ public static class AccreditationChangeEndpoints
         // 422, as the other request rules here: a site inside the EU or OECD, or whose conditions
         // of export are met, takes no BES evidence.
         var ors = ChangeRequestRules.FindSite(accreditation!, siteId);
-        if (!ChangeRequestRules.IsBesEvidenceRequired(ors, ChangeRequestRules.Effective(ors, requestSite.Answers)))
+        if (!ChangeRequestRules.IsBesEvidenceRequired(
+                ors,
+                ChangeRequestRules.Effective(ors, requestSite.Answers),
+                draft.MaterialType
+            ))
             return Results.UnprocessableEntity(
                 "This overseas site does not need evidence of broadly equivalent standards."
             );
 
+        var rejection = await AttachBesEvidenceFileAsync(
+            draft,
+            requestSite,
+            ors,
+            DuplicateFilenameGuard.ExistingFilenames(accreditation!),
+            body,
+            uploads.PendingUploads,
+            services.CancellationToken
+        );
+        if (rejection is not null)
+            return rejection;
+
+        return await SaveAndViewAsync(draft, accreditation!, services, created: true);
+    }
+
+    /// <summary>
+    /// Attaches a scanned upload to the item's BES evidence (unsaved), or returns why not. RA-667: shared with a new
+    /// approved ORS, which has no ORS on the accreditation (<paramref name="ors"/> null) yet.
+    /// </summary>
+    internal static async Task<IResult?> AttachBesEvidenceFileAsync(
+        AccreditationChangeRequest draft,
+        ChangeRequestSite requestSite,
+        OverseasSiteModel? ors,
+        IEnumerable<string?> accreditationFilenames,
+        AddBesEvidenceFileRequest body,
+        IPendingUploadService pendingUploads,
+        CancellationToken cancellationToken
+    )
+    {
         var (uploadError, scannedFile) =
             await AccreditationApplicationEndpoints.TryResolveScannedFileAsync(
                 body.FileUploadId,
-                uploads.PendingUploads,
-                services.CancellationToken
+                pendingUploads,
+                cancellationToken
             );
         if (uploadError is not null)
             return uploadError;
@@ -797,9 +849,9 @@ public static class AccreditationChangeEndpoints
 
         // Same rule as RA-571 on the application. 3bb.38: no file on the accreditation application (where a grant
         // puts the request's files) or in the request may share the upload's name.
-        var existingFilenames = DuplicateFilenameGuard
-            .ExistingFilenames(accreditation!)
-            .Concat(draft.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename));
+        var existingFilenames = accreditationFilenames.Concat(
+            draft.Sites.SelectMany(s => s.BesEvidence?.BesEvidenceUploads ?? []).Select(f => f.Filename)
+        );
         if (DuplicateFilenameGuard.IsDuplicate(scannedFile!.Filename, existingFilenames))
             return AccreditationApplicationEndpoints.DuplicateFilenameRejection();
 
@@ -818,7 +870,7 @@ public static class AccreditationChangeEndpoints
             }
         );
 
-        return await SaveAndViewAsync(draft, accreditation!, services, created: true);
+        return null;
     }
 
     private static async Task<IResult> DeleteBesEvidenceFile(
@@ -860,7 +912,9 @@ public static class AccreditationChangeEndpoints
         string applicationId,
         SubmitRequest body,
         [AsParameters] ChangeServices services,
-        [AsParameters] SubmitServices submit
+        [AsParameters] SubmitServices submit,
+        IConfiguration configuration,
+        TimeProvider clock
     )
     {
         var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
@@ -877,10 +931,18 @@ public static class AccreditationChangeEndpoints
             return error;
 
         return await SubmitDraftAsync(
-            draft!,
-            ChangeRequestApplicant.From(accreditation!),
-            accreditation!.OverseasSites?.Sites ?? [],
-            accreditation.RegistrationId,
+            new DraftSubmission(
+                draft!,
+                ChangeRequestApplicant.From(accreditation!),
+                accreditation!.OverseasSites?.Sites ?? [],
+                accreditation.RegistrationId,
+                await AccreditationQuestionAppliesAsync(
+                    draft!,
+                    services.Applications,
+                    configuration,
+                    clock
+                )
+            ),
             body,
             services,
             submit

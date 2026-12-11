@@ -79,8 +79,9 @@ internal static class ChangeRequestRegisteredUpdateGrant
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,
             services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<TimeProvider>(),
             changeRequest,
-            decision.ValidFrom,
+            decision.EffectiveDate,
             session
         );
         var legacy = accreditation?.OverseasSites?.Sites.Find(s => s.OrsId == item.OrsId);

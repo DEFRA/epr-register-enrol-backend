@@ -58,7 +58,7 @@ after the migration (domain model design, decision D3).
 
 ## Accreditation
 
-`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` adds the two histories, and has the same `statusTimeline`.
+`AccreditationSearchItem` is returned by search: an `AccreditationSummary` plus `statusHistory[]` (RA-886), `statusTimeline[]` (RA-831) and `overseasSites[]` (RA-802). `Accreditation` has the same three and adds `tonnageBandHistory[]` and `signatories[]`.
 
 Search (`GET /v1/accreditations`) filters on `year`, `organisationNumber`, `registrationNumber` and
 `status`. They map to App `year`, `orgId`, `registrationReference` and `applicationStatus`, and
@@ -96,7 +96,7 @@ not served.
 | `material` | App `MaterialType` → `materialType` | Accreditation (via Registration) | string, same names |
 | `glassRecyclingProcess` | App `GlassRecyclingProcess` → `glassRecyclingProcess` | Accreditation | `Remelt`/`Other` → `glass_re_melt`/`glass_other` |
 | `wasteProcessingType` | App `WasteProcessingType` → `wasteProcessingType` | Accreditation (via Registration) | |
-| `statusHistory[]` | none | **new**: Accreditation status history | each entry is `status`, `effectiveFromDate`, `effectiveToDate` and `recordedAt`. The first entry is `approved`, written when the application is approved. `effectiveFromDate` is the later of 1 January of the accreditation year and the UK date the change was recorded; `effectiveToDate` is the day before the next entry's `effectiveFromDate`, and `null` on the latest. Where two entries share an `effectiveFromDate`, the later `recordedAt` takes precedence, and the earlier one is kept with its `effectiveToDate` equal to that same date, so a period never ends before it starts. If they also share a `recordedAt` (an interim site withdrawn before its overseas site was approved has both entries at the approval), the entry later in the array takes precedence. Both dates are worked out when the response is built, not stored |
+| `statusHistory[]` | none | **new**: Accreditation status history | each entry is `status`, `effectiveFromDate`, `effectiveToDate` and `recordedAt`. The first entry is `approved`, written when the application is approved. `effectiveFromDate` is the later of 1 January of the accreditation year and the UK date the change was recorded, except that an `approved` entry with a regulator's valid from date (`accreditedFrom`) starts on that date (never before 1 January), and no later entry starts before it; `effectiveToDate` is the day before the next entry's `effectiveFromDate`, and `null` on the latest. Where two entries share an `effectiveFromDate`, the later `recordedAt` takes precedence, and the earlier one is kept with its `effectiveToDate` equal to that same date, so a period never ends before it starts. If they also share a `recordedAt` (an interim site withdrawn before its overseas site was approved has both entries at the approval), the entry later in the array takes precedence. Both dates are worked out when the response is built, not stored |
 | `latestStatus` | none | **derived** from `statusHistory` | the latest entry of the history, in the same shape: the latest `effectiveFromDate`, and the later `recordedAt` where two share one. It is the latest whether or not its `effectiveFromDate` has arrived, so it can be future-dated (a 2027 accreditation approved in November 2026 has `approved` from 2027-01-01). It is the history's own entry, so its dates always match the history. Replaces the `status` string. Never stored |
 | `tonnageBandHistory[]` | App `Prns.PlannedTonnageBand` → `prns.plannedTonnageBand` (single value, int32) | **new**: Accreditation `tonnageBand`, one entry per version where it changed | each entry is `tonnageBand` and `recordedAt`. No `effectiveDate`: a band cannot be forward-dated or backdated. First entry from the seed (ReEx `prnIssuance.tonnageBand` / Org `PrnIssuance.PlannedIssuance`) or the application; later entries from in-year changes |
 | `tonnageBand` | as above | Accreditation `tonnageBand` | the current value, which is also the latest history entry. Included in search because it is on the public register |
@@ -108,8 +108,8 @@ Every record with a `statusHistory` (the accreditation, each overseas site and e
 has a `statusTimeline`. It is not a full history: it is the history flattened into periods that don't
 overlap, so each date has exactly one status. It is built when the response is, never stored, and
 `statusHistory` and `latestStatus` are unchanged by it. A search item also has the accreditation's
-`statusTimeline`, built from the same history as getting that accreditation, although search does not
-send the history itself (RA-831).
+`statusTimeline` (RA-831) and its `statusHistory` (RA-886), built from the same history as getting
+that accreditation, from the same source (`DomainModel:ReadFromModel`).
 
 1. An empty history gives an empty timeline.
 2. Sort the entries by `effectiveFromDate`, then `recordedAt`, oldest first. Entries sharing both keep

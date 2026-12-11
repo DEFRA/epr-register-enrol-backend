@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
@@ -34,11 +35,15 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // (RegisteredOverseasSites), for the registration-only manage pages; the frontend stub mirrors them. Org 50022
 // (DevExporterOrg.NoOverseasSites) gets only its Approved registration, with no ORS records, for the empty tabs.
 //
+// RA-812: org 50050 (DevExporterOrg.WithdrawnOrs) has two accredited ORSs, each with a decided withdrawal in
+// DevChangeRequestSeedService: ORS 001's was granted, so it is seeded as that grant leaves it, and ORS 002's was
+// refused, so it stays accredited.
+//
 // RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
 //
-// The year comes from the clock at startup. Idempotent: each application's id is fixed for its
+// The year is the current year (CurrentYear, so a test override counts) at startup. Idempotent: each application's id is fixed for its
 // year, so it is inserted once and left alone after that, including any changes a tester
 // makes to it; a registration that already has a current version is left alone.
 public class DevExporterAccreditationSeedService(
@@ -46,6 +51,7 @@ public class DevExporterAccreditationSeedService(
     RegistrationVersionStore registrations,
     OverseasSiteVersionStore overseasSites,
     TimeProvider clock,
+    IConfiguration configuration,
     ILogger<DevExporterAccreditationSeedService> logger
 ) : DevSeedService(logger)
 {
@@ -69,6 +75,7 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.Manage] = OverseasSites,
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
+            [DevExporterOrg.WithdrawnOrs] = WithdrawnOrsOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
@@ -94,7 +101,7 @@ public class DevExporterAccreditationSeedService(
 
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
-        var year = clock.GetUtcNow().Year;
+        var year = CurrentYear.Now(clock, configuration);
         foreach (var org in DevExporterOrg.All)
         {
             foreach (var application in org.Applications)
@@ -503,6 +510,32 @@ public class DevExporterAccreditationSeedService(
         return sites;
     }
 
+    // RA-812 (org 50050): ORS 001 is seeded as its granted withdrawal left it (ChangeRequestWithdrawGrant): not
+    // selected, valid to the withdrawal's date, its interim site left as it was (RA-667). ORS 002's withdrawal was
+    // refused.
+    private static List<OverseasSiteModel> WithdrawnOrsOverseasSites(int year)
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        var withdrawn = Ors(
+            905001,
+            "001",
+            "Cork Recycling Ltd",
+            "Quay Road 3",
+            "Ireland",
+            accreditedFrom,
+            [InterimSite(905003, "001", "Dublin Port Storage", "Ireland", ["R13"])]
+        );
+        AccreditationChanges.ChangeRequestWithdrawGrant.WithdrawSite(
+            withdrawn,
+            AccreditationChanges.DevChangeRequestSeedService.WithdrawnOrsValidToDate(year)
+        );
+        return
+        [
+            withdrawn,
+            Ors(905002, "002", "Bilbao Reciclaje SL", "Muelle 8", "Spain", accreditedFrom, []),
+        ];
+    }
+
     // RA-697 (org 50020): one accredited ORS and one registered only, for the change request pages' empty states.
     // RA-495: the registered one already holds BES evidence on the accreditation, so adding it to the accreditation
     // shows those files read-only beside the request's. No spec relies on it having none (org 50019's Delhi does).
@@ -576,7 +609,7 @@ public class DevExporterAccreditationSeedService(
     // and four registered only: two complete (France and, RA-739, the Netherlands with an interim
     // site: EU and OECD, so no BES evidence), listed first so both can be added and submitted
     // together; country only (India: outside the EU and OECD, so BES evidence unless the conditions
-    // of export are met); and coordinates only (Turkey: OECD, so no BES evidence). Plus one never
+    // of export are met; RA-667: and no Basel/OECD code or rejected-loads arrangements); and coordinates only (Turkey: OECD, so no BES evidence). Plus one never
     // registered (see NeverRegisteredOrs), which neither tab lists and which cannot be added to a
     // change request. The Registered tab lists them in this order.
     private static List<OverseasSiteModel> InYearChangeOverseasSites(int year)
@@ -618,7 +651,8 @@ public class DevExporterAccreditationSeedService(
             InYearChangeOrs(
                 Ors(901911, "006", "Delhi Polymers Pvt", "901911 Industrial Estate", "India", null, []),
                 isEu: false,
-                isOecd: false
+                isOecd: false,
+                wasteDetails: false
             ),
             InYearChangeOrs(
                 Ors(901912, "007", "Izmir Recycling AS", "901912 Industrial Estate", "Turkey", null, []),
@@ -661,8 +695,9 @@ public class DevExporterAccreditationSeedService(
         };
 
     // Org 50025: three accredited ORSs with every field, whose details an operator changes in year (902501 has
-    // two interim sites to change, remove and add to), and two registered ones, complete, to add in the same request.
-    // All EU and OECD, so adding one needs no BES evidence. Site ids 9025xx, interim sites 90251x.
+    // two interim sites to change, remove and add to), and two registered ones, complete, to add in the same request
+    // (RA-667: 902505 with an interim site, whose add manages it as RA-492 does). All EU and OECD, so adding one needs
+    // no BES evidence. Site ids 9025xx, interim sites 90251x; 902513 is left to the specs that give 902504 one.
     internal static List<OverseasSiteModel> InYearUpdateOverseasSites(int year)
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
@@ -712,7 +747,15 @@ public class DevExporterAccreditationSeedService(
                 conditionsOfExport: true
             ),
             InYearChangeOrs(
-                Ors(902505, "005", "Vienna Recycling GmbH", "902505 Harbour Estate", "Austria", null, []),
+                Ors(
+                    902505,
+                    "005",
+                    "Vienna Recycling GmbH",
+                    "902505 Harbour Estate",
+                    "Austria",
+                    null,
+                    [InterimSite(902514, "003", "Graz Transfer Hub", "Austria")]
+                ),
                 isEu: true,
                 isOecd: true,
                 coordinates: "48.2082, 16.3738",
@@ -815,14 +858,16 @@ public class DevExporterAccreditationSeedService(
     }
 
     // The contact and waste details a registration holds, and only the given coordinates, R codes
-    // and conditions of export.
+    // and conditions of export. RA-667: without wasteDetails, no Basel/OECD code or rejected-loads
+    // arrangements either, which RA-492 then asks for.
     private static OverseasSiteModel InYearChangeOrs(
         OverseasSiteModel site,
         bool isEu,
         bool isOecd,
         string? coordinates = null,
         List<string>? operationCodes = null,
-        bool? conditionsOfExport = null
+        bool? conditionsOfExport = null,
+        bool wasteDetails = true
     )
     {
         site.IsEu = isEu;
@@ -833,8 +878,11 @@ public class DevExporterAccreditationSeedService(
         site.ContactName = "Site Manager";
         site.ContactEmail = $"site{site.SiteId}@example.com";
         site.ContactPhone = "+44 1234 567890";
-        site.Code1 = "B3011";
-        site.RepatriatedLoads = "Rejected loads are returned to the UK exporter.";
+        if (wasteDetails)
+        {
+            site.Code1 = "B3011";
+            site.RepatriatedLoads = "Rejected loads are returned to the UK exporter.";
+        }
         return site;
     }
 

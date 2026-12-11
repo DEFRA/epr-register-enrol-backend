@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Utils;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
@@ -22,12 +23,20 @@ public static class ChangeRequestRules
     public const string ConditionsOfExport = "conditionsOfExport";
     public const string BesEvidence = "besEvidence";
 
+    // RA-667: as the application journey, which re-accreditation requires.
+    public const string BaselCodes = QueriedItemRules.BaselCodes;
+    public const string RejectedLoadsArrangements = QueriedItemRules.RejectedLoadsArrangements;
+    public const int MaxBaselCodes = 3;
+
     public static readonly IReadOnlyDictionary<string, string> MissingFieldMessages =
         new Dictionary<string, string>(NewOverseasSiteRules.MissingFieldMessages)
         {
             [Country] = "Enter the country of the overseas reprocessing site.",
             [Coordinates] = "Enter the coordinates of the overseas reprocessing site.",
             [OperationCodes] = "Select the recycling operation (R code) for the overseas reprocessing site.",
+            [BaselCodes] = "Enter the Basel Convention or OECD code for the overseas reprocessing site.",
+            [RejectedLoadsArrangements] =
+                "Describe the arrangements for loads rejected by the overseas reprocessing site or returned to the UK.",
             [ConditionsOfExport] = "Confirm whether the conditions of export are met.",
             [BesEvidence] = "Upload evidence of broadly equivalent standards for the overseas reprocessing site.",
             [Changes] = "Change at least one detail of the overseas reprocessing site, or remove it from the request.",
@@ -39,7 +48,7 @@ public static class ChangeRequestRules
 
     /// <summary>
     /// The site's status on the accreditation, partitioned as RA-425's Manage overseas sites page does: selected is
-    /// Accredited; otherwise an existing site is Registered. Null for a site added on a reaccreditation application
+    /// Approved; otherwise an existing site is Registered. Null for a site added on a reaccreditation application
     /// and never registered (<see cref="OverseasSiteModel.IsNewSite"/>), which is neither and cannot be added.
     /// RA-739: also null for an unselected site without an ORS id (pre-RA-507 data), since Case Management
     /// needs every added site's ORS id, as the registration-only view leaves out an ORS without one.
@@ -47,15 +56,15 @@ public static class ChangeRequestRules
     public static SiteAccreditationStatus? AccreditationStatus(OverseasSiteModel site) =>
         site switch
         {
-            { Selected: true } => SiteAccreditationStatus.Accredited,
+            { Selected: true } => SiteAccreditationStatus.Approved,
             { IsNewSite: true } => null,
             _ when string.IsNullOrWhiteSpace(site.OrsId) => null,
             _ => SiteAccreditationStatus.Registered,
         };
 
     /// <summary>
-    /// The four fields the ticket locks once the ORS holds a value for them; a field the ORS
-    /// lacks is required and may be supplied on the request instead.
+    /// The fields the ticket locks once the ORS holds a value for them (RA-667: and its Basel/OECD codes and
+    /// rejected-loads arrangements); a field the ORS lacks is required and may be supplied on the request instead.
     /// </summary>
     public static List<string> LockedFields(OverseasSiteModel? site)
     {
@@ -70,10 +79,18 @@ public static class ChangeRequestRules
             locked.Add(Coordinates);
         if (site.OperationCodes is { Count: > 0 })
             locked.Add(OperationCodes);
+        if (HeldBaselCodes(site).Count > 0)
+            locked.Add(BaselCodes);
+        if (!string.IsNullOrWhiteSpace(site.RepatriatedLoads))
+            locked.Add(RejectedLoadsArrangements);
         if (site.ConditionsOfExport is not null)
             locked.Add(ConditionsOfExport);
         return locked;
     }
+
+    /// <summary>RA-667: the Basel/OECD codes the ORS holds, in order (its Code1-3 that are given).</summary>
+    public static List<string> HeldBaselCodes(OverseasSiteModel? site) =>
+        BaselOecdCodes.FromSlots(site?.Code1, site?.Code2, site?.Code3);
 
     /// <summary>
     /// RA-676: an ORS withdrawn from the accreditation: no longer selected, with the date it was withdrawn. It keeps its
@@ -119,6 +136,7 @@ public static class ChangeRequestRules
                 site?.ConditionsOfExport is not null,
                 answers.ConditionsOfExport
             ),
+            BaselCodes = BaselCodesOf(withdrawn, site, answers),
             // RA-698: the operator's changes win over the ORS's own values.
             SiteName = answers.SiteName ?? site?.SiteName,
             AddressLine1 = answers.AddressLine1 ?? site?.AddressLine1,
@@ -129,9 +147,17 @@ public static class ChangeRequestRules
             ContactName = answers.ContactName ?? site?.ContactName,
             ContactEmail = answers.ContactEmail ?? site?.ContactEmail,
             ContactPhone = answers.ContactPhone ?? site?.ContactPhone,
+            // RA-667: also an add's answer, which it can give only when the ORS holds none (locked).
             RejectedLoadsArrangements = answers.RejectedLoadsArrangements ?? site?.RepatriatedLoads,
             InterimSites = answers.InterimSites,
         };
+    }
+
+    // RA-667: locked like the four fields above once the ORS holds a code. Null when neither has any.
+    private static List<string>? BaselCodesOf(bool withdrawn, OverseasSiteModel? site, ChangeRequestSiteAnswers answers)
+    {
+        var held = HeldBaselCodes(site);
+        return Resolve(withdrawn, held.Count > 0 ? held : null, held.Count > 0, answers.BaselCodes);
     }
 
     public static List<string> SuppliedFields(ChangeRequestSiteAnswers answers)
@@ -143,6 +169,10 @@ public static class ChangeRequestRules
             supplied.Add(Coordinates);
         if (answers.OperationCodes is not null)
             supplied.Add(OperationCodes);
+        if (answers.BaselCodes is not null)
+            supplied.Add(BaselCodes);
+        if (answers.RejectedLoadsArrangements is not null)
+            supplied.Add(RejectedLoadsArrangements);
         if (answers.ConditionsOfExport is not null)
             supplied.Add(ConditionsOfExport);
         return supplied;
@@ -162,12 +192,17 @@ public static class ChangeRequestRules
 
     /// <summary>
     /// Same rule as the application's BES section (SectionStatusService.IsBesEvidenceComplete):
-    /// evidence is needed for a site outside the EU and OECD unless conditions of export are met.
+    /// evidence is needed for a site outside the EU and OECD unless conditions of export are met. RA-667: they can
+    /// only be met for a material they apply to (<see cref="ConditionsOfExportRule"/>).
     /// </summary>
     public static bool IsBesEvidenceRequired(
         OverseasSiteModel? site,
-        ChangeRequestSiteAnswers effective
-    ) => site is not null && !IsInEuOrOecd(site, effective) && effective.ConditionsOfExport != true;
+        ChangeRequestSiteAnswers effective,
+        MaterialType material
+    ) =>
+        site is not null
+        && !IsInEuOrOecd(site, effective)
+        && !ConditionsOfExportRule.IsMet(material, effective.ConditionsOfExport);
 
     // RA-676: a withdrawn ORS added again may change its country, and the grant then reclassifies it, so the rule
     // classifies the country the request will leave it in. A country that is the ORS's own keeps its stored flags.
@@ -204,24 +239,26 @@ public static class ChangeRequestRules
     }
 
     /// <summary>
-    /// RA-682 AC05: whether an item is charged. Only adding an ORS is; the charge, the payment reference and what Case
-    /// Management is sent all follow this one rule.
+    /// RA-682 AC05: whether an item is charged. Only adding an ORS to the accreditation is: a registered ORS (RA-492)
+    /// or, RA-667, a new ORS the operator adds to it (selected, a "New approved ORS"). A new registered ORS is free.
+    /// The charge, the payment reference and what Case Management is sent all follow this one rule.
     /// </summary>
     public static bool IsChargeable(ChangeRequestItem item) =>
-        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType;
+        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType
+        || item is ChangeRequestSite { IsNewSite: true, Selected: true };
 
     /// <summary>RA-682 AC05: how many of the request's items are charged.</summary>
     public static int ChargeableSites(AccreditationChangeRequest request) => request.Sites.Count(IsChargeable);
 
     /// <summary>
-    /// RA-767: the type of a submission holding these sites. Any add to the accreditation makes it an add-ORS
-    /// submission, the only charged one. Otherwise, RA-659: only new ORSs is a new-ORS submission; RA-676: only
-    /// withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is an update. None of those is
-    /// charged.
+    /// RA-767: the type of a submission holding these sites. Any add of a registered ORS to the accreditation makes it
+    /// an add-ORS submission. Otherwise, RA-659: only new ORSs is a new-ORS submission, RA-667: whether or not any is
+    /// to be approved; RA-676: only withdrawals is a withdrawal; any other mix of updates, withdrawals and new ORSs is
+    /// an update. Each site names its own type and carries its own charge, so the submission's type decides neither.
     /// </summary>
     public static string SitesChangeType(IReadOnlyCollection<ChangeRequestSite> sites)
     {
-        if (sites.Any(IsChargeable))
+        if (sites.Any(s => s.Kind == SiteChangeKind.AddToAccreditation))
             return AccreditationChangeRequest.AddOverseasSiteChangeType;
         if (sites.Count > 0 && sites.All(s => s.IsNewSite))
             return AccreditationChangeRequest.AddNewOverseasSiteChangeType;
@@ -230,16 +267,33 @@ public static class ChangeRequestRules
             : AccreditationChangeRequest.UpdateOverseasSiteChangeType;
     }
 
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite) =>
+    /// <summary>
+    /// The required details the item does not have yet. RA-667 po9.19: <paramref name="accreditationQuestionApplies"/>
+    /// says the registration has a current-year approved accreditation, so a new ORS must say whether it joins it.
+    /// </summary>
+    public static List<string> MissingFields(
+        OverseasSiteModel? site,
+        ChangeRequestSite requestSite,
+        MaterialType material,
+        bool accreditationQuestionApplies = false
+    ) =>
         requestSite.Kind switch
         {
             SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
-            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(requestSite),
+            SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(
+                requestSite,
+                material,
+                accreditationQuestionApplies
+            ),
             SiteChangeKind.Withdrawal => WithdrawOverseasSiteRules.MissingFields(site),
-            _ => AddToAccreditationMissingFields(site, requestSite),
+            _ => AddToAccreditationMissingFields(site, requestSite, material),
         };
 
-    private static List<string> AddToAccreditationMissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    private static List<string> AddToAccreditationMissingFields(
+        OverseasSiteModel? site,
+        ChangeRequestSite requestSite,
+        MaterialType material
+    )
     {
         var effective = Effective(site, requestSite.Answers);
         var missing = new List<string>();
@@ -249,9 +303,15 @@ public static class ChangeRequestRules
             missing.Add(Coordinates);
         if (effective.OperationCodes is not { Count: > 0 })
             missing.Add(OperationCodes);
-        if (effective.ConditionsOfExport is null)
+        // RA-667: as re-accreditation requires.
+        if (effective.BaselCodes is not { Count: > 0 })
+            missing.Add(BaselCodes);
+        if (string.IsNullOrWhiteSpace(effective.RejectedLoadsArrangements))
+            missing.Add(RejectedLoadsArrangements);
+        // RA-667: only asked of steel and aluminium.
+        if (ConditionsOfExportRule.AppliesTo(material) && effective.ConditionsOfExport is null)
             missing.Add(ConditionsOfExport);
-        if (IsBesEvidenceRequired(site, effective) && !HasCleanBesEvidence(requestSite.BesEvidence))
+        if (IsBesEvidenceRequired(site, effective, material) && !HasCleanBesEvidence(requestSite.BesEvidence))
             missing.Add(BesEvidence);
         return missing;
     }
@@ -300,35 +360,56 @@ public static class ChangeRequestRules
         var open = item.Status == ChangeItemStatus.Queried;
         var interimSites = open
             ? QueriedItemRules
-                .ActiveInterimSites(site)
-                .Select(interim =>
-                {
-                    var answers = item.Answers.InterimSites.Find(a => a.SiteId == interim.SiteId);
-                    string? Pick(QueriedItemRules.Field<ChangeRequestInterimSiteAnswers, InterimSiteModel> field) =>
-                        (answers is null ? null : field.Get(answers)) ?? field.Base(interim);
-                    var values = QueriedItemRules.InterimFields.ToDictionary(f => f.Key, Pick);
-                    return new InterimSiteEditView(
-                        interim.SiteId,
-                        interim.SiteNumber,
-                        interim.Country,
-                        interim.OperationCodes,
-                        values,
-                        QueriedItemRules.EditableInterimFields,
-                        QueriedItemRules.LockedInterimFields
-                    );
-                })
+                .AnswerableInterimSites(item, site)
+                .Select(answerable => new InterimSiteEditView(
+                    answerable.Site.SiteId,
+                    answerable.Site.SiteNumber,
+                    answerable.Base.Country,
+                    answerable.Base.OperationCodes,
+                    InterimValues(
+                        answerable.Base,
+                        item.Answers.InterimSites.Find(a => a.SiteId == answerable.Site.SiteId)
+                    ),
+                    QueriedItemRules.EditableInterimFields,
+                    QueriedItemRules.LockedInterimFields
+                ))
+                // RA-667: then the interim sites the item adds, answered the same way.
+                .Concat(
+                    QueriedItemRules
+                        .AddedInterimSites(item)
+                        .Select(addition => new InterimSiteEditView(
+                            null,
+                            null,
+                            addition.Proposed!.Country,
+                            addition.Proposed.OperationCodes,
+                            InterimValues(addition.Proposed, QueriedItemRules.AnswersFor(item.Answers, addition)),
+                            QueriedItemRules.EditableInterimFields,
+                            QueriedItemRules.LockedInterimFields,
+                            addition.ChangeId
+                        ))
+                )
                 .ToList()
             : [];
         return new QueryDetailsView(
             query.QueryNote,
             query.RaisedAt,
             query.QuerySubmissions,
-            open ? QueriedItemRules.EditableOrsFields : [],
-            open ? QueriedItemRules.LockedOrsFields : [],
+            open ? QueriedItemRules.EditableOrsFieldsOf(item) : [],
+            open ? QueriedItemRules.LockedOrsFieldsOf(item) : [],
             query.BesFileIdsAtQuery,
             interimSites
         );
     }
+
+    // An interim site's editable values: the operator's answer over its own (or its proposed) value.
+    private static Dictionary<string, string?> InterimValues(
+        IInterimSiteFields interim,
+        ChangeRequestInterimSiteAnswers? answers
+    ) =>
+        QueriedItemRules.InterimFields.ToDictionary(
+            f => f.Key,
+            f => (answers is null ? null : f.Get(answers)) ?? f.Base(interim)
+        );
 
     /// <summary>
     /// RA-659: whether the item's ORS is approved (selected) or only registered, which its RA-681 label follows: a new
@@ -337,15 +418,37 @@ public static class ChangeRequestRules
     public static bool Selected(ChangeRequestSite item, OverseasSiteModel? site) =>
         item.Selected ?? (item.IsUpdate && site?.Selected == true);
 
+    /// <summary>
+    /// Whether the item's site takes BES evidence: never for a withdrawal; RA-667: for a new ORS, by its own answers
+    /// (<see cref="NewOverseasSiteRules.IsBesEvidenceRequired"/>); otherwise by its ORS's.
+    /// </summary>
+    public static bool BesEvidenceRequired(
+        OverseasSiteModel? site,
+        ChangeRequestSite item,
+        ChangeRequestSiteAnswers effective,
+        MaterialType material
+    ) =>
+        item.Kind switch
+        {
+            SiteChangeKind.Withdrawal => false,
+            SiteChangeKind.NewSite => NewOverseasSiteRules.IsBesEvidenceRequired(item, material),
+            _ => IsBesEvidenceRequired(site, effective, material),
+        };
+
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation
     ) => ToView(request, accreditation.OverseasSites?.Sites ?? []);
 
-    /// <summary>RA-697: against a registration's sites, for a registration-only request.</summary>
+    /// <summary>
+    /// RA-697: against a registration's sites, for a registration-only request. RA-667 po9.19: with
+    /// <paramref name="accreditationQuestionApplies"/>, a new ORS that hasn't said whether it joins the registration's
+    /// approved accreditation is incomplete.
+    /// </summary>
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
-        IReadOnlyList<OverseasSiteModel> orsSites
+        IReadOnlyList<OverseasSiteModel> orsSites,
+        bool accreditationQuestionApplies = false
     )
     {
         var sites = request
@@ -353,7 +456,8 @@ public static class ChangeRequestRules
             {
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
                 var effective = Effective(site, requestSite.Answers);
-                var missing = MissingFields(site, requestSite);
+                var missing = MissingFields(site, requestSite, request.MaterialType, accreditationQuestionApplies);
+                var besRequired = BesEvidenceRequired(site, requestSite, effective, request.MaterialType);
                 return new ChangeRequestSiteView(
                     requestSite.SiteId,
                     requestSite.OrsId,
@@ -361,7 +465,7 @@ public static class ChangeRequestRules
                     requestSite.Answers,
                     effective,
                     // RA-682 AC02: an update never needs new BES evidence, though it may add some.
-                    !requestSite.IsUpdate && !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective),
+                    !requestSite.IsUpdate && besRequired,
                     requestSite.BesEvidence,
                     missing,
                     missing.Count == 0,
@@ -374,11 +478,12 @@ public static class ChangeRequestRules
                     requestSite.Previous,
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
-                    !requestSite.IsWithdrawal && IsBesEvidenceRequired(site, effective) && !request.IsFixed(requestSite),
+                    besRequired && !request.IsFixed(requestSite),
                     QueryDetails(requestSite, site),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site),
-                    requestSite.WithdrawnInterimSiteIds
+                    NewOverseasSiteRules.IsAnswered(requestSite),
+                    requestSite.ValidTo
                 );
             })
             .ToList();
@@ -429,8 +534,10 @@ public sealed record ChangeRequestSiteView(
     string? AccreditationApplicationId = null,
     // RA-659: whether the item's ORS is (to be) approved rather than only registered: RA-681's labels follow it.
     bool Selected = false,
-    // RA-676: the interim sites a granted withdrawal took, as its grant recorded them. Null on any other item.
-    List<int>? WithdrawnInterimSiteIds = null
+    // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
+    bool AccreditationAnswered = false,
+    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    DateTime? ValidTo = null
 );
 
 /// <summary>
@@ -447,15 +554,19 @@ public sealed record QueryDetailsView(
     List<InterimSiteEditView> InterimSites
 );
 
-/// <summary>RA-698: an interim site of a queried ORS: its effective values by field, and what may be changed.</summary>
+/// <summary>
+/// RA-698: an interim site of a queried ORS: its effective values by field, and what may be changed. RA-667: one the
+/// item adds has no <see cref="SiteId"/> or <see cref="SiteNumber"/> yet, only the <see cref="ChangeId"/> of its add.
+/// </summary>
 public sealed record InterimSiteEditView(
-    int SiteId,
-    string SiteNumber,
+    int? SiteId,
+    string? SiteNumber,
     string Country,
     List<string> OperationCodes,
     Dictionary<string, string?> Values,
     IReadOnlyList<string> EditableFields,
-    IReadOnlyList<string> LockedFields
+    IReadOnlyList<string> LockedFields,
+    Guid? ChangeId = null
 );
 
 /// <summary>

@@ -77,4 +77,16 @@ public enum ChangeReason
     /// loses its entry for the ORS, and the ORS's interim sites are withdrawn.
     /// </summary>
     ChangeRequestWithdrawalGranted,
+
+    /// <summary>
+    /// RA-868: an Application version written before the model held interim sites' status history was given it from
+    /// the legacy document.
+    /// </summary>
+    InterimSiteStatusHistoryBackfilled,
+
+    /// <summary>
+    /// RA-869: an Application version written before the model held the per-application interim-site withdrawal
+    /// cause was given it from the legacy document.
+    /// </summary>
+    WithdrawalCauseBackfilled,
 }

@@ -160,16 +160,12 @@ test("searches accreditations as a page", live, async (t) => {
     assert.ok(Array.isArray(body.items));
     assert.equal(typeof body.totalItems, "number");
     assert.ok(body.items.every((item) => !("signatories" in item)));
-    // A search item has the accreditation's statusTimeline without its history. Its overseas sites
-    // have both.
+    // A search item has the accreditation's statusHistory and statusTimeline (RA-886), as its
+    // overseas sites do.
     for (const item of body.items) {
-        const what = `search item ${item.accreditationNumber}`;
-        assert.ok(!("statusHistory" in item), `${what} has a statusHistory`);
-        assert.ok(item.statusTimeline?.length >= 1, `${what} has no statusTimeline`);
-        assert.equal(item.statusTimeline.at(-1).effectiveToDate, null, what);
-        assert.equal(item.statusTimeline.at(-1).status, item.latestStatus.status, what);
+        assertStatusTimeline(item, `search item ${item.accreditationNumber}`);
     }
-    // Its timeline is the one getting the accreditation gives. Getting is by organisation,
+    // Its history and timeline are the ones getting the accreditation gives. Getting is by organisation,
     // registration and year, and where those match more than one accreditation it returns only
     // the most recently edited, so compare the first item it returns (of up to five tried).
     let compared = false;
@@ -185,12 +181,13 @@ test("searches accreditations as a page", live, async (t) => {
         if (single.accreditationNumber !== item.accreditationNumber) {
             continue;
         }
+        assert.deepStrictEqual(item.statusHistory, single.statusHistory);
         assert.deepStrictEqual(item.statusTimeline, single.statusTimeline);
         compared = true;
         break;
     }
     if (body.items.length && !compared) {
-        t.diagnostic("no search item tried is the one getting it returns; timeline not compared");
+        t.diagnostic("no search item tried is the one getting it returns; history and timeline not compared");
     }
     assertSiteTimelines(body.items.flatMap((item) => item.overseasSites ?? []));
 });

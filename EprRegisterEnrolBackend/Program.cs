@@ -77,7 +77,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
             "DefaultClient",
             client => client.Timeout = TimeSpan.FromSeconds(15)
         )
-        .AddHeaderPropagation();
+        .AddHttpMessageHandler<TraceHeaderHandler>();
 
     // Proxy HTTP Client
     builder.Services.AddTransient<ProxyHttpMessageHandler>();
@@ -85,15 +85,9 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         .Services.AddHttpClient("proxy")
         .ConfigurePrimaryHttpMessageHandler<ProxyHttpMessageHandler>();
 
-    // Propagate trace header.
-    builder.Services.AddHeaderPropagation(options =>
-    {
-        var traceHeader = builder.Configuration.GetValue<string>("TraceHeader");
-        if (!string.IsNullOrWhiteSpace(traceHeader))
-        {
-            options.Headers.Add(traceHeader);
-        }
-    });
+    // Propagate trace header. RA-720: our own handler, as ASP.NET's header propagation throws on a call made outside a
+    // request, such as the card payment follow-up.
+    builder.Services.AddTransient<TraceHeaderHandler>();
 
     // Set up the MongoDB client. Config and credentials are injected automatically at runtime.
     // Guard against duplicate registration when the factory is instantiated multiple times in tests.
@@ -235,12 +229,12 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     );
     builder.Services.AddHostedService<OrganisationNameCorrectionMigration>();
 
-    // RA-788: one-off find-and-delete of duplicate draft accreditation applications (INC2560371).
+    // RA-816: one-off re-read from ReEx of the status of registrations stored as Created.
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<DuplicateApplicationDeletionOptions>(
-        builder.Configuration.GetSection(DuplicateApplicationDeletionOptions.SectionName)
+    builder.Services.Configure<RegistrationStatusBackfillOptions>(
+        builder.Configuration.GetSection(RegistrationStatusBackfillOptions.SectionName)
     );
-    builder.Services.AddHostedService<DuplicateApplicationDeletionMigration>();
+    builder.Services.AddHostedService<RegistrationStatusBackfillMigration>();
 
     // RA-794: read-only audit and gated correction of wrongly-defaulted overseas-site isNewSite.
     // Both off by default (Diagnostics:Ra292*) - see docs/diagnostics/ra-794-isnewsite-correction.md.
@@ -296,6 +290,7 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
         testOrganisationsConfig.Enabled,
         TestOrganisationsConfig.ReadCdpEnvironment()
     );
+    CurrentYear.EnsureNotSetInProduction(builder.Configuration, TestOrganisationsConfig.ReadCdpEnvironment());
 
     builder.Services.AddSingleton<ICaseManagementAuthNonceStore, CaseManagementAuthNonceStore>();
     builder.Services.Configure<CaseManagementAuthConfig>(config =>
@@ -398,7 +393,7 @@ static void ConfigureDevelopmentServices(WebApplicationBuilder builder)
         builder.Services.AddHostedService<DevRegistrationSeedService>();
     }
 
-    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682 and 50026 to 50029 for RA-765). Also seedable on their own,
+    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682, 50026 to 50029 for RA-765 and 50050 for RA-812). Also seedable on their own,
     // for the fe-tests stack, whose other specs must not see the Delta Green data above. The same check
     // decides whether the stub ReEx registry has the orgs (see ReExApiAdapterRegistration).
     if (DevExporterAccreditationSeedService.IsEnabled(builder.Configuration, builder.Environment))
@@ -466,14 +461,19 @@ static WebApplication SetupApplication(WebApplication app)
             "CASE_MANAGEMENT_API_SHARED_SECRET is not configured — outbound case working API calls will be unsigned."
         );
     var govPayCfg = app
-        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EprRegisterEnrolBackend.Payments.GovPayConfig>>()
+        .Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GovPayConfig>>()
         .Value;
     if (string.IsNullOrWhiteSpace(govPayCfg.FrontendBaseUrl))
         startupLogger.LogWarning(
             "GovPay__FrontendBaseUrl is not configured — GOV.UK Pay will refuse every card payment's return URL."
         );
-    if (string.IsNullOrWhiteSpace(govPayCfg.ApiKey))
-        startupLogger.LogWarning("GOV_PAY__API_KEY is not configured — card payments cannot be started.");
+    // RA-860: one key per agency's GOV.UK Pay service; a service without one takes no card payments.
+    foreach (var service in PaymentRules.CardRegulatorCodes.Where(s => govPayCfg.ApiKeyFor(s) is null))
+        startupLogger.LogWarning(
+            "{Secret} is not configured — {Service} card payments are not offered and cannot be checked.",
+            GovPayConfig.ApiKeySecretName(service),
+            service
+        );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
@@ -517,7 +517,6 @@ static WebApplication SetupApplication(WebApplication app)
     );
 
     app.UseExceptionHandler();
-    app.UseHeaderPropagation();
     app.UseRouting();
     // RA-702: a 404 or 405 under /v1 (and RA-740 /admin) in the service API's problem format, like its other errors.
     app.UseServiceApiProblems();

@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.Utils;
 using Microsoft.Extensions.Options;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
@@ -398,6 +399,7 @@ public class HttpCaseWorkingApiAdapter(
     private static CaseManagementSite AddForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
     {
         var effective = ChangeRequestRules.Effective(ors, site.Answers);
+        var (code1, code2, code3) = BaselOecdCodes.ToSlots(effective.BaselCodes);
         // A request site is one of the accreditation's ORS; should it not be found, only the request's
         // own values are sent.
         var projected = ors is null
@@ -420,10 +422,17 @@ public class HttpCaseWorkingApiAdapter(
             Country = effective.Country,
             Coordinates = effective.Coordinates,
             OperationCodes = effective.OperationCodes,
+            // RA-667: the Basel/OECD codes and rejected-loads arrangements, the ORS's own or supplied on the request.
+            Code1 = code1,
+            Code2 = code2,
+            Code3 = code3,
+            RepatriatedLoads = effective.RejectedLoadsArrangements,
             ConditionsOfExport = effective.ConditionsOfExport,
             BesEvidence = BesEvidenceFiles(site.BesEvidence),
             SuppliedFields = ChangeRequestRules.SuppliedFields(site),
             ChargePence = site.ChargePence,
+            // RA-667: what the add does to the ORS's interim sites, as an update sends it. Null when nothing.
+            InterimSiteChanges = site.InterimSiteChanges.Count > 0 ? site.InterimSiteChanges : null,
         };
     }
 
@@ -463,15 +472,19 @@ public class HttpCaseWorkingApiAdapter(
     }
 
     // RA-659: a new ORS is on no accreditation or registration yet, so it is sent with the details the operator gave,
-    // registered (not selected) and free. It has no BES evidence or interim sites.
+    // registered (not selected) and free. RA-667: one the operator adds to the accreditation ("New approved ORS") is
+    // sent selected, with its accreditation answers in re-accreditation's shape, its BES evidence and its own charge.
+    // Task 012: and its interim site changes (adds only), as an add sends them. Null when none.
     private static CaseManagementSite NewOrsForCaseManagement(ChangeRequestSite site)
     {
         var answers = site.Answers;
+        var selected = NewOverseasSiteRules.IsSelected(site);
+        var (code1, code2, code3) = BaselOecdCodes.ToSlots(selected ? answers.BaselCodes : null);
         return new CaseManagementSite
         {
             TypeId = site.ChangeType,
             SiteId = site.SiteId,
-            Selected = false,
+            Selected = selected,
             OrsId = site.OrsId,
             SiteName = site.SiteName,
             SiteAddress = OverseasSiteAddress.Format(answers.AddressLine1, answers.TownOrCity, answers.Country),
@@ -486,8 +499,14 @@ public class HttpCaseWorkingApiAdapter(
             ContactEmail = answers.ContactEmail,
             ContactPhone = answers.ContactPhone,
             OperationCodes = answers.OperationCodes,
+            Code1 = code1,
+            Code2 = code2,
+            Code3 = code3,
+            RepatriatedLoads = selected ? answers.RejectedLoadsArrangements : null,
+            ConditionsOfExport = selected ? answers.ConditionsOfExport : null,
             InterimSites = [],
-            BesEvidence = BesEvidenceFiles(null),
+            BesEvidence = BesEvidenceFiles(selected ? site.BesEvidence : null),
+            InterimSiteChanges = selected && site.InterimSiteChanges.Count > 0 ? site.InterimSiteChanges : null,
             ChargePence = site.ChargePence ?? 0,
         };
     }
@@ -818,6 +837,7 @@ public class HttpCaseWorkingApiAdapter(
             {
                 siteId = s.SiteId,
                 siteNumber = s.SiteNumber,
+                changeId = s.ChangeId,
                 changes = s.Changes,
             }),
             NewBesEvidenceFiles = response.NewBesFiles.Select(f => new
@@ -834,7 +854,11 @@ public class HttpCaseWorkingApiAdapter(
             RemovedBesFileIds = response.RemovedBesFileIds is { Count: > 0 } removed ? removed : null,
         };
 
-        var endpoint = $"{url.TrimEnd('/')}/work-items/add-overseas-site/{workItemId}/resume-from-query";
+        // RA-667 task 013: routed by type: a new ORS (approved or registered) is answered on its own type's route.
+        var typeId = item.IsNewSite
+            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
+            : AccreditationChangeRequest.AddOverseasSiteChangeType;
+        var endpoint = $"{url.TrimEnd('/')}/work-items/{typeId}/{workItemId}/resume-from-query";
 
         try
         {

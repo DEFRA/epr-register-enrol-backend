@@ -547,7 +547,7 @@ public class AccreditationApiEndpointTests : IDisposable
     // ---- RA-809: statusTimeline beside every statusHistory ----
 
     [Theory]
-    [InlineData("/v1/accreditations", 2 + 1)]
+    [InlineData("/v1/accreditations", 1 + 2 + 1)]
     [InlineData(AccreditationPath, 1 + 2 + 1)]
     [InlineData(AccreditationPath + "/overseas-sites", 2 + 1)]
     [InlineData(AccreditationPath + "/overseas-sites/001", 1 + 1)]
@@ -583,9 +583,8 @@ public class AccreditationApiEndpointTests : IDisposable
         }
     }
 
-    // RA-831: a search item has the accreditation's timeline, without its history.
     [Fact]
-    public async Task Search_GivesEachAccreditationTheStatusTimelineOfTheSingleAccreditation()
+    public async Task Search_GivesEachAccreditationTheStatusHistoryAndTimelineOfTheSingleAccreditation()
     {
         await Seed();
 
@@ -606,7 +605,10 @@ public class AccreditationApiEndpointTests : IDisposable
             .GetString()
             .Should()
             .Be(item.GetProperty("latestStatus").GetProperty("status").GetString());
-        item.TryGetProperty("statusHistory", out _).Should().BeFalse();
+        item.GetProperty("statusHistory")
+            .GetRawText()
+            .Should()
+            .Be(single.GetProperty("statusHistory").GetRawText());
     }
 
     private static IEnumerable<JsonElement> RecordsWithAHistory(JsonElement element)
@@ -842,7 +844,7 @@ public class AccreditationApiEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_DoesNotExposeHistoryOrPersonalData()
+    public async Task Search_DoesNotExposeTonnageBandHistoryOrPersonalData()
     {
         await Seed();
 
@@ -852,7 +854,6 @@ public class AccreditationApiEndpointTests : IDisposable
             .Single();
 
         item.TryGetProperty("signatories", out _).Should().BeFalse();
-        item.TryGetProperty("statusHistory", out _).Should().BeFalse();
         item.TryGetProperty("tonnageBandHistory", out _).Should().BeFalse();
         item.TryGetProperty("businessPlan", out _).Should().BeFalse();
     }
@@ -1113,6 +1114,7 @@ public class AccreditationApiEndpointTests : IDisposable
                 "wasteProcessingType",
                 "latestStatus",
                 "tonnageBand",
+                "statusHistory",
                 "statusTimeline",
                 "overseasSites"
             );

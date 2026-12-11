@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.Utils;
 using FluentValidation.Results;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
@@ -29,7 +30,7 @@ public static class UpdateOverseasSiteRules
         // RA-683: a registered ORS's update is of a Registered ORS, which no field of it is locked on.
         var expected = requestSite.IsRegisteredUpdate
             ? SiteAccreditationStatus.Registered
-            : SiteAccreditationStatus.Accredited;
+            : SiteAccreditationStatus.Approved;
         if (site is null || ChangeRequestRules.AccreditationStatus(site) != expected)
             return [ChangeRequestRules.Site];
         if (!HasChanges(requestSite))
@@ -54,6 +55,8 @@ public static class UpdateOverseasSiteRules
         ChangeRequestRules.Coordinates,
         ChangeRequestRules.OperationCodes,
         ChangeRequestRules.ConditionsOfExport,
+        ChangeRequestRules.BaselCodes,
+        ChangeRequestRules.RejectedLoadsArrangements,
     ];
 
     // RA-682's AC02 locks the ORS's own fields; locking an interim site's as well is still to be confirmed with product.
@@ -94,8 +97,8 @@ public static class UpdateOverseasSiteRules
             .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray());
 
     /// <summary>
-    /// RA-682 AC02: the locked fields an update's PATCH would change on the approved ORS, as validation errors.
-    /// Basel codes and BES aren't in the body at all, so they can't be changed either.
+    /// RA-682 AC02: the locked fields an update's PATCH would change on the approved ORS, as validation errors. RA-667:
+    /// Basel codes and rejected loads, which the body takes for an add, are locked too. BES isn't in the body at all.
     /// </summary>
     public static Dictionary<string, string[]> ChangedLockedOrsFields(
         OverseasSiteModel site,
@@ -120,6 +123,19 @@ public static class UpdateOverseasSiteRules
         Locked(
             ChangeRequestRules.ConditionsOfExport,
             body.ConditionsOfExport is { } conditions && conditions != site.ConditionsOfExport
+        );
+        Locked(
+            ChangeRequestRules.BaselCodes,
+            body.BaselCodes is not null
+                && !SameCodes(
+                    BaselOecdCodes.Normalise(body.BaselCodes),
+                    BaselOecdCodes.Normalise(ChangeRequestRules.HeldBaselCodes(site))
+                )
+        );
+        Locked(
+            ChangeRequestRules.RejectedLoadsArrangements,
+            body.RejectedLoadsArrangements is not null
+                && !SameText(body.RejectedLoadsArrangements, site.RepatriatedLoads)
         );
         return changed;
     }
@@ -270,6 +286,15 @@ public static class UpdateOverseasSiteRules
             )
             .WithCodes(FollowCodes(proposed.OperationCodes, before.OperationCodes, current.OperationCodes));
         item.Previous = current;
+        RebaseInterimChanges(item, site);
+    }
+
+    /// <summary>
+    /// The item's changes to existing interim sites rebased on them as they are now: a detail the operator didn't
+    /// change follows the site, and a change that no longer changes anything is dropped. RA-667: an add's too.
+    /// </summary>
+    public static void RebaseInterimChanges(ChangeRequestSite item, OverseasSiteModel site)
+    {
         foreach (var change in item.InterimSiteChanges.Where(c => c.InterimSiteId is not null).ToList())
         {
             if (ActiveInterimSite(site, change.InterimSiteId!.Value) is { } interim && RebaseInterimChange(change, interim))

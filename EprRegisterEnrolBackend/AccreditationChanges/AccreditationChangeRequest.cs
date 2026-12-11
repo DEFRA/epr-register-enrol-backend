@@ -359,10 +359,25 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>
     /// RA-659: whether a new ORS is to be approved (on an accreditation) or only registered, which its "New approved
-    /// ORS" / "New registered ORS" label follows (RA-681). False for every new ORS until RA-667; null on other types,
-    /// which take theirs from the ORS.
+    /// ORS" / "New registered ORS" label follows (RA-681). RA-667: false when a new ORS is started, then the operator's
+    /// answer to "add it to an existing accreditation?"; a draft never answered stays registered only. Null on other
+    /// types, which take theirs from the ORS.
     /// </summary>
     public bool? Selected { get; set; }
+
+    /// <summary>
+    /// RA-667 po9.19: whether a new ORS's operator has answered "add it to an existing accreditation?", Yes or No, so
+    /// an unanswered one isn't taken for No. Drafts stored before it was kept read false: one already
+    /// <see cref="Selected"/> counts as answered Yes (<see cref="NewOverseasSiteRules.IsAnswered"/>).
+    /// </summary>
+    public bool AccreditationAnswered { get; set; }
+
+    /// <summary>
+    /// RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to. Null on
+    /// any other item. It is the caseworker's date as entered, from 00:00 UTC, as an ORS update's interim sites are
+    /// withdrawn from its approval date (RA-767, RA-782): the ORS is not accredited on that day itself.
+    /// </summary>
+    public DateTime? ValidTo { get; set; }
 
     /// <summary>
     /// RA-682: an update's snapshot of the ORS's editable details when the change was started, so the operator,
@@ -375,13 +390,6 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>RA-682 AC04: an update's interim site changes: changed, added and removed interim sites.</summary>
     public List<InterimSiteChange> InterimSiteChanges { get; set; } = [];
-
-    /// <summary>
-    /// RA-676: the SiteIds of the interim sites this withdrawal took, recorded by its grant. Null before it is granted,
-    /// and on an item granted before this was recorded. It is the item's own record, so it survives the ORS being added
-    /// again, which clears the ORS's own list.
-    /// </summary>
-    public List<int>? WithdrawnInterimSiteIds { get; set; }
 }
 
 /// <summary>
@@ -536,6 +544,12 @@ public class InterimSiteChange
     /// </summary>
     public int? InterimSiteId { get; set; }
 
+    /// <summary>
+    /// The number the grant gave the interim site an add created. Kept on the item, not only read off the ORS, so the
+    /// status push's response (the item) carries it to Case Management on a repeated push too.
+    /// </summary>
+    public string? InterimSiteNumber { get; set; }
+
     /// <summary>The interim site as it was, for a change or remove.</summary>
     public InterimSiteDetails? Previous { get; set; }
 
@@ -593,6 +607,12 @@ public class ChangeRequestSiteAnswers
     public List<string>? OperationCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
 
+    /// <summary>
+    /// RA-667: the Basel Convention/OECD codes (one to three) for an ORS that holds none. Locked, like the four above,
+    /// once the ORS holds one; granted as its Code1-3.
+    /// </summary>
+    public List<string>? BaselCodes { get; set; }
+
     // RA-698: the values an operator changes while answering a query. Unlike the four above these override the ORS's
     // own values, which are not locked.
     public string? SiteName { get; set; }
@@ -604,16 +624,26 @@ public class ChangeRequestSiteAnswers
     public string? ContactName { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
+
+    // RA-667: also an add's answer for an ORS that holds no arrangements, locked once it holds some.
     public string? RejectedLoadsArrangements { get; set; }
 
     /// <summary>RA-698: the queried ORS's interim sites the operator changed, keyed by the interim site's SiteId.</summary>
     public List<ChangeRequestInterimSiteAnswers> InterimSites { get; set; } = [];
 }
 
-/// <summary>RA-698: what the operator changed on one interim site of the queried ORS. Null means unchanged.</summary>
+/// <summary>
+/// RA-698: what the operator changed on one interim site of the queried ORS. Null means unchanged.
+/// RA-667: either an existing interim site, by its <see cref="SiteId"/>, or one the request adds, by the
+/// <see cref="ChangeId"/> of its add change, whose proposed details these override (folded in at the grant).
+/// </summary>
 public class ChangeRequestInterimSiteAnswers
 {
-    public required int SiteId { get; set; }
+    public int? SiteId { get; set; }
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid? ChangeId { get; set; }
+
     public string? SiteName { get; set; }
     public string? AddressLine1 { get; set; }
     public string? AddressLine2 { get; set; }
@@ -702,7 +732,8 @@ public static class ChangeItemStatusExtensions
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum SiteAccreditationStatus
 {
-    Accredited,
+    // RA-667: a selected ORS is Approved, an unselected one Registered; never "Accredited".
+    Approved,
     Registered,
 }
 
@@ -762,6 +793,21 @@ public class NewOverseasSiteRequest
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
     public List<string>? OperationCodes { get; set; }
+
+    /// <summary>
+    /// RA-667: the answer to "add this site to an existing accreditation?": true to approve it on the registration's
+    /// current-year approved accreditation, false to only register it. Null leaves the answer unchanged.
+    /// </summary>
+    public bool? Selected { get; set; }
+
+    // RA-667: the accreditation answers a selected (new approved) ORS needs, with RA-492's rules.
+    public List<string>? BaselCodes { get; set; }
+    public string? RejectedLoadsArrangements { get; set; }
+    public bool? ConditionsOfExport { get; set; }
+
+    /// <summary>RA-667: whether the body sends any accreditation answer.</summary>
+    internal bool HasAccreditationAnswers =>
+        BaselCodes is not null || RejectedLoadsArrangements is not null || ConditionsOfExport is not null;
 }
 
 /// <summary>RA-698: Case Management's query on an item, pushed by ManagementBe.</summary>
@@ -789,6 +835,11 @@ public class PatchChangeRequestSiteRequest : IOverseasSiteDetailsFields
     public string? Coordinates { get; set; }
     public List<string>? OperationCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
+
+    // RA-667: an add's Basel/OECD codes and rejected-loads arrangements, for an ORS that holds none. An update's
+    // arrangements are its RepatriatedLoads detail below.
+    public List<string>? BaselCodes { get; set; }
+    public string? RejectedLoadsArrangements { get; set; }
 
     // RA-682: an update item's editable details. Absent means unchanged.
     public string? SiteName { get; set; }

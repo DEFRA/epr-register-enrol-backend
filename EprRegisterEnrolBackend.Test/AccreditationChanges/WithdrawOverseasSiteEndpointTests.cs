@@ -200,7 +200,7 @@ public sealed class WithdrawOverseasSiteEndpointTests : IDisposable
         var view = await Json(await _client.GetAsync(Base, Ct));
         var held = view.GetProperty("sites").EnumerateArray().Single(s => s.GetProperty("siteId").GetInt32() == 902501);
         held.GetProperty("pendingRequestStatus").GetString().Should().Be("Submitted");
-        held.GetProperty("accreditationStatus").GetString().Should().Be("Accredited");
+        held.GetProperty("accreditationStatus").GetString().Should().Be("Approved");
     }
 
     [Fact]

@@ -465,18 +465,6 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         return ReExResult<int?>.Success(orgNumber, 200);
     }
 
-    public async Task<ReExResult<string?>> GetRegistrationHolderNameAsync(
-        string organisationId,
-        string registrationId,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var holder = await GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
-        return holder.IsSuccess
-            ? ReExResult<string?>.Success(holder.Value!.Name, 200)
-            : ReExResult<string?>.Fail(holder.Error!, holder.StatusCode);
-    }
-
     public async Task<ReExResult<RegistrationHolder>> GetRegistrationHolderAsync(
         string organisationId,
         string registrationId,
@@ -495,7 +483,8 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         }
 
         var org = orgResult.Value!;
-        if (!(org.Registrations ?? []).Any(r => r.Id == registrationId))
+        var registration = (org.Registrations ?? []).FirstOrDefault(r => r.Id == registrationId);
+        if (registration is null)
         {
             logger.LogWarning(
                 "ReEx organisation {OrganisationId} does not hold registration {RegistrationId}",
@@ -509,7 +498,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         }
 
         return ReExResult<RegistrationHolder>.Success(
-            new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId),
+            new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId, registration.Status),
             200
         );
     }
@@ -562,6 +551,48 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             );
 
         return ReExResult<Nation>.Success(nation, 200);
+    }
+
+    public async Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+        string organisationId,
+        string registrationId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var orgResult = await reExClient.GetOrganisationsAsync(organisationId, cancellationToken);
+        if (!orgResult.IsSuccess)
+        {
+            if (orgResult.IsNotFound)
+                logger.LogWarning(
+                    "ReEx organisation not found for organisationId={OrganisationId}",
+                    organisationId
+                );
+            else
+                logger.LogError(
+                    "ReEx GetOrganisations failed for organisationId={OrganisationId}: {Error}",
+                    organisationId,
+                    orgResult.Error?.Message
+                );
+            return ReExResult<string?>.Fail(orgResult.Error!, orgResult.StatusCode);
+        }
+
+        var registration = (orgResult.Value!.Registrations ?? []).FirstOrDefault(r =>
+            r.Id == registrationId
+        );
+        if (registration is null)
+        {
+            logger.LogWarning(
+                "No registration found for registrationId={RegistrationId} in org={OrganisationId}",
+                registrationId,
+                organisationId
+            );
+            return ReExResult<string?>.Fail(
+                new ReExError(ReExErrorKind.NotFound, $"Registration {registrationId} not found"),
+                404
+            );
+        }
+
+        return ReExResult<string?>.Success(registration.Status, 200);
     }
 
     private static OverseasSiteModel MapOverseasSite(string key, OverseasSiteDto dto) =>

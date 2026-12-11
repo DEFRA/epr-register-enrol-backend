@@ -61,6 +61,7 @@ public static class ApplicationProjection
             WithdrawalReason = application.WithdrawalReason,
             DateSent = application.DateSent,
             CaseManagementStatusUpdatedAt = application.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = application.AccreditedFrom,
             DateLastEdited = application.DateLastEdited,
             Prns = ToPrns(details.Prns),
             BusinessPlan = Convert<AccreditationApplicationBusinessPlan>(details.BusinessPlan)!,
@@ -142,6 +143,7 @@ public static class ApplicationProjection
         var address = Part<PostalAddress>(fields, "address");
         var contact = Part<ContactPerson>(fields, "contact");
         var codes = Strings(fields, "baselOecdCodes");
+        var interimSites = entry.InterimSites.ConvertAll(interim => ToInterimSite(interim, ors));
         var site = new OverseasSiteModel
         {
             SiteId = entry.SiteId,
@@ -178,7 +180,19 @@ public static class ApplicationProjection
             PreviousSites = entry.PreviousSites.ConvertAll(document =>
                 BsonSerializer.Deserialize<OverseasSiteModel>(document)
             ),
-            InterimSites = entry.InterimSites.ConvertAll(interim => ToInterimSite(interim, ors)),
+            InterimSites = interimSites,
+            // RA-869: this application's interim sites withdrawn together with its ORS, as legacy holds them in
+            // WithdrawnInterimSiteIds. Taken from this application's own interim entries by their stored withdrawal
+            // cause alone: the cause is WithParentOrs only while this application has the ORS withdrawn and has not
+            // added it back (a re-add rebuilds this application's entries and clears it). It must not also test the
+            // projected RemovedAt, which for an application with no overlay comes from the shared ORS and so would
+            // reflect another application's re-add. Empty while this application's ORS is accredited.
+            WithdrawnInterimSiteIds = entry
+                .InterimSites.Where(interim =>
+                    interim.WithdrawalCause is InterimWithdrawalCause.WithParentOrs
+                )
+                .Select(interim => interim.LegacySiteId)
+                .ToList(),
         };
         InterimSiteSync.SyncMirror(site);
         return site;
@@ -215,6 +229,11 @@ public static class ApplicationProjection
             RemovedAt = fields["removedAt"] is BsonDateTime removedAt
                 ? removedAt.ToUniversalTime()
                 : null,
+            StatusHistory = entry.StatusHistory.ConvertAll(change => new InterimSiteStatusChange
+            {
+                Status = change.Status,
+                RecordedAt = change.RecordedAt,
+            }),
         };
     }
 

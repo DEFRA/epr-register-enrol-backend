@@ -45,7 +45,9 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
 
     private WebApplicationFactory<Program> Factory(
         bool expandEnabled = true,
-        bool inYearChangesEnabled = true
+        bool inYearChangesEnabled = true,
+        string currentYearOverride = "0",
+        Action<IServiceCollection>? configureServices = null
     ) =>
         new EphemeralMongoTestFactory(
             fixture,
@@ -53,6 +55,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             expandEnabled ? Environments.Production : Environments.Development,
             new Dictionary<string, string?>
             {
+                [FeatureFlags.CurrentYearOverrideKey] = currentYearOverride,
                 ["AUTH_SHARED_SECRET:FRONTEND"] = FrontendSecret,
                 ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
                 ["CaseWorking:UseStub"] = "true",
@@ -63,10 +66,12 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
             },
             configureWebHost: builder =>
                 builder.ConfigureServices(services =>
+                {
                     services.AddSingleton<TimeProvider>(
                         new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
-                    )
-                )
+                    );
+                    configureServices?.Invoke(services);
+                })
         );
 
     private static HttpClient FrontendClient(WebApplicationFactory<Program> factory)
@@ -82,7 +87,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     private static async Task<RegistrationEntity> SeedRegistration(
         WebApplicationFactory<Program> factory,
         RegistrationStatus status = RegistrationStatus.Approved,
-        WasteProcessingKind kind = WasteProcessingKind.Exporter
+        WasteProcessingKind kind = WasteProcessingKind.Exporter,
+        MaterialType material = MaterialType.Plastic
     ) =>
         await factory
             .Services.GetRequiredService<RegistrationVersionStore>()
@@ -94,7 +100,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
                     RegistrationNumber = "R26EX0500030001PL",
                     Status = status,
                     WasteProcessingType = kind,
-                    Material = MaterialType.Plastic,
+                    Material = material,
                 },
                 Imported,
                 cancellationToken: Ct
@@ -255,7 +261,8 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         interim.GetProperty("country").GetString().Should().Be("Spain");
         interim.GetProperty("contactName").GetString().Should().Be("Ana Ruiz");
         interim.GetProperty("operationCodes")[0].GetString().Should().Be("R13");
-        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(4);
+        // RA-667: with its Basel/OECD codes and rejected-loads arrangements.
+        sites[1].GetProperty("lockedFields").GetArrayLength().Should().Be(6);
         view.GetProperty("activeRequest").ValueKind.Should().Be(JsonValueKind.Null);
         view.GetProperty("requests").GetArrayLength().Should().Be(0);
         view.GetProperty("pendingOrsIds").GetArrayLength().Should().Be(0);
@@ -525,9 +532,10 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_RegistrationNotApproved_Returns409()
     {
-        using var factory = Factory();
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("cancelled");
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory, RegistrationStatus.Cancelled);
+        await SeedRegistration(factory);
         await SeedRequests(factory, NewOrsDraft());
 
         (await client.PostAsJsonAsync(SubmitPath, Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -542,17 +550,47 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-885: ReEx's status decides, whatever the domain model's copy says.
     [Theory]
-    [InlineData(RegistrationStatus.Created)]
-    [InlineData(RegistrationStatus.Rejected)]
-    [InlineData(RegistrationStatus.Cancelled)]
-    public async Task RegistrationNotApproved_Returns409(RegistrationStatus status)
+    [InlineData("created")]
+    [InlineData("rejected")]
+    [InlineData("cancelled")]
+    public async Task RegistrationNotApprovedInReEx_Returns409(string reExStatus)
     {
-        using var factory = Factory();
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
         using var client = FrontendClient(factory);
-        await SeedRegistration(factory, status);
+        await SeedRegistration(factory);
 
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    // RA-885: approved in ReEx after the seed copied Created.
+    [Fact]
+    public async Task RegistrationApprovedInReEx_StoredAsCreated_ReturnsTheView()
+    {
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus("approved");
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory, RegistrationStatus.Created);
+
+        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // RA-885: a status ReEx doesn't have, or none, is bad data from the master and fails, whatever the domain model's
+    // copy says: that copy is what goes stale, so it never passes the Approved gate in ReEx's place.
+    [Theory]
+    [InlineData("suspended", RegistrationStatus.Approved)]
+    [InlineData("suspended", RegistrationStatus.Created)]
+    [InlineData(null, RegistrationStatus.Approved)]
+    public async Task ReExStatusMissingOrUnrecognised_Returns500(string? reExStatus, RegistrationStatus stored)
+    {
+        using var baseFactory = Factory();
+        using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory, stored);
+
+        (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
     }
 
     // Fails closed: with no answer from ReEx on whether the organisation holds the registration there is no view,

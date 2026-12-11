@@ -67,9 +67,10 @@ paths:
       summary: Search accreditations across all organisations
       description: |
         Returns `AccreditationSearchItem` items: an `AccreditationSummary` (the `latestStatus` and
-        `tonnageBand`, but no history), the accreditation's `statusTimeline` and, for an exporter,
-        its `overseasSites`, each in the same shape as getting one accreditation. Paging through
-        search once therefore gives every accreditation with its status on any date and its sites.
+        `tonnageBand`), the accreditation's `statusHistory` and `statusTimeline` and, for an
+        exporter, its `overseasSites`, each in the same shape as getting one accreditation. Paging
+        through search once therefore gives every accreditation with its status changes, its status
+        on any date and its sites. The tonnage band history is not included.
         A reprocessor item has no `overseasSites`. Results are ordered by accreditation number, so
         the order is the same from one page to the next.
 
@@ -398,7 +399,7 @@ components:
         effectiveFromDate:
           type: string
           format: date
-          description: 'The first day the status applies: the later of 1 January of the accreditation year and the UK date the change was recorded. May be in the future.'
+          description: 'The first day the status applies: the later of 1 January of the accreditation year and the UK date the change was recorded, except that an accreditation the regulator approved with a valid from date starts on that date (never before 1 January), and no later status starts before it. May be in the future.'
           example: '2027-01-01'
         effectiveToDate:
           type: string
@@ -483,15 +484,20 @@ components:
           nullable: true
     AccreditationSearchItem:
       description: |
-        An `AccreditationSummary` plus the accreditation's `statusTimeline`, the same as on
-        `Accreditation` (the accreditation's `statusHistory` is not included), and, for an
+        An `AccreditationSummary` plus the accreditation's `statusHistory` and `statusTimeline`,
+        the same as on `Accreditation` (the tonnage band history is not included), and, for an
         exporter, its accredited overseas sites, each with its interim sites and status history:
         the same sites, order and fields as `overseasSites` on `Accreditation`. Returned by search.
       allOf:
         - $ref: '#/components/schemas/AccreditationSummary'
         - type: object
-          required: [statusTimeline]
+          required: [statusHistory, statusTimeline]
           properties:
+            statusHistory:
+              type: array
+              minItems: 1
+              description: The accreditation's status history, oldest first, as on `Accreditation`.
+              items: { $ref: '#/components/schemas/StatusHistoryEntry' }
             statusTimeline:
               type: array
               minItems: 1

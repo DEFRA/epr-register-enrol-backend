@@ -547,6 +547,43 @@ public class AccreditationApplicationEndpointsInterimSitesTests
         (await StoredSiteAsync(app)).InterimSites[0].RemovedAt.Should().Be(withdrawnAt);
     }
 
+    // RA-667: an interim site added in this application was never approved, so Remove deletes it.
+    [Fact]
+    public async Task Remove_NeverApprovedSite_DeletesItAndLeavesTheOthers()
+    {
+        Reset();
+        var added = Interim(2, "Added");
+        added.IsNewSite = true;
+        var app = Seed(interimSites: [added, Interim(3, "Carried")]);
+
+        var response = await _client.DeleteAsync(
+            Item(app, 2),
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var site = await StoredSiteAsync(app);
+        var survivor = site.InterimSites.Should().ContainSingle().Subject;
+        survivor.SiteId.Should().Be(3);
+        survivor.RemovedAt.Should().BeNull();
+        site.InterimSite!.SiteId.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Remove_TheOnlyNeverApprovedSite_LeavesNoInterimSites()
+    {
+        Reset();
+        var added = Interim(2);
+        added.IsNewSite = true;
+        var app = Seed(legacyMirror: added, interimSites: [added]);
+
+        await _client.DeleteAsync(Item(app, 2), TestContext.Current.CancellationToken);
+
+        var site = await StoredSiteAsync(app);
+        site.InterimSites.Should().BeEmpty();
+        site.InterimSite.Should().BeNull();
+    }
+
     [Fact]
     public async Task Withdraw_UnknownInterimSite_Returns404()
     {
@@ -646,6 +683,47 @@ public class AccreditationApplicationEndpointsInterimSitesTests
     {
         Reset();
         var app = Seed(interimSites: [Interim(2)]);
+
+        var response = await _client.PostAsync(
+            $"{Item(app, 2)}/restore",
+            content: null,
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredSiteAsync(app)).InterimSites.Single().RemovedAt.Should().BeNull();
+    }
+
+    // RA-667: Add restores only a previously approved site. A never-approved one removed before Remove
+    // deleted it stays soft-withdrawn and hidden.
+    [Fact]
+    public async Task Restore_ASoftWithdrawnNeverApprovedSite_Returns409AndLeavesItRemoved()
+    {
+        Reset();
+        var removedAt = new DateTime(2026, 3, 1, 9, 0, 0, DateTimeKind.Utc);
+        var legacy = Interim(2, removedAt: removedAt);
+        legacy.IsNewSite = true;
+        var app = Seed(interimSites: [legacy]);
+
+        var response = await _client.PostAsync(
+            $"{Item(app, 2)}/restore",
+            content: null,
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var site = (await StoredSiteAsync(app)).InterimSites.Single();
+        site.RemovedAt.Should().Be(removedAt);
+        site.StatusHistory.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Restore_ARemovedPreviouslyApprovedSite_Returns200AndBringsItBack()
+    {
+        Reset();
+        var removed = Interim(2, removedAt: DateTime.UtcNow);
+        removed.IsNewSite = false;
+        var app = Seed(interimSites: [removed]);
 
         var response = await _client.PostAsync(
             $"{Item(app, 2)}/restore",

@@ -126,4 +126,68 @@ public class LegacySiteMapperTests
     [InlineData(null, false)]
     public void IsThreeDigitNumber_AcceptsOnlyThreeDigits(string? siteNumber, bool expected) =>
         Assert.Equal(expected, LegacySiteMapper.IsThreeDigitNumber(siteNumber));
+
+    private static readonly DateTime WithdrawnOn = new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static OverseasSiteModel SiteWithdrawing(params int[] withdrawnInterimSiteIds)
+    {
+        var site = Site();
+        site.WithdrawnInterimSiteIds = [.. withdrawnInterimSiteIds];
+        return site;
+    }
+
+    private static InterimSiteModel Interim(int siteId, DateTime? removedAt) =>
+        new()
+        {
+            SiteId = siteId,
+            SiteNumber = "001",
+            Country = "Belgium",
+            SiteName = "Interim",
+            AddressLine1 = "1 Quai",
+            TownOrCity = "Antwerp",
+            ContactName = "Contact",
+            ContactEmail = "contact@example.com",
+            ContactPhone = "000",
+            RemovedAt = removedAt,
+        };
+
+    [Fact]
+    public void WithdrawalCause_ActiveInterimSite_IsNone() =>
+        // Not withdrawn, so the parent ORS's WithdrawnInterimSiteIds is irrelevant.
+        Assert.Equal(
+            InterimWithdrawalCause.None,
+            LegacySiteMapper.WithdrawalCause(SiteWithdrawing(5), Interim(5, removedAt: null))
+        );
+
+    [Fact]
+    public void WithdrawalCause_WithdrawnByItsOrssWithdrawal_IsWithParentOrs() =>
+        Assert.Equal(
+            InterimWithdrawalCause.WithParentOrs,
+            LegacySiteMapper.WithdrawalCause(SiteWithdrawing(5), Interim(5, WithdrawnOn))
+        );
+
+    [Fact]
+    public void WithdrawalCause_WithdrawnOnItsOwn_IsIndependent() =>
+        Assert.Equal(
+            InterimWithdrawalCause.Independent,
+            LegacySiteMapper.WithdrawalCause(SiteWithdrawing(99), Interim(5, WithdrawnOn))
+        );
+
+    // RA-676: an interim site an update withdrew is Independent even when it was withdrawn on the very date the ORS
+    // was, so a re-add leaves it withdrawn. Membership of WithdrawnInterimSiteIds decides this, never the date — the
+    // distinction a date-based heuristic could not make.
+    [Fact]
+    public void WithdrawalCause_SameDateButNotTakenByTheOrs_IsIndependent()
+    {
+        var site = SiteWithdrawing(5);
+
+        Assert.Equal(
+            InterimWithdrawalCause.WithParentOrs,
+            LegacySiteMapper.WithdrawalCause(site, Interim(5, WithdrawnOn))
+        );
+        Assert.Equal(
+            InterimWithdrawalCause.Independent,
+            LegacySiteMapper.WithdrawalCause(site, Interim(6, WithdrawnOn))
+        );
+    }
 }

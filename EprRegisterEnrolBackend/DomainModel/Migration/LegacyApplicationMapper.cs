@@ -33,6 +33,7 @@ public static class LegacyApplicationMapper
             PaymentReference = legacy.PaymentReference,
             CaseManagementWorkItemId = legacy.CaseManagementWorkItemId,
             CaseManagementStatusUpdatedAt = legacy.CaseManagementStatusUpdatedAt,
+            AccreditedFrom = legacy.AccreditedFrom,
             WithdrawalReason = legacy.WithdrawalReason,
             DateSent = legacy.DateSent,
             DateLastEdited = legacy.DateLastEdited,
@@ -127,6 +128,12 @@ public static class LegacyApplicationMapper
                     LegacySiteId = i.SiteId,
                     SiteNumber = interimSiteNumber(i.SiteNumber),
                     IsNewSite = i.IsNewSite,
+                    // RA-869: record, per application, why this interim site is withdrawn, from this application's own
+                    // legacy site. The one place the cause is set, so migration and the dual-write sync (which both
+                    // build the per-application entries here) cannot drift, and a shared ORS keeps a separate cause
+                    // for each application that holds it.
+                    WithdrawalCause = LegacySiteMapper.WithdrawalCause(site, i),
+                    StatusHistory = ToStatusHistory(i),
                 })
                 .ToList(),
         };
@@ -210,7 +217,18 @@ public static class LegacyApplicationMapper
             IsNewSite = site.IsNewSite,
             CreatedAt = site.CreatedAt,
             RemovedAt = site.RemovedAt,
+            StatusHistory = ToStatusHistory(site),
         };
+
+    /// <summary>An interim site's status history, in the order it was recorded.</summary>
+    public static List<InterimSiteStatusEntry> ToStatusHistory(InterimSiteModel site) =>
+        site
+            .StatusHistory.Select(change => new InterimSiteStatusEntry
+            {
+                Status = change.Status,
+                RecordedAt = change.RecordedAt,
+            })
+            .ToList();
 
     /// <summary>An uploaded file, with its enums stored as strings.</summary>
     public static ApplicationFile ToFile(AccreditationApplicationFile file) =>

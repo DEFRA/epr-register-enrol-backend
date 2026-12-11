@@ -37,6 +37,8 @@ public sealed class ApplicationReconciler(
         "accreditationEntityId",
         "overseasSites.sites[].overseasSiteEntityId",
         "overseasSites.sites[].previousSites[].overseasSiteEntityId",
+        // RA-871: a saved version copies the current sites, key included; the model's saved versions never hold it.
+        "overseasSites.versions[].sites[].overseasSiteEntityId",
     ];
 
     /// <summary>The unreadable kind for a legacy document whose <c>_id</c> isn't an ObjectId.</summary>
@@ -158,6 +160,8 @@ public sealed class ApplicationReconciler(
         foreach (var site in projected.OverseasSites?.Sites ?? [])
         {
             NormaliseApprovalDate(site);
+            // RA-869: the withdrawn-interim-site list is a set; sort it so order is not a difference (see NormaliseSites).
+            site.WithdrawnInterimSiteIds.Sort();
         }
 
         var differences = BsonDifferences.Compare(
@@ -188,9 +192,11 @@ public sealed class ApplicationReconciler(
         {
             InterimSiteSync.Normalise(site);
             NormaliseApprovalDate(site);
-            // RA-676: which interim sites a withdrawal took is legacy bookkeeping for the restore; the model holds the
-            // result, each interim site's own status.
-            site.WithdrawnInterimSiteIds = [];
+            // RA-869: which interim sites an ORS withdrawal took is now stored on the model too (each interim entry's
+            // WithdrawalCause) and rebuilt by the projection, so it is compared, not blanked. Only the pre-RA-667
+            // grant recorded any; RA-667's leaves the list empty. It is a set, so sort both sides (see the projected
+            // loop in Differences) to compare it order-insensitively.
+            site.WithdrawnInterimSiteIds.Sort();
 
             foreach (
                 var interim in site.InterimSites.Append(site.InterimSite).OfType<InterimSiteModel>()
@@ -200,31 +206,8 @@ public sealed class ApplicationReconciler(
                     interim.SiteNumber,
                     interim.SiteNumber
                 );
-                // RA-781: an interim site's status history is stored on the legacy document only. The model does not
-                // hold it yet, so the accreditation API builds it from CreatedAt and RemovedAt there. Where that gives
-                // the same history, the model is not missing anything. Where the stored history holds more (a
-                // withdrawal followed by a restore), it stays, so the gap shows as a difference.
-                if (FallbackRebuildsHistory(interim))
-                {
-                    interim.StatusHistory = [];
-                }
             }
         }
-    }
-
-    // The mapper's own fallback for a site with no stored history: approved, then withdrawn from RemovedAt if it
-    // is withdrawn now. The first stored entry is the site being added, which the API takes from the approval.
-    private static bool FallbackRebuildsHistory(InterimSiteModel interim)
-    {
-        if (interim.StatusHistory.Count == 0)
-        {
-            return true;
-        }
-
-        var changes = interim.StatusHistory.Skip(1).ToList();
-        return interim.RemovedAt is { } removed
-            ? changes is [{ Status: InterimSiteStatusHistory.Withdrawn } only] && only.RecordedAt == removed
-            : changes.Count == 0;
     }
 
     private static void NormaliseApprovalDate(OverseasSiteModel site)

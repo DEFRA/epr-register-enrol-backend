@@ -29,6 +29,7 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
     private const string LegacyCollection = "accreditationApplications";
     private const string LegacyOnlySiteName = "Renamed In Legacy Only";
     private const string Signatory = "Signatory In Both";
+    private static readonly DateTime LegacyOnlyApprovedAt = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
     private const string LegacyOnlySignatory = "Signatory Renamed In Legacy Only";
 
     private static string RegistrationPath =>
@@ -293,6 +294,60 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
         Assert.Equal("Site 001", FirstSiteName(fromModel));
         Assert.Equal(LegacyOnlySiteName, FirstSiteName(fromLegacy));
     }
+
+    // RA-886: a search item's status history comes from the same source as the accreditation. The
+    // approval time it is recorded at is changed in legacy alone after migrating, so the model's
+    // history is served with the flag on and the legacy app serves the change. Either way it is the
+    // history getting the accreditation serves, with the timeline and latest status built from it.
+    [Fact]
+    public async Task Search_ServesTheStatusHistoryFromTheModel()
+    {
+        var application = await GrantedAsync();
+        await MigrateAsync(application);
+        await _factory
+            .Services.GetRequiredService<IMongoDbClientFactory>()
+            .GetCollection<BsonDocument>(LegacyCollection)
+            .UpdateOneAsync(
+                Builders<BsonDocument>.Filter.Eq("_id", application.Id!.Value),
+                Builders<BsonDocument>.Update.Set(
+                    "caseManagementStatusUpdatedAt",
+                    LegacyOnlyApprovedAt
+                ),
+                cancellationToken: Ct
+            );
+        var path = $"/v1/accreditations?organisationNumber={Org}";
+
+        var fromModel = Assert.Single(
+            (await JsonAsync(await GetAsync(path))).GetProperty("items").EnumerateArray()
+        );
+        var fromLegacy = Assert.Single(
+            (await JsonAsync(await GetLegacyAsync(path))).GetProperty("items").EnumerateArray()
+        );
+        var single = await JsonAsync(await GetAsync(AccreditationPath()));
+
+        Assert.NotEqual(LegacyOnlyApprovedAt, LastRecordedAt(fromModel));
+        Assert.Equal(LegacyOnlyApprovedAt, LastRecordedAt(fromLegacy));
+        Assert.Equal(
+            single.GetProperty("statusHistory").GetRawText(),
+            fromModel.GetProperty("statusHistory").GetRawText()
+        );
+        Assert.Equal(
+            single.GetProperty("statusTimeline").GetRawText(),
+            fromModel.GetProperty("statusTimeline").GetRawText()
+        );
+        Assert.Equal(
+            fromModel.GetProperty("statusHistory").EnumerateArray().Last().GetRawText(),
+            fromModel.GetProperty("latestStatus").GetRawText()
+        );
+    }
+
+    private static DateTime LastRecordedAt(JsonElement item) =>
+        item.GetProperty("statusHistory")
+            .EnumerateArray()
+            .Last()
+            .GetProperty("recordedAt")
+            .GetDateTime()
+            .ToUniversalTime();
 
     private static string? FirstSiteName(JsonElement page) =>
         Assert

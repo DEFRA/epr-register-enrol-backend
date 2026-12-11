@@ -131,6 +131,14 @@ public class DualWriteRegistrationTests
             services,
             d => d.ImplementationType == typeof(ApplicationCreatedAtBackfillService)
         );
+        Assert.DoesNotContain(
+            services,
+            d => d.ImplementationType == typeof(InterimSiteStatusHistoryBackfillService)
+        );
+        Assert.DoesNotContain(
+            services,
+            d => d.ImplementationType == typeof(OrganisationNumberBackfillService)
+        );
     }
 
     [Fact]
@@ -150,6 +158,15 @@ public class DualWriteRegistrationTests
         Assert.Contains(
             services,
             d => d.ImplementationType == typeof(ApplicationCreatedAtBackfillService)
+        );
+        Assert.Contains(
+            services,
+            d => d.ImplementationType == typeof(InterimSiteStatusHistoryBackfillService)
+        );
+        // RA-870: and fills organisation numbers on Organisations copied before the model held them.
+        Assert.Contains(
+            services,
+            d => d.ImplementationType == typeof(OrganisationNumberBackfillService)
         );
     }
 }

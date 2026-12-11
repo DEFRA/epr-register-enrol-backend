@@ -38,20 +38,11 @@ public interface IReExApiAdapter
     );
 
     /// <summary>
-    /// RA-697: the company name of the ReEx organisation holding the registration, for a registration-only
-    /// operator's manage pages, which have no accreditation to read it from or to tie the registration to the
-    /// organisation. Fails NotFound when the organisation is unknown or doesn't hold the registration.
-    /// <c>Value</c> is null when ReEx has no name recorded.
-    /// </summary>
-    Task<ReExResult<string?>> GetRegistrationHolderNameAsync(
-        string organisationId,
-        string registrationId,
-        CancellationToken cancellationToken = default
-    );
-
-    /// <summary>
-    /// As <see cref="GetRegistrationHolderNameAsync"/>, with the ids of the organisation ReEx found, so a caller
-    /// given the organisation's number can learn its ReEx id, and check that the number is the organisation's.
+    /// RA-697: the ReEx organisation holding the registration, for a registration-only operator's manage pages,
+    /// which have no accreditation to read its name from or to tie the registration to the organisation. With the
+    /// ids of the organisation ReEx found, so a caller given the organisation's number can learn its ReEx id, and
+    /// check that the number is the organisation's. RA-885: and the registration's status, which ReEx masters. Fails
+    /// NotFound when the organisation is unknown or doesn't hold the registration.
     /// </summary>
     Task<ReExResult<RegistrationHolder>> GetRegistrationHolderAsync(
         string organisationId,
@@ -73,6 +64,17 @@ public interface IReExApiAdapter
         string registrationId,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// RA-816: a single registration's <c>status</c> exactly as ReEx holds it, for the caller to map with
+    /// <see cref="ReExRegistrationStatusMapper"/>. Fails only when the lookup fails (NotFound when the organisation is
+    /// unknown or doesn't hold the registration); a null or unrecognised status is a success carrying it.
+    /// </summary>
+    Task<ReExResult<string?>> GetRawRegistrationStatusAsync(
+        string organisationId,
+        string registrationId,
+        CancellationToken cancellationToken = default
+    );
 }
 
 /// <summary>
@@ -88,8 +90,15 @@ public class LinkedDefraOrganisationResult
 /// <summary>
 /// The ReEx organisation holding a registration. <c>ReExOrganisationId</c> is ReEx's own id for it (internal, never
 /// shown to a person) and <c>OrganisationNumber</c> the number people see; either is null when ReEx records none.
+/// RA-885: <c>RegistrationStatus</c> is the registration's <c>status</c> exactly as ReEx holds it, for
+/// <see cref="EprRegisterEnrolBackend.Registrations.RegistrationStatusSource"/> to map.
 /// </summary>
-public sealed record RegistrationHolder(string? Name, string? ReExOrganisationId, int? OrganisationNumber);
+public sealed record RegistrationHolder(
+    string? Name,
+    string? ReExOrganisationId,
+    int? OrganisationNumber,
+    string? RegistrationStatus
+);
 
 public class ReExAccreditationDto
 {
