@@ -456,8 +456,8 @@ Errors are `application/problem+json` with `status`, `detail`, a stable `code` a
 
 The ORS ID alignment's own errors (the rows marked above) come as `errors[]`, a list of
 `{ code, detail, orsIds }` under one `title`, so every problem is returned at once; a signing failure on
-that route is the single-`code` problem above. An unknown route (404 `not_found`) or a method other than
-GET (405) is answered before authentication, because it reveals nothing beyond the published API. Every route that returns
+that route is the single-`code` problem above. An unknown route (404 `not_found`) or a method the route
+does not take (405: anything but GET, or PUT on the ORS ID alignment) is answered before authentication, because it reveals nothing beyond the published API. Every route that returns
 data checks the signature first.
 
 401 troubleshooting: check clock skew first, then that the payload has exactly two empty lines
