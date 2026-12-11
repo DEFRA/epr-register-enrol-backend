@@ -1,6 +1,8 @@
 using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using FluentValidation;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 
 namespace EprRegisterEnrolBackend.AccreditationChanges;
 
@@ -156,6 +158,106 @@ public static class QueriedItemRules
             };
 
     /// <summary>
+    /// RA-667 task 013, RA-856: an item with no accreditation to answer for: a new registered ORS, and an update of a
+    /// registered ORS. It has no rejected loads, BES evidence or interim sites of its own to change in a response.
+    /// </summary>
+    public static bool HasNoAccreditationAnswers(ChangeRequestSite item) =>
+        (item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)) || item.IsRegisteredUpdate;
+
+    /// <summary>
+    /// RA-856: the ORS an update's answers are over. A response to an update's query is kept beside what the update
+    /// proposed (<see cref="ChangeRequestSite.Answers"/>, not <see cref="ChangeRequestSite.Proposed"/>), so a value is
+    /// "unchanged" when it is what the update proposes, not what the ORS holds today: the ORS with the update's proposed
+    /// details laid over it, on a copy. Any other item is answered over its ORS as it is.
+    /// </summary>
+    public static OverseasSiteModel? BaseSite(ChangeRequestSite item, OverseasSiteModel? site)
+    {
+        if (site is null || !item.IsUpdate || item.Proposed is not { } proposed)
+            return site;
+        var overlaid = BsonSerializer.Deserialize<OverseasSiteModel>(site.ToBsonDocument());
+        overlaid.SiteName = proposed.SiteName ?? overlaid.SiteName;
+        overlaid.AddressLine1 = proposed.AddressLine1;
+        overlaid.AddressLine2 = proposed.AddressLine2;
+        overlaid.TownOrCity = proposed.TownOrCity;
+        overlaid.ContactName = proposed.ContactName;
+        overlaid.ContactEmail = proposed.ContactEmail;
+        overlaid.ContactPhone = proposed.ContactPhone;
+        overlaid.RepatriatedLoads = proposed.RepatriatedLoads;
+        // A registered ORS's update may also propose these; an accredited one's are null and leave the ORS's.
+        overlaid.StateOrRegion = proposed.StateOrRegion ?? overlaid.StateOrRegion;
+        overlaid.Postcode = proposed.Postcode ?? overlaid.Postcode;
+        overlaid.Country = proposed.Country ?? overlaid.Country;
+        overlaid.Coordinates = proposed.Coordinates ?? overlaid.Coordinates;
+        if (proposed.OperationCodes is { } codes)
+            overlaid.OperationCodes = [.. codes];
+        return overlaid;
+    }
+
+    /// <summary>
+    /// RA-856: the grant's first step for an update that was queried: the operator's answers are written into what the
+    /// update proposes (the ORS's details, and an existing interim site's), so the ORS is granted as the operator
+    /// corrected it. Until then the answers sit beside <see cref="ChangeRequestSite.Proposed"/> and the caseworker
+    /// sees both. An existing interim site the update does not change becomes a change to it, if the operator answered
+    /// it. Idempotent: the answers win over the proposal every time.
+    /// </summary>
+    public static void FoldUpdateAnswers(ChangeRequestSite item, OverseasSiteModel? site)
+    {
+        if (!item.IsUpdate || item.Proposed is not { } proposed)
+            return;
+        var answers = item.Answers;
+        item.Proposed = proposed with
+        {
+            SiteName = Answered(answers.SiteName, proposed.SiteName, optional: false),
+            AddressLine1 = Answered(answers.AddressLine1, proposed.AddressLine1, optional: false),
+            AddressLine2 = Answered(answers.AddressLine2, proposed.AddressLine2, optional: true),
+            TownOrCity = Answered(answers.TownOrCity, proposed.TownOrCity, optional: false),
+            ContactName = Answered(answers.ContactName, proposed.ContactName, optional: false),
+            ContactEmail = Answered(answers.ContactEmail, proposed.ContactEmail, optional: false),
+            ContactPhone = Answered(answers.ContactPhone, proposed.ContactPhone, optional: true),
+            RepatriatedLoads = Answered(answers.RejectedLoadsArrangements, proposed.RepatriatedLoads, optional: false),
+            StateOrRegion = Answered(answers.StateOrRegion, proposed.StateOrRegion, optional: true),
+            Postcode = Answered(answers.Postcode, proposed.Postcode, optional: true),
+        };
+
+        foreach (var answered in answers.InterimSites.Where(a => a.SiteId is not null))
+        {
+            var change = item.InterimSiteChanges.Find(c =>
+                c.Action == InterimSiteChangeAction.Change && c.InterimSiteId == answered.SiteId
+            );
+            if (change?.Proposed is { } changeProposed)
+            {
+                change.Proposed = Effective(changeProposed, answered);
+                continue;
+            }
+
+            // Not one the update changes (and, as it cannot be answered, not one it removes).
+            if (
+                ActiveInterimSites(site).FirstOrDefault(i => i.SiteId == answered.SiteId) is not { } interim
+                || item.InterimSiteChanges.Exists(c =>
+                    c.Action == InterimSiteChangeAction.Remove && c.InterimSiteId == answered.SiteId
+                )
+            )
+                continue;
+            var before = InterimSiteDetails.From(interim);
+            item.InterimSiteChanges.Add(
+                new InterimSiteChange
+                {
+                    Action = InterimSiteChangeAction.Change,
+                    InterimSiteId = answered.SiteId,
+                    Previous = before,
+                    Proposed = Effective(before, answered),
+                }
+            );
+        }
+    }
+
+    // An answer over what the update proposes: none keeps the proposal; a blank optional one clears it.
+    private static string? Answered(string? answer, string? proposed, bool optional) =>
+        answer is null ? proposed
+        : optional && string.IsNullOrWhiteSpace(answer) ? null
+        : answer.Trim();
+
+    /// <summary>
     /// RA-667: the grant's first step for an item that adds interim sites: each addition's answers to a query are
     /// written into its proposed details, so the site is created as the operator corrected it. Idempotent.
     /// </summary>
@@ -196,16 +298,16 @@ public static class QueriedItemRules
 
     /// <summary>
     /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
-    /// evidence.
+    /// evidence; RA-856: nor does an update of a registered ORS.
     /// </summary>
     public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item) =>
-        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+        HasNoAccreditationAnswers(item)
             ? [.. EditableOrsFields.Where(f => f is not (RejectedLoadsArrangements or ChangeRequestRules.BesEvidence))]
             : EditableOrsFields;
 
     /// <summary>RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads).</summary>
     public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item) =>
-        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item)
+        HasNoAccreditationAnswers(item)
             ? [.. LockedOrsFields, RejectedLoadsArrangements]
             : LockedOrsFields;
 

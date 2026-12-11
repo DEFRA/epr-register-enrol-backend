@@ -854,10 +854,14 @@ public class HttpCaseWorkingApiAdapter(
             RemovedBesFileIds = response.RemovedBesFileIds is { Count: > 0 } removed ? removed : null,
         };
 
-        // RA-667 task 013: routed by type: a new ORS (approved or registered) is answered on its own type's route.
-        var typeId = item.IsNewSite
-            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
-            : AccreditationChangeRequest.AddOverseasSiteChangeType;
+        // RA-667 task 013, RA-856: routed by type: a new ORS and an ORS update (each approved or registered) are answered
+        // on their own type's route, so a response never lands on add-ORS's.
+        var typeId = item.ChangeType switch
+        {
+            AccreditationChangeRequest.AddNewOverseasSiteChangeType => AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            AccreditationChangeRequest.UpdateOverseasSiteChangeType => AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            _ => AccreditationChangeRequest.AddOverseasSiteChangeType,
+        };
         var endpoint = $"{url.TrimEnd('/')}/work-items/{typeId}/{workItemId}/resume-from-query";
 
         try

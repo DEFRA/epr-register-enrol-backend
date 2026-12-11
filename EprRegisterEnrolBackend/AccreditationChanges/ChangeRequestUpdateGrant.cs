@@ -128,6 +128,9 @@ internal static class ChangeRequestUpdateGrant
         );
         if (application is null)
             return Results.Conflict(NotAccreditedMessage);
+        // RA-856: an answer to a query on the update is granted over what the update proposed, an existing interim
+        // site's included.
+        QueriedItemRules.FoldUpdateAnswers(item, AccreditedSite(application, item));
         if (RefuseGrant(application, item) is { } refused)
             return refused;
 

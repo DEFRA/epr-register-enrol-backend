@@ -455,7 +455,11 @@ public static class ChangeRequestRules
             .Sites.Select(requestSite =>
             {
                 var site = orsSites.FirstOrDefault(s => IsForSite(requestSite, s));
-                var effective = Effective(site, requestSite.Answers);
+                // RA-856: a queried update's effective values are the operator's answers over what the update proposes.
+                var effective = Effective(
+                    requestSite.Query is null ? site : QueriedItemRules.BaseSite(requestSite, site),
+                    requestSite.Answers
+                );
                 var missing = MissingFields(site, requestSite, request.MaterialType, accreditationQuestionApplies);
                 var besRequired = BesEvidenceRequired(site, requestSite, effective, request.MaterialType);
                 return new ChangeRequestSiteView(

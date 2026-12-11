@@ -100,7 +100,8 @@ public static class QueriedItemEndpoints
             var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId));
             var item = request?.Sites.Find(s => s.ItemId == itemId);
             // RA-667: a new ORS is answered on the registration's routes.
-            if (request is null || item is null || item.IsNewSite)
+            // RA-667: a new ORS is answered on the registration's routes, as RA-856's update of a registered ORS is.
+            if (request is null || item is null || item.IsNewSite || item.IsRegisteredUpdate)
                 return (Results.NotFound(), null);
             if (item.Status != ChangeItemStatus.Queried || item.Query is null)
                 return (Results.Conflict(NotQueriedMessage), null);
@@ -110,8 +111,8 @@ public static class QueriedItemEndpoints
             return (null, new QueriedItem(request, item, site, accreditation!.OverseasSites?.Sites ?? [], accreditation));
         };
 
-    // RA-667 task 013: a queried new ORS of the registration. 404 for an unknown item or one that isn't a new ORS, 409
-    // when it is not Queried.
+    // RA-667 task 013: a queried new ORS of the registration; RA-856: or an update of one of its registered ORSs (answered
+    // over the ORS it updates). 404 for an unknown item or one that is neither, 409 when it is not Queried.
     private static QueriedLoader RegistrationLoader(
         RegistrationChangeEndpoints.RegistrationRouteKeys route,
         Guid itemId,
@@ -124,13 +125,16 @@ public static class QueriedItemEndpoints
                 route,
                 itemId,
                 registrations,
-                services
+                services,
+                includeRegisteredUpdate: true
             );
             if (error is not null)
                 return (error, null);
             if (item!.Status != ChangeItemStatus.Queried || item.Query is null)
                 return (Results.Conflict(NotQueriedMessage), null);
-            return (null, new QueriedItem(loaded!.Draft, item, null, loaded.Sites, loaded.Accreditation));
+            // A new ORS is on no registration yet; an update's ORS is.
+            var site = item.IsRegisteredUpdate ? loaded!.Sites.FirstOrDefault(s => ChangeRequestRules.IsForSite(item, s)) : null;
+            return (null, new QueriedItem(loaded!.Draft, item, site, loaded.Sites, loaded.Accreditation));
         };
 
     // Saves the request with its version check, then returns its view; 409 if someone else saved it first.
@@ -150,8 +154,8 @@ public static class QueriedItemEndpoints
     private const string NotSelectedMessage =
         "A new overseas reprocessing site that is only being registered has no accreditation answers to change.";
 
-    private static bool IsNewRegisteredSite(ChangeRequestSite item) =>
-        item.IsNewSite && !NewOverseasSiteRules.IsSelected(item);
+    // RA-856: also an update of a registered ORS, which has none of them either.
+    private static bool IsNewRegisteredSite(ChangeRequestSite item) => QueriedItemRules.HasNoAccreditationAnswers(item);
 
     private static Task<IResult> PatchAnswers(
         string organisationId,
@@ -190,22 +194,23 @@ public static class QueriedItemEndpoints
             return error;
         var item = queried!.Item;
 
+        // RA-667: a new registered ORS has no rejected loads to change; RA-856: nor has an update of a registered ORS.
+        if (IsNewRegisteredSite(item) && body.RejectedLoadsArrangements is not null)
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    [QueriedItemRules.RejectedLoadsArrangements] = [NotSelectedMessage],
+                },
+                statusCode: StatusCodes.Status422UnprocessableEntity
+            );
         if (item.IsNewSite)
         {
-            // RA-667: a new registered ORS has no rejected loads to change.
-            if (IsNewRegisteredSite(item) && body.RejectedLoadsArrangements is not null)
-                return Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        [QueriedItemRules.RejectedLoadsArrangements] = [NotSelectedMessage],
-                    },
-                    statusCode: StatusCodes.Status422UnprocessableEntity
-                );
             QueriedItemRules.ApplyToNewSite(item, body);
         }
         else
         {
-            QueriedItemRules.Apply(item.Answers, body, queried.Site!);
+            // RA-856: an update is answered over what it proposes (the answer is kept beside it, not over it).
+            QueriedItemRules.Apply(item.Answers, body, QueriedItemRules.BaseSite(item, queried.Site)!);
         }
         return await SaveAndViewAsync(queried, services);
     }
@@ -692,8 +697,10 @@ public static class QueriedItemEndpoints
             );
         // Required BES evidence still has to be in place and scanned clean. RA-667: a new ORS's by its own answers.
         var effective = ChangeRequestRules.Effective(site, item.Answers);
+        // RA-682 AC02, RA-856: an update never needs new BES evidence, though a response may add some.
         if (
-            ChangeRequestRules.BesEvidenceRequired(site, item, effective, material)
+            !item.IsUpdate
+            && ChangeRequestRules.BesEvidenceRequired(site, item, effective, material)
             && !ChangeRequestRules.HasCleanBesEvidence(item.BesEvidence)
         )
             return Results.ValidationProblem(
@@ -728,7 +735,12 @@ public static class QueriedItemEndpoints
             .OrsFields.Where(f => changed.Contains(f.Key))
             .ToDictionary(
                 f => f.Key,
-                f => (string?)(f.Get(item.Answers) ?? (site is null ? null : f.Base(site)) ?? string.Empty)
+                f =>
+                    (string?)(
+                        f.Get(item.Answers)
+                        ?? (QueriedItemRules.BaseSite(item, site) is { } orsBase ? f.Base(orsBase) : null)
+                        ?? string.Empty
+                    )
             );
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
