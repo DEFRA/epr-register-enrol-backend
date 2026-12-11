@@ -49,7 +49,8 @@ public sealed class PaymentEndpointsTests : IDisposable
         FakeGovPayClient govPay,
         TimeProvider clock,
         int cardLimitPence,
-        bool nrwKeySet
+        bool nrwKeySet,
+        bool nrwEnabled
     ) : AccreditationChangeTestFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -60,6 +61,9 @@ public sealed class PaymentEndpointsTests : IDisposable
             builder.UseSetting("GOV_PAY:EA:API_KEY", "test-ea-key");
             if (nrwKeySet)
                 builder.UseSetting("GOV_PAY:NRW:API_KEY", "test-nrw-key");
+            // RA-891: and only while the agency's card payments are turned on.
+            builder.UseSetting("GovPay:CardPaymentsEnabled:EA", "true");
+            builder.UseSetting("GovPay:CardPaymentsEnabled:NRW", nrwEnabled ? "true" : "false");
             builder.UseSetting("GovPay:CardLimitPence", cardLimitPence.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.ConfigureTestServices(services =>
             {
@@ -70,9 +74,14 @@ public sealed class PaymentEndpointsTests : IDisposable
         }
     }
 
-    private HttpClient Client(Nation nation = Nation.England, int cardLimitPence = 500_000, bool nrwKeySet = true)
+    private HttpClient Client(
+        Nation nation = Nation.England,
+        int cardLimitPence = 500_000,
+        bool nrwKeySet = true,
+        bool nrwEnabled = true
+    )
     {
-        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence, nrwKeySet);
+        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence, nrwKeySet, nrwEnabled);
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.Nation = nation;
         _factory.FakePersistence.Seed(accreditation);
@@ -372,6 +381,56 @@ public sealed class PaymentEndpointsTests : IDisposable
         (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeTrue();
         (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
         _govPay.CreatedIn.Should().Equal("EA");
+    }
+
+    // RA-891 AC01, AC02: an agency whose card payments are turned off gets bank transfer only, as SEPA and NIEA do.
+    [Fact]
+    public async Task Card_is_not_offered_or_started_for_an_agency_whose_card_payments_are_turned_off()
+    {
+        Client(Nation.Wales, nrwEnabled: false);
+        var request = Seed(Charged);
+
+        (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeFalse();
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.CardNotAvailableTitle);
+        _payments.All.Should().BeEmpty();
+        _govPay.CreatedIn.Should().BeEmpty();
+    }
+
+    // RA-891 AC05
+    [Fact]
+    public async Task Card_is_still_offered_for_the_other_agency_when_one_is_turned_off()
+    {
+        Client(Nation.England, nrwEnabled: false);
+        var request = Seed(Charged);
+
+        (await Status(request)).GetProperty("cardAvailable").GetBoolean().Should().BeTrue();
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.CreatedIn.Should().Equal("EA");
+    }
+
+    // RA-891 AC06: turning an agency off stops new card payments only; one already started is still checked and
+    // completed.
+    [Fact]
+    public async Task A_card_payment_started_before_its_agency_was_turned_off_still_completes()
+    {
+        Client(Nation.Wales, nrwEnabled: false);
+        var request = Seed(Charged);
+        var card = SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.InProgress,
+            finished: false,
+            govUkPayService: "NRW"
+        );
+        _govPay.States["govpay-seeded"] = ("success", null, 32800);
+
+        (await Status(request, verify: true)).GetProperty("state").GetString().Should().Be("Paid");
+
+        _govPay.CheckedIn.Should().Contain("NRW");
+        _payments.All.Single(p => p.PaymentId == card.PaymentId).Status.Should().Be(PaymentStatus.Succeeded);
     }
 
     // RA-860: a missing key is asked about last, so an already-paid request still says so.

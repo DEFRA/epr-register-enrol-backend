@@ -16,6 +16,8 @@ public static class PaymentServiceCollectionExtensions
             .Configure(config =>
             {
                 configuration.GetSection(GovPayConfig.SectionName).Bind(config);
+                // RA-891: matched whatever the case of the service in config.
+                config.CardPaymentsEnabled = new(config.CardPaymentsEnabled, StringComparer.OrdinalIgnoreCase);
                 // Replaced, not added to: a GovPay:ApiKeys section Bind picked up (from cdp-app-config) is dropped,
                 // so keys only ever come from the secrets.
                 config.ApiKeys = [];

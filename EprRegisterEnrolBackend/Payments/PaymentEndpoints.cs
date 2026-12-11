@@ -214,17 +214,24 @@ public static class PaymentEndpoints
             : null;
     }
 
-    // RA-860: an agency whose GOV.UK Pay key isn't set takes no card payments: the rule CardAvailableAsync gives the
-    // frontend. Asked last, so a paid, in-progress or over-limit request gets that answer instead. Nothing is saved.
+    // RA-860, RA-891: an agency whose card payments are turned off, or whose GOV.UK Pay key isn't set, takes no card
+    // payments: the rule CardAvailableAsync gives the frontend. Asked last, so a paid, in-progress or over-limit request
+    // gets that answer instead. Nothing is saved.
     private static IResult? NotConfiguredRefusal(PaymentRegulator regulator, GovPayConfig config, ILogger logger)
     {
         if (config.TakesCardsFor(regulator))
             return null;
-        logger.LogWarning(
-            "Card payment refused for {RegulatorCode}: {Secret} is not set",
-            regulator.Code,
-            GovPayConfig.ApiKeySecretName(regulator.Code)
-        );
+        if (!config.CardPaymentsEnabled.GetValueOrDefault(regulator.Code))
+            logger.LogWarning(
+                "Card payment refused for {RegulatorCode}: card payments are turned off (GovPay__CardPaymentsEnabled)",
+                regulator.Code
+            );
+        else
+            logger.LogWarning(
+                "Card payment refused for {RegulatorCode}: {Secret} is not set",
+                regulator.Code,
+                GovPayConfig.ApiKeySecretName(regulator.Code)
+            );
         return Problem(NotConfigured, StatusCodes.Status422UnprocessableEntity, CardNotAvailableTitle);
     }
 
@@ -320,7 +327,8 @@ public static class PaymentEndpoints
         return Results.Ok(views);
     }
 
-    // RA-860: an agency part way through set-up, with no GOV.UK Pay key yet, is offered bank transfer instead.
+    // RA-860, RA-891: an agency whose card payments are turned off, or part way through set-up with no GOV.UK Pay key
+    // yet, is offered bank transfer instead.
     private static async Task<bool> CardAvailableAsync(
         string organisationId,
         string applicationId,
