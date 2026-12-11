@@ -100,8 +100,8 @@ registration and year. Accreditations for 2027 onwards are served.
 
 Notes: the shapes follow the v2 draft spec (`docs/openapi/registration-accreditation-api.v2.yaml`).
 `tonnageBand` is the operator's planned band. Signatories are returned only when getting one
-accreditation, never in search. Search items carry `statusTimeline` and, for exporters, `overseasSites`, but not the
-accreditation's status history or tonnage band history. BES evidence is not served. The
+accreditation, never in search. Search items carry `statusHistory`, `statusTimeline` and, for exporters, `overseasSites`, but not the
+accreditation's tonnage band history. BES evidence is not served. The
 [Response reference](#response-reference) and [Common questions](#common-questions) below give the fields and rules, including which overseas
 sites and interim sites are returned.
 
@@ -135,7 +135,7 @@ are left out. The order of fields is not significant. **Ignore fields you do not
 
 ### Accreditation (search items, and the base of the detail response)
 
-Search items also carry `statusTimeline` and, for an exporter, `overseasSites`: see the table below.
+Search items also carry `statusHistory`, `statusTimeline` and, for an exporter, `overseasSites`: see the table below.
 
 | Field | Meaning |
 | --- | --- |
@@ -148,6 +148,7 @@ Search items also carry `statusTimeline` and, for an exporter, `overseasSites`: 
 | `wasteProcessingType` | `reprocessor` or `exporter` |
 | `latestStatus` | the latest entry of `statusHistory`, in the same shape (`status`, `effectiveFromDate`, `effectiveToDate`, `recordedAt`). It can be in the future: see below |
 | `tonnageBand` | `up_to_500`, `up_to_5000`, `up_to_10000` or `over_10000` |
+| `statusHistory` | every status change, oldest first: `status`, `effectiveFromDate`, `effectiveToDate`, `recordedAt`. The same as in the detail response |
 | `statusTimeline` | the status history as periods that don't overlap, so each date has one status: `status`, `effectiveFromDate`, `effectiveToDate` (`null` on the last only). Use it for the status on a date. The same as in the detail response |
 | `overseasSites` | **exporters only**: the accredited overseas sites, in the same shape and order (by `orsId`) as getting one accreditation. `[]` when none are selected; left out for a reprocessor |
 
@@ -155,8 +156,6 @@ Search items also carry `statusTimeline` and, for an exporter, `overseasSites`: 
 
 | Field | Meaning |
 | --- | --- |
-| `statusHistory` | every status change, oldest first: `status`, `effectiveFromDate`, `effectiveToDate`, `recordedAt` |
-| `statusTimeline` | as on a search item (above): `statusHistory` as periods that don't overlap |
 | `tonnageBandHistory` | the band over time: `tonnageBand`, `recordedAt` |
 | `signatories` | the PRN signatories: `fullName`, `email` |
 | `overseasSites` | **exporters only**: the accredited overseas sites, ordered by `orsId` (see below) |
@@ -358,6 +357,9 @@ for one registration:
       "wasteProcessingType": "reprocessor",
       "latestStatus": { "status": "approved", "effectiveFromDate": "2027-01-01", "effectiveToDate": null, "recordedAt": "2026-10-01T00:00:00Z" },
       "tonnageBand": "up_to_5000",
+      "statusHistory": [
+        { "status": "approved", "effectiveFromDate": "2027-01-01", "effectiveToDate": null, "recordedAt": "2026-10-01T00:00:00Z" }
+      ],
       "statusTimeline": [
         { "status": "approved", "effectiveFromDate": "2027-01-01", "effectiveToDate": null }
       ]
@@ -371,6 +373,9 @@ for one registration:
       "wasteProcessingType": "reprocessor",
       "latestStatus": { "status": "approved", "effectiveFromDate": "2028-01-01", "effectiveToDate": null, "recordedAt": "2026-10-01T00:00:00Z" },
       "tonnageBand": "up_to_5000",
+      "statusHistory": [
+        { "status": "approved", "effectiveFromDate": "2028-01-01", "effectiveToDate": null, "recordedAt": "2026-10-01T00:00:00Z" }
+      ],
       "statusTimeline": [
         { "status": "approved", "effectiveFromDate": "2028-01-01", "effectiveToDate": null }
       ]
@@ -477,14 +482,16 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 ## What's new
 
+- Each item in `GET /v1/accreditations` now has the accreditation's `statusHistory`, the same as
+  getting that accreditation, so you no longer need a call per accreditation for its status changes.
+  If your client rejects fields it does not know, allow `statusHistory` on search items.
 - An overseas reprocessing site can now be withdrawn from an accreditation, from an effective date the
   caseworker enters. After that it is no longer in the accreditation's `overseasSites` (search items,
   the accreditation and the overseas sites route), and its interim sites are withdrawn. **Breaking for
   clients that** assume a site, once listed, stays listed: remove or end-date it when it stops appearing.
 - Each item in `GET /v1/accreditations` now has the accreditation's `statusTimeline`, the same as
   getting that accreditation, so you can find its status on a date without a call per accreditation.
-  Search still does not send the accreditation's `statusHistory`. If your client rejects fields it
-  does not know, allow `statusTimeline` on search items.
+  If your client rejects fields it does not know, allow `statusTimeline` on search items.
 - `GET /v1/accreditations` now takes a `limit` of up to 500 (it was 100), so reading every
   accreditation needs fewer requests. The default is still 20, and the overseas sites route still
   takes up to 100.

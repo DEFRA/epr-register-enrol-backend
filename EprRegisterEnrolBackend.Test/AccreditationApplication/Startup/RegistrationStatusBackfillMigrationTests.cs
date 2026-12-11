@@ -7,6 +7,7 @@ using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using EprRegisterEnrolBackend.Test.Utils.Logging;
+using EprRegisterEnrolBackend.TestData;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -238,6 +239,38 @@ public sealed class RegistrationStatusBackfillMigrationTests : IDisposable
         (await VersionsAsync(failing.EntityId)).Should().ContainSingle();
         Errors.Should().ContainSingle().Which.Should().Contain(failing.EntityId.ToString());
         _logger.Entries.Should().NotContain(e => e.Message.Contains(ErrorMessage));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RA_646_test_data_is_not_a_candidate_and_gets_no_ReEx_call_or_error(bool apply)
+    {
+        var fixtures = new List<RegistrationEntity>();
+        foreach (var id in AccreditationApiTestData.ReExRegistrationIds)
+            fixtures.Add(await SeedAsync(id));
+        await SeedAsync("reg-2");
+        ReExReturns("approved", "reg-2");
+        var migration = apply ? Applying() : Create();
+
+        var first = await migration.RunAsync(Ct);
+        var second = await migration.RunAsync(Ct);
+
+        first.Candidates.Should().Be(1);
+        first.ReExErrors.Should().Be(0);
+        first.Changed.Should().Be(1);
+        second.Candidates.Should().Be(apply ? 0 : 1);
+        second.ReExErrors.Should().Be(0);
+        Errors.Should().BeEmpty();
+        foreach (var fixture in fixtures)
+            (await VersionsAsync(fixture.EntityId)).Should().ContainSingle();
+        await _reEx
+            .DidNotReceive()
+            .GetRawRegistrationStatusAsync(
+                Arg.Any<string>(),
+                Arg.Is<string>(r => AccreditationApiTestData.ReExRegistrationIds.Contains(r)),
+                Arg.Any<CancellationToken>()
+            );
     }
 
     [Theory]

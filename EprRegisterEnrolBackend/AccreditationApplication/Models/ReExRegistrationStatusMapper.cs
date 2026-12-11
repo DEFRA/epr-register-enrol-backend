@@ -25,11 +25,12 @@ public static class ReExRegistrationStatusMapper
     /// The status <paramref name="reExStatus"/> names. ReEx masters it, so there is no default: a missing status, or
     /// one that is not a ReEx registration status, is logged at Error and fails as bad ReEx data, as the adapters'
     /// other data-integrity failures do (<see cref="ReExErrorKind.ClientError"/>, 500), which fails the seed.
-    /// Success carries 200, the status of the ReEx response the value was read from.
+    /// Success carries 200, the status of the ReEx response the value was read from. RA-885: the read path fails on
+    /// it too, rather than use the stored status (see <see cref="Registrations.RegistrationStatusSource"/>).
     /// </summary>
     public static ReExResult<RegistrationStatus> Map(
         string? reExStatus,
-        string organisationId,
+        string? organisationId,
         string? registrationId,
         ILogger logger
     )

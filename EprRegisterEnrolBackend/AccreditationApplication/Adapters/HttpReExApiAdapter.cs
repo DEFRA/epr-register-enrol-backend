@@ -465,18 +465,6 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         return ReExResult<int?>.Success(orgNumber, 200);
     }
 
-    public async Task<ReExResult<string?>> GetRegistrationHolderNameAsync(
-        string organisationId,
-        string registrationId,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var holder = await GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
-        return holder.IsSuccess
-            ? ReExResult<string?>.Success(holder.Value!.Name, 200)
-            : ReExResult<string?>.Fail(holder.Error!, holder.StatusCode);
-    }
-
     public async Task<ReExResult<RegistrationHolder>> GetRegistrationHolderAsync(
         string organisationId,
         string registrationId,
@@ -495,7 +483,8 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         }
 
         var org = orgResult.Value!;
-        if (!(org.Registrations ?? []).Any(r => r.Id == registrationId))
+        var registration = (org.Registrations ?? []).FirstOrDefault(r => r.Id == registrationId);
+        if (registration is null)
         {
             logger.LogWarning(
                 "ReEx organisation {OrganisationId} does not hold registration {RegistrationId}",
@@ -509,7 +498,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         }
 
         return ReExResult<RegistrationHolder>.Success(
-            new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId),
+            new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId, registration.Status),
             200
         );
     }
