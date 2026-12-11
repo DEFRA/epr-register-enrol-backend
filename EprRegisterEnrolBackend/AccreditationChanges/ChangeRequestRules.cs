@@ -338,6 +338,19 @@ public static class ChangeRequestRules
         return new(stored.Count, perSite, stored.Sum(s => s.ChargePence!.Value));
     }
 
+    /// <summary>
+    /// RA-875: an item's own charge, as <see cref="ChargeFor"/> counts it: as stored when the request was submitted, at
+    /// today's price while it is a draft (or if none was stored); 0 for an item that isn't charged.
+    /// </summary>
+    public static int ChargeOf(AccreditationChangeRequest request, ChangeRequestSite site)
+    {
+        if (!IsChargeable(site))
+            return 0;
+        return request.Status != ChangeRequestStatus.InProgress && site.ChargePence is { } stored
+            ? stored
+            : OverseasSiteChargePence;
+    }
+
     public static OverseasSiteModel? FindSite(AccreditationApplicationModel accreditation, int siteId) =>
         accreditation.OverseasSites?.Sites.FirstOrDefault(s => s.SiteId == siteId);
 
@@ -487,7 +500,8 @@ public static class ChangeRequestRules
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site),
                     NewOverseasSiteRules.IsAnswered(requestSite),
-                    requestSite.ValidTo
+                    requestSite.ValidTo,
+                    ChargeOf(request, requestSite)
                 );
             })
             .ToList();
@@ -541,7 +555,10 @@ public sealed record ChangeRequestSiteView(
     // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
     bool AccreditationAnswered = false,
     // RA-812: the date a granted withdrawal is valid to. Null on any other item.
-    DateTime? ValidTo = null
+    DateTime? ValidTo = null,
+    // RA-875: the item's own charge (ChangeRequestRules.ChargeOf): as submitted, or today's while a draft. 0 when it
+    // isn't charged.
+    int ChargePence = 0
 );
 
 /// <summary>
