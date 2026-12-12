@@ -179,7 +179,7 @@ public static class QueriedItemRules
                 ContactEmail = answers.ContactEmail ?? proposed.ContactEmail,
                 ContactPhone = answers.ContactPhone ?? proposed.ContactPhone,
                 Country = answers.Country ?? proposed.Country,
-                OperationCodes = answers.OperationCodes is { } codes ? [.. codes] : proposed.OperationCodes,
+                OperationCodes = AnsweredCodes(answers.OperationCodes, proposed.OperationCodes),
             };
 
     /// <summary>
@@ -277,10 +277,18 @@ public static class QueriedItemRules
     }
 
     // An answer over what the update proposes: none keeps the proposal; a blank optional one clears it.
-    private static string? Answered(string? answer, string? proposed, bool optional) =>
-        answer is null ? proposed
-        : optional && string.IsNullOrWhiteSpace(answer) ? null
-        : answer.Trim();
+    private static string? Answered(string? answer, string? proposed, bool optional)
+    {
+        if (answer is null)
+        {
+            return proposed;
+        }
+
+        return optional && string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
+    }
+
+    private static List<string>? AnsweredCodes(List<string>? answer, List<string>? proposed) =>
+        answer is { } codes ? [.. codes] : proposed;
 
     /// <summary>
     /// RA-667: the grant's first step for an item that adds interim sites: each addition's answers to a query are
