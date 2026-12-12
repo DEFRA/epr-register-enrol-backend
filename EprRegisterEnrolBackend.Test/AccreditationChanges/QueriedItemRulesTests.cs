@@ -281,7 +281,8 @@ public class QueriedItemRulesTests
         interim.Values[QueriedItemRules.TownOrCity].Should().Be("Nice");
         interim.Values[QueriedItemRules.SiteName].Should().Be("Interim");
         interim.EditableFields.Should().NotBeEmpty();
-        interim.LockedFields.Should().NotBeEmpty();
+        interim.LockedFields.Should().BeEmpty("RA-856 AC02B: an interim site's country and operations are editable");
+        interim.EditableFields.Should().Contain([ChangeRequestRules.Country, ChangeRequestRules.OperationCodes]);
     }
 
     [Fact]

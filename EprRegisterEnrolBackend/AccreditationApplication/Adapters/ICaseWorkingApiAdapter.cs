@@ -169,8 +169,19 @@ public sealed record ChangeRequestQueryResponse(
     IReadOnlyDictionary<string, string?> Site,
     IReadOnlyList<InterimSiteResponse> InterimSites,
     IReadOnlyList<BesEvidenceFileModel> NewBesFiles,
-    IReadOnlyList<string>? RemovedBesFileIds = null
+    IReadOnlyList<string>? RemovedBesFileIds = null,
+    IReadOnlyList<AddedInterimSiteResponse>? AddedInterimSites = null,
+    IReadOnlyList<RemovedInterimSiteResponse>? RemovedInterimSites = null
 );
+
+// RA-856 AC02B: an interim site the operator added in the response, by the id of the add change it becomes (it has no
+// siteId or siteNumber until granted), with its full details. The lists are the response so far, not a delta: ManagementBe
+// replaces what an earlier send of this round put on the item.
+public sealed record AddedInterimSiteResponse(Guid ChangeId, EprRegisterEnrolBackend.AccreditationChanges.InterimSiteDetails Details);
+
+// RA-856 AC02B: an interim site the operator removed in the response: an existing one (by its siteId and siteNumber), or
+// one the item was submitted with (by the changeId of its add).
+public sealed record RemovedInterimSiteResponse(int? SiteId, string? SiteNumber, Guid? ChangeId = null);
 
 // RA-667: an interim site the item adds has no siteId or siteNumber until it is granted, so it carries the ChangeId of
 // its add change (the item's interimSiteChanges entry case management holds) instead.

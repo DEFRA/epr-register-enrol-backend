@@ -852,12 +852,28 @@ public class HttpCaseWorkingApiAdapter(
             }),
             // Absent (null is dropped by JsonOptions) unless there is something to remove, as before this field existed.
             RemovedBesFileIds = response.RemovedBesFileIds is { Count: > 0 } removed ? removed : null,
+            // RA-856 AC02B: absent unless the operator added or removed an interim site in the response.
+            AddedInterimSites = response.AddedInterimSites is { Count: > 0 } added
+                ? added.Select(a => new { changeId = a.ChangeId, details = a.Details })
+                : null,
+            RemovedInterimSites = response.RemovedInterimSites is { Count: > 0 } removedSites
+                ? removedSites.Select(r => new
+                {
+                    siteId = r.SiteId,
+                    siteNumber = r.SiteNumber,
+                    changeId = r.ChangeId,
+                })
+                : null,
         };
 
-        // RA-667 task 013: routed by type: a new ORS (approved or registered) is answered on its own type's route.
-        var typeId = item.IsNewSite
-            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
-            : AccreditationChangeRequest.AddOverseasSiteChangeType;
+        // RA-667 task 013, RA-856: routed by type: a new ORS and an ORS update (each approved or registered) are answered
+        // on their own type's route, so a response never lands on add-ORS's.
+        var typeId = item.ChangeType switch
+        {
+            AccreditationChangeRequest.AddNewOverseasSiteChangeType => AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            AccreditationChangeRequest.UpdateOverseasSiteChangeType => AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            _ => AccreditationChangeRequest.AddOverseasSiteChangeType,
+        };
         var endpoint = $"{url.TrimEnd('/')}/work-items/{typeId}/{workItemId}/resume-from-query";
 
         try
@@ -1615,6 +1631,10 @@ public class HttpCaseWorkingApiAdapter(
 
         // Optional on the consumer: the fileIds sent earlier that the operator has since deleted.
         public IReadOnlyList<string>? RemovedBesFileIds { get; init; }
+
+        public IEnumerable<object>? AddedInterimSites { get; init; }
+
+        public IEnumerable<object>? RemovedInterimSites { get; init; }
     }
 
     internal sealed class WithdrawWorkItemRequest
