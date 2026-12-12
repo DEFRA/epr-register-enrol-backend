@@ -287,7 +287,7 @@ public static class QueriedItemRules
         return optional && string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
     }
 
-    private static List<string>? AnsweredCodes(List<string>? answer, List<string>? proposed) =>
+    private static List<string> AnsweredCodes(List<string>? answer, List<string> proposed) =>
         answer is { } codes ? [.. codes] : proposed;
 
     /// <summary>
