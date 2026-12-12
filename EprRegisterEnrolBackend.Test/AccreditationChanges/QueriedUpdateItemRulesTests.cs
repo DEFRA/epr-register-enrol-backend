@@ -150,6 +150,99 @@ public class QueriedUpdateItemRulesTests
         item.Answers.SiteName.Should().Be("Corrected", "the answers stay as the operator gave them");
     }
 
+    // RA-856 AC02B: an interim site's answered country and recycling operations are folded into the update's change to it.
+    [Fact]
+    public void FoldUpdateAnswers_WritesAnAnsweredCountryAndOperationsIntoTheChangeToAnInterimSite()
+    {
+        var item = Update(
+            interimChanges:
+            [
+                new InterimSiteChange
+                {
+                    Action = InterimSiteChangeAction.Change,
+                    InterimSiteId = 11,
+                    Previous = Interim("Interim"),
+                    Proposed = Interim("Interim Renamed"),
+                },
+            ]
+        );
+        item.Answers.InterimSites.Add(
+            new ChangeRequestInterimSiteAnswers { SiteId = 11, Country = "Belgium", OperationCodes = ["R12", "R4"] }
+        );
+
+        QueriedItemRules.FoldUpdateAnswers(item, Site());
+
+        var proposed = item.InterimSiteChanges.Single().Proposed!;
+        proposed.Country.Should().Be("Belgium");
+        proposed.OperationCodes.Should().Equal("R12", "R4");
+        proposed.SiteName.Should().Be("Interim Renamed");
+    }
+
+    [Fact]
+    public void RemoveInterimSite_ReplacesTheUpdatesChange_AndUndoingItBringsTheChangeBack()
+    {
+        var item = Update(
+            interimChanges:
+            [
+                new InterimSiteChange
+                {
+                    Action = InterimSiteChangeAction.Change,
+                    InterimSiteId = 11,
+                    Previous = Interim("Interim"),
+                    Proposed = Interim("Interim Renamed"),
+                },
+            ]
+        );
+        item.Query = new ItemQuery { QueryNote = "Query" };
+
+        QueriedItemRules.RemoveInterimSite(item, Site().InterimSites[0]);
+
+        var removal = item.InterimSiteChanges.Single();
+        removal.Action.Should().Be(InterimSiteChangeAction.Remove);
+        removal.InQueryResponse.Should().BeTrue();
+        QueriedItemRules.InterimStructureChanges(item).Should().Equal("interimSiteRemoved[11]");
+
+        QueriedItemRules.RemoveOrUndo(item, removal.ChangeId).Should().BeTrue();
+
+        item.InterimSiteChanges.Single().Action.Should().Be(InterimSiteChangeAction.Change);
+        item.InterimSiteChanges.Single().Proposed!.SiteName.Should().Be("Interim Renamed");
+        QueriedItemRules.InterimStructureChanges(item).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RemoveOrUndo_OfAnUnknownChange_IsFalse_AndOfARemovalTheUpdateMade_IsFalse()
+    {
+        var removal = new InterimSiteChange
+        {
+            Action = InterimSiteChangeAction.Remove,
+            InterimSiteId = 11,
+            Previous = Interim("Interim"),
+        };
+        var item = Update(interimChanges: [removal]);
+        item.Query = new ItemQuery { QueryNote = "Query" };
+
+        QueriedItemRules.RemoveOrUndo(item, Guid.NewGuid()).Should().BeFalse();
+        QueriedItemRules.RemoveOrUndo(item, removal.ChangeId).Should().BeFalse("the update's own removal is not the response's");
+        item.InterimSiteChanges.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void StartNewRound_MakesTheLastResponsesChangesTheRegulators()
+    {
+        var item = Update(
+            interimChanges:
+            [
+                new InterimSiteChange { Action = InterimSiteChangeAction.Add, Proposed = Interim("Added"), InQueryResponse = true },
+            ]
+        );
+        item.Query = new ItemQuery { QueryNote = "Query" };
+
+        QueriedItemRules.StartNewRound(item);
+
+        item.InterimSiteChanges.Single().InQueryResponse.Should().BeFalse();
+        QueriedItemRules.InterimStructureChanges(item).Should().BeEmpty();
+    }
+
     [Fact]
     public void FoldUpdateAnswers_WithNoAnswers_ChangesNothing()
     {

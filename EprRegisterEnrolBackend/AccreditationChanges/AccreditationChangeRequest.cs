@@ -553,8 +553,17 @@ public class InterimSiteChange
     /// <summary>The interim site as it was, for a change or remove.</summary>
     public InterimSiteDetails? Previous { get; set; }
 
-    /// <summary>The interim site as proposed, for a change or add.</summary>
+    /// <summary>
+    /// The interim site as proposed, for a change or add. RA-856 AC02B: on a removal the operator made in a query
+    /// response, the change to that interim site it replaced (if any), so undoing the removal brings it back.
+    /// </summary>
     public InterimSiteDetails? Proposed { get; set; }
+
+    /// <summary>
+    /// RA-856 AC02B: made by the operator in the response to the open query: an addition, or a removal. Reset when the
+    /// item is queried again, so only this round's can be undone.
+    /// </summary>
+    public bool InQueryResponse { get; set; }
 }
 
 /// <summary>RA-682: an interim site's details, as <see cref="InterimSiteModel"/> holds them, without its ids.</summary>
@@ -653,6 +662,10 @@ public class ChangeRequestInterimSiteAnswers
     public string? ContactName { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
+
+    // RA-856 AC02B: an interim site's country and recycling operations can be changed in a response.
+    public string? Country { get; set; }
+    public List<string>? OperationCodes { get; set; }
 }
 
 /// <summary>RA-698: a regulator's query on an item.</summary>
@@ -678,6 +691,13 @@ public class ItemQuery
     public ChangeRequestSiteAnswers? AnswersSent { get; set; }
 
     public List<string> BesFileIdsSent { get; set; } = [];
+
+    /// <summary>
+    /// RA-856 AC02B: interim sites the item added when it was submitted that the operator has removed in response to
+    /// this query. Taken out of the item's interim site changes (so no grant adds them); undoing the removal puts them
+    /// back. Cleared when the item is queried again.
+    /// </summary>
+    public List<InterimSiteChange> RemovedAdditions { get; set; } = [];
 
     /// <summary>One per resubmit, oldest first.</summary>
     public List<QuerySubmission> QuerySubmissions { get; set; } = [];

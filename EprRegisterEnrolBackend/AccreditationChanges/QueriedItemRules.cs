@@ -1,5 +1,6 @@
 using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
@@ -69,7 +70,32 @@ public static class QueriedItemRules
         new(ContactEmail, b => b.ContactEmail, a => a.ContactEmail, (a, v) => a.ContactEmail = v, s => s.ContactEmail, true),
         // The add-interim journey requires a phone, so a queried interim site's can't be blanked (the ORS's is optional).
         new(ContactPhone, b => b.ContactPhone, a => a.ContactPhone, (a, v) => a.ContactPhone = v, s => s.ContactPhone, true),
+        // RA-856 AC02B: an interim site's country and recycling operations can be changed in a response. The codes are
+        // held as one comma-joined, sorted value, so they compare, revert and are sent as any other field.
+        new(
+            ChangeRequestRules.Country,
+            b => b.Country,
+            a => a.Country,
+            (a, v) => a.Country = v,
+            s => s.Country,
+            true
+        ),
+        new(
+            ChangeRequestRules.OperationCodes,
+            b => b.OperationCodes is { } codes ? JoinCodes(codes) : null,
+            a => a.OperationCodes is { } codes ? JoinCodes(codes) : null,
+            (a, v) => a.OperationCodes = v is null ? null : [.. v.Split(',', StringSplitOptions.RemoveEmptyEntries)],
+            s => JoinCodes(s.OperationCodes),
+            true
+        ),
     ];
+
+    /// <summary>The operation codes as one sorted, comma-joined value.</summary>
+    internal static string JoinCodes(IEnumerable<string> codes) =>
+        string.Join(',', codes.Select(c => c.Trim()).Order(StringComparer.Ordinal));
+
+    /// <summary>The comma-joined codes of an interim site field back as a list.</summary>
+    internal static List<string> SplitCodes(string codes) => [.. codes.Split(',', StringSplitOptions.RemoveEmptyEntries)];
 
     public static readonly IReadOnlyList<string> EditableOrsFields =
     [
@@ -88,11 +114,8 @@ public static class QueriedItemRules
 
     public static readonly IReadOnlyList<string> EditableInterimFields = [.. InterimFields.Select(f => f.Key)];
 
-    public static readonly IReadOnlyList<string> LockedInterimFields =
-    [
-        ChangeRequestRules.Country,
-        ChangeRequestRules.OperationCodes,
-    ];
+    // RA-856 AC02B: none; an interim site's country and recycling operations are editable in a response.
+    public static readonly IReadOnlyList<string> LockedInterimFields = [];
 
     /// <summary>The interim sites of the ORS that can be answered: the active ones, as the ORS summary lists them.</summary>
     public static IEnumerable<InterimSiteModel> ActiveInterimSites(OverseasSiteModel? site)
@@ -155,6 +178,8 @@ public static class QueriedItemRules
                 ContactName = answers.ContactName ?? proposed.ContactName,
                 ContactEmail = answers.ContactEmail ?? proposed.ContactEmail,
                 ContactPhone = answers.ContactPhone ?? proposed.ContactPhone,
+                Country = answers.Country ?? proposed.Country,
+                OperationCodes = answers.OperationCodes is { } codes ? [.. codes] : proposed.OperationCodes,
             };
 
     /// <summary>
@@ -330,9 +355,10 @@ public static class QueriedItemRules
     public static Dictionary<string, string[]> LockedViolations(PatchQueriedSiteRequest body, bool interim)
     {
         var supplied = new List<string>();
-        if (body.Country is not null)
+        // RA-856 AC02B: an interim site's country and recycling operations can be changed; the ORS's cannot.
+        if (!interim && body.Country is not null)
             supplied.Add(ChangeRequestRules.Country);
-        if (body.OperationCodes is not null)
+        if (!interim && body.OperationCodes is not null)
             supplied.Add(ChangeRequestRules.OperationCodes);
         if (body.Coordinates is not null)
             supplied.Add(ChangeRequestRules.Coordinates);
@@ -402,7 +428,105 @@ public static class QueriedItemRules
         var changed = ChangedFields(item.Answers, item.Query!.AnswersAtQuery);
         if (item.Query.AnswersSent is { } sent)
             changed.AddRange(ChangedFields(item.Answers, sent).Where(key => !changed.Contains(key)));
+        changed.AddRange(InterimStructureChanges(item));
         return changed;
+    }
+
+    public const string InterimAddedKey = "interimSiteAdded";
+    public const string InterimRemovedKey = "interimSiteRemoved";
+
+    /// <summary>
+    /// RA-856 AC02B: the interim sites the operator added or removed in response to the query, as keys
+    /// ("interimSiteAdded[changeId]", "interimSiteRemoved[siteId or changeId]"), so a response that only adds or removes
+    /// one is a change, and the item's audit records it.
+    /// </summary>
+    public static List<string> InterimStructureChanges(ChangeRequestSite item) =>
+    [
+        .. item
+            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Add)
+            .Select(c => $"{InterimAddedKey}[{c.ChangeId}]"),
+        .. item
+            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
+            .Select(c => $"{InterimRemovedKey}[{c.InterimSiteId}]"),
+        .. (item.Query?.RemovedAdditions ?? []).Select(c => $"{InterimRemovedKey}[{c.ChangeId}]"),
+    ];
+
+    /// <summary>
+    /// RA-856 AC02B: the operator removes an existing interim site in their response. It replaces the item's change to
+    /// that interim site (kept on the removal, so undoing it brings the change back). Not for a site already removed.
+    /// </summary>
+    public static void RemoveInterimSite(ChangeRequestSite item, InterimSiteModel interim)
+    {
+        var replaced = item.InterimSiteChanges.Find(c =>
+            c.Action == InterimSiteChangeAction.Change && c.InterimSiteId == interim.SiteId
+        );
+        item.InterimSiteChanges.RemoveAll(c => c.InterimSiteId == interim.SiteId);
+        item.InterimSiteChanges.Add(
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Remove,
+                InterimSiteId = interim.SiteId,
+                Previous = InterimSiteDetails.From(interim),
+                Proposed = replaced?.Proposed,
+                InQueryResponse = true,
+            }
+        );
+    }
+
+    /// <summary>
+    /// RA-856 AC02B: takes back, by the id of its change, what the operator did in their response: deletes an interim
+    /// site they added, undoes a removal they made (restoring the change it replaced), or restores a removed addition.
+    /// Removes, instead, an addition the item was submitted with (it moves to the query's removed additions, which no
+    /// grant adds). False when nothing matches.
+    /// </summary>
+    public static bool RemoveOrUndo(ChangeRequestSite item, Guid changeId)
+    {
+        var query = item.Query!;
+        var restored = query.RemovedAdditions.Find(c => c.ChangeId == changeId);
+        if (restored is not null)
+        {
+            query.RemovedAdditions.Remove(restored);
+            item.InterimSiteChanges.Add(restored);
+            return true;
+        }
+
+        var change = item.InterimSiteChanges.Find(c => c.ChangeId == changeId);
+        if (change is null)
+            return false;
+        if (change.Action == InterimSiteChangeAction.Remove)
+        {
+            if (!change.InQueryResponse)
+                return false;
+            item.InterimSiteChanges.Remove(change);
+            // The change the removal replaced comes back.
+            if (change.Proposed is not null)
+                item.InterimSiteChanges.Add(
+                    new InterimSiteChange
+                    {
+                        Action = InterimSiteChangeAction.Change,
+                        InterimSiteId = change.InterimSiteId,
+                        Previous = change.Previous,
+                        Proposed = change.Proposed,
+                    }
+                );
+            return true;
+        }
+        if (change.Action != InterimSiteChangeAction.Add)
+            return false;
+
+        item.InterimSiteChanges.Remove(change);
+        if (change.InQueryResponse)
+            item.Answers.InterimSites.RemoveAll(a => a.ChangeId == changeId);
+        else
+            query.RemovedAdditions.Add(change);
+        return true;
+    }
+
+    /// <summary>Clears what the previous query's response did, when the item is queried again.</summary>
+    public static void StartNewRound(ChangeRequestSite item)
+    {
+        foreach (var change in item.InterimSiteChanges)
+            change.InQueryResponse = false;
     }
 
     /// <summary>
@@ -441,6 +565,7 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
     private const int MaxEmailLength = 254;
     private const int MaxPhoneLength = 30;
     private const int MaxRejectedLoadsLength = 5000;
+    private const int MaxCountryLength = 100;
 
     private static int LimitOf(string key) =>
         key switch
@@ -448,6 +573,7 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
             QueriedItemRules.TownOrCity => MaxTownLength,
             QueriedItemRules.ContactEmail => MaxEmailLength,
             QueriedItemRules.ContactPhone => MaxPhoneLength,
+            ChangeRequestRules.Country => MaxCountryLength,
             QueriedItemRules.RejectedLoadsArrangements => MaxRejectedLoadsLength,
             _ => MaxLength,
         };
@@ -470,6 +596,17 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
             .EmailAddress()
             .When(r => !string.IsNullOrWhiteSpace(r.ContactEmail))
             .OverridePropertyName(QueriedItemRules.ContactEmail);
+
+        // RA-856 AC02B: an interim site's recycling operations, as the add-interim journey checks them.
+        RuleFor(r => r.OperationCodes)
+            .Must(codes => codes!.TrueForAll(RecyclingOperationCodes.AllCodes.Contains))
+            .WithMessage($"operationCodes must each be one of: {string.Join(", ", RecyclingOperationCodes.AllCodes)}.")
+            .Must(codes => RecyclingOperationCodes.HasMandatoryInterimCode(codes!))
+            .WithMessage(
+                $"operationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.InterimCodes)}."
+            )
+            .When((r, ctx) => IsInterim(ctx) && r.OperationCodes is { Count: > 0 })
+            .OverridePropertyName(ChangeRequestRules.OperationCodes);
     }
 
     private void AddRules(

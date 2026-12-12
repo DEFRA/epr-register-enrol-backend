@@ -398,8 +398,24 @@ public static class ChangeRequestRules
                             InterimValues(addition.Proposed, QueriedItemRules.AnswersFor(item.Answers, addition)),
                             QueriedItemRules.EditableInterimFields,
                             QueriedItemRules.LockedInterimFields,
-                            addition.ChangeId
+                            addition.ChangeId,
+                            addition.InQueryResponse
                         ))
+                )
+                .ToList()
+            : [];
+        // RA-856 AC02B: what the operator removed in this response, each with the id that undoes it.
+        var removedInterimSites = open
+            ? item
+                .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
+                .Select(c => new RemovedInterimSiteView(
+                    c.ChangeId,
+                    c.InterimSiteId,
+                    InterimSiteSync.All(site!).FirstOrDefault(i => i.SiteId == c.InterimSiteId)?.SiteNumber,
+                    c.Previous?.SiteName
+                ))
+                .Concat(
+                    query.RemovedAdditions.Select(c => new RemovedInterimSiteView(c.ChangeId, null, null, c.Proposed?.SiteName))
                 )
                 .ToList()
             : [];
@@ -410,7 +426,8 @@ public static class ChangeRequestRules
             open ? QueriedItemRules.EditableOrsFieldsOf(item) : [],
             open ? QueriedItemRules.LockedOrsFieldsOf(item) : [],
             query.BesFileIdsAtQuery,
-            interimSites
+            interimSites,
+            removedInterimSites
         );
     }
 
@@ -572,8 +589,17 @@ public sealed record QueryDetailsView(
     IReadOnlyList<string> EditableFields,
     IReadOnlyList<string> LockedFields,
     List<string> PreQueryBesFileIds,
-    List<InterimSiteEditView> InterimSites
+    List<InterimSiteEditView> InterimSites,
+    // RA-856 AC02B: the interim sites the operator removed in this response, which can each be undone.
+    List<RemovedInterimSiteView>? RemovedInterimSites = null
 );
+
+/// <summary>
+/// RA-856 AC02B: an interim site the operator removed in their response: <see cref="ChangeId"/> undoes it. An existing
+/// interim site has its <see cref="SiteId"/> and <see cref="SiteNumber"/>; one the item was submitted with, only the
+/// <see cref="ChangeId"/> of its add.
+/// </summary>
+public sealed record RemovedInterimSiteView(Guid ChangeId, int? SiteId, string? SiteNumber, string? SiteName);
 
 /// <summary>
 /// RA-698: an interim site of a queried ORS: its effective values by field, and what may be changed. RA-667: one the
@@ -587,7 +613,9 @@ public sealed record InterimSiteEditView(
     Dictionary<string, string?> Values,
     IReadOnlyList<string> EditableFields,
     IReadOnlyList<string> LockedFields,
-    Guid? ChangeId = null
+    Guid? ChangeId = null,
+    // RA-856 AC02B: added by the operator in this response, so it can be deleted again (undone).
+    bool InResponse = false
 );
 
 /// <summary>

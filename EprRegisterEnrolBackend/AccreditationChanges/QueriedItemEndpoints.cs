@@ -40,6 +40,10 @@ public static class QueriedItemEndpoints
         group.MapPatch("items/{itemId:guid}/interim-sites/{interimSiteId:int}/answers", PatchInterimSiteAnswers);
         // RA-667: an interim site the item adds, by its add change's id.
         group.MapPatch("items/{itemId:guid}/interim-sites/{changeId:guid}/answers", PatchAddedInterimSiteAnswers);
+        // RA-856 AC02B: interim sites added and removed in a response; a DELETE by change id undoes what the response did.
+        group.MapPost("items/{itemId:guid}/interim-sites", AddInterimSite);
+        group.MapDelete("items/{itemId:guid}/interim-sites/{interimSiteId:int}", RemoveInterimSite);
+        group.MapDelete("items/{itemId:guid}/interim-sites/{changeId:guid}", RemoveInterimSiteChange);
         group.MapPost("items/{itemId:guid}/bes-evidence/initiate", InitiateBesEvidenceUpload);
         group.MapPost("items/{itemId:guid}/bes-evidence/files", AddBesEvidenceFile);
         group.MapDelete("items/{itemId:guid}/bes-evidence/files/{fileId}", DeleteBesEvidenceFile);
@@ -54,6 +58,8 @@ public static class QueriedItemEndpoints
     {
         registration.MapPatch("items/{itemId:guid}/answers", PatchNewSiteAnswers);
         registration.MapPatch("items/{itemId:guid}/interim-sites/{changeId:guid}/answers", PatchNewSiteInterimAnswers);
+        registration.MapPost("items/{itemId:guid}/interim-sites", AddNewSiteInterimSite);
+        registration.MapDelete("items/{itemId:guid}/interim-sites/{changeId:guid}", RemoveNewSiteInterimSiteChange);
         registration.MapPost("items/{itemId:guid}/bes-evidence/initiate", InitiateNewSiteBesEvidenceUpload);
         registration.MapPost("items/{itemId:guid}/bes-evidence/files", AddNewSiteBesEvidenceFile);
         registration.MapDelete("items/{itemId:guid}/bes-evidence/files/{fileId}", DeleteNewSiteBesEvidenceFile);
@@ -349,6 +355,129 @@ public static class QueriedItemEndpoints
 
     private static bool HasAnswer(ChangeRequestInterimSiteAnswers answers) =>
         QueriedItemRules.InterimFields.Any(f => f.Get(answers) is not null);
+
+    private static Task<IResult> AddInterimSite(
+        string organisationId,
+        string applicationId,
+        Guid itemId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => AddInterimSiteAsync(AccreditationLoader(organisationId, applicationId, itemId, services), body, validator, services);
+
+    private static Task<IResult> AddNewSiteInterimSite(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => AddInterimSiteAsync(RegistrationLoader(route, itemId, registrations, services), body, validator, services);
+
+    private static Task<IResult> RemoveInterimSite(
+        string organisationId,
+        string applicationId,
+        Guid itemId,
+        int interimSiteId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => RemoveInterimSiteAsync(AccreditationLoader(organisationId, applicationId, itemId, services), interimSiteId, services);
+
+    private static Task<IResult> RemoveInterimSiteChange(
+        string organisationId,
+        string applicationId,
+        Guid itemId,
+        Guid changeId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => RemoveInterimSiteChangeAsync(AccreditationLoader(organisationId, applicationId, itemId, services), changeId, services);
+
+    private static Task<IResult> RemoveNewSiteInterimSiteChange(
+        [AsParameters] RegistrationChangeEndpoints.RegistrationRouteKeys route,
+        Guid itemId,
+        Guid changeId,
+        [AsParameters] RegistrationChangeEndpoints.RegistrationServices registrations,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices services
+    ) => RemoveInterimSiteChangeAsync(RegistrationLoader(route, itemId, registrations, services), changeId, services);
+
+    /// <summary>
+    /// RA-856 AC02B: the operator adds an interim site in their response to the query. It is held as the item's own
+    /// add (so the grant creates it as it does any the item adds), marked as made in this response. 422 for a
+    /// registered-only item, which has no interim sites.
+    /// </summary>
+    private static async Task<IResult> AddInterimSiteAsync(
+        QueriedLoader load,
+        AddInterimSiteRequest body,
+        IValidator<AddInterimSiteRequest> validator,
+        AccreditationChangeEndpoints.ChangeServices services
+    )
+    {
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+
+        var (error, queried) = await load();
+        if (error is not null)
+            return error;
+        if (IsNewRegisteredSite(queried!.Item))
+            return Results.UnprocessableEntity(NotSelectedMessage);
+
+        queried.Item.InterimSiteChanges.Add(
+            new InterimSiteChange
+            {
+                Action = InterimSiteChangeAction.Add,
+                Proposed = InterimSiteDetails.From(body),
+                InQueryResponse = true,
+            }
+        );
+        return await SaveAndViewAsync(queried, services, created: true);
+    }
+
+    /// <summary>
+    /// RA-856 AC02B: the operator removes one of the ORS's interim sites in their response (one the item does not already
+    /// remove). 404 for any other.
+    /// </summary>
+    private static async Task<IResult> RemoveInterimSiteAsync(
+        QueriedLoader load,
+        int interimSiteId,
+        AccreditationChangeEndpoints.ChangeServices services
+    )
+    {
+        var (error, queried) = await load();
+        if (error is not null)
+            return error;
+        if (IsNewRegisteredSite(queried!.Item))
+            return Results.UnprocessableEntity(NotSelectedMessage);
+
+        var interim = QueriedItemRules
+            .AnswerableInterimSites(queried.Item, queried.Site)
+            .Select(a => a.Site)
+            .FirstOrDefault(s => s.SiteId == interimSiteId);
+        if (interim is null)
+            return Results.NotFound();
+
+        QueriedItemRules.RemoveInterimSite(queried.Item, interim);
+        return await SaveAndViewAsync(queried, services);
+    }
+
+    /// <summary>
+    /// RA-856 AC02B: by the id of a change, deletes an interim site the operator added in their response, undoes a removal
+    /// they made, restores an addition they removed, or removes an addition the item was submitted with. 404 when none.
+    /// </summary>
+    private static async Task<IResult> RemoveInterimSiteChangeAsync(
+        QueriedLoader load,
+        Guid changeId,
+        AccreditationChangeEndpoints.ChangeServices services
+    )
+    {
+        var (error, queried) = await load();
+        if (error is not null)
+            return error;
+        if (IsNewRegisteredSite(queried!.Item))
+            return Results.UnprocessableEntity(NotSelectedMessage);
+
+        return QueriedItemRules.RemoveOrUndo(queried.Item, changeId)
+            ? await SaveAndViewAsync(queried, services)
+            : Results.NotFound();
+    }
 
     private static async Task<IResult> InitiateBesEvidenceUpload(
         string organisationId,
@@ -760,6 +889,8 @@ public static class QueriedItemEndpoints
             .Concat(
                 QueriedItemRules
                     .AddedInterimSites(item)
+                    // RA-856 AC02B: one added in this response is sent whole (AddedInterimSites), answers folded in.
+                    .Where(addition => !addition.InQueryResponse)
                     .Select(addition => new InterimSiteResponse(
                         null,
                         null,
@@ -777,7 +908,33 @@ public static class QueriedItemEndpoints
 
         // BES files sent by an earlier, refused save and deleted since: case management removes them too.
         var removed = QueriedItemRules.SentBesFilesRemoved(item);
-        return new ChangeRequestQueryResponse(now, siteChanges, interimSites, newFiles, removed.Count > 0 ? removed : null);
+
+        // RA-856 AC02B: the interim sites added and removed in the response so far (a replacement for what an earlier
+        // send held, not a delta). An added site is sent whole, with the operator's answers to it folded in.
+        var addedInterimSites = item
+            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Add)
+            .Select(c => new AddedInterimSiteResponse(
+                c.ChangeId,
+                QueriedItemRules.Effective(c.Proposed!, QueriedItemRules.AnswersFor(item.Answers, c))
+            ))
+            .ToList();
+        var removedInterimSites = item
+            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
+            .Select(c => new RemovedInterimSiteResponse(
+                c.InterimSiteId,
+                InterimSiteSync.All(site!).FirstOrDefault(i => i.SiteId == c.InterimSiteId)?.SiteNumber
+            ))
+            .Concat((item.Query?.RemovedAdditions ?? []).Select(c => new RemovedInterimSiteResponse(null, null, c.ChangeId)))
+            .ToList();
+        return new ChangeRequestQueryResponse(
+            now,
+            siteChanges,
+            interimSites,
+            newFiles,
+            removed.Count > 0 ? removed : null,
+            addedInterimSites.Count > 0 ? addedInterimSites : null,
+            removedInterimSites.Count > 0 ? removedInterimSites : null
+        );
     }
 
     private static Dictionary<string, string?> BuildInterimChanges(
@@ -831,6 +988,8 @@ public static class QueriedItemEndpoints
                 AnswersAtQuery = QueriedItemRules.Clone(item.Answers),
                 QuerySubmissions = item.Query?.QuerySubmissions ?? [],
             };
+            // RA-856 AC02B: what the last response did to the interim sites is now what the regulator holds.
+            QueriedItemRules.StartNewRound(item);
             item.Status = ChangeItemStatus.Queried;
             // Orders the query against Case Management's status pushes: a delayed push older than the query cannot close it.
             item.CaseManagementStatusUpdatedAt = item.CaseManagementStatusUpdatedAt is { } last && last > item.Query.RaisedAt

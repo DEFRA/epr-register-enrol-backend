@@ -452,9 +452,12 @@ internal static class ChangeRequestUpdateGrant
         );
     }
 
-    // An interim site keeps its own country and recycling operations (RA-682): only what the operator may change.
+    // RA-682: the update's own change to an interim site keeps its country and recycling operations (SetInterimChange),
+    // so copying them is a no-op there; RA-856 AC02B: the operator's response may change them, and then they are copied.
     private static void CopyDetails(InterimSiteModel interim, InterimSiteDetails proposed)
     {
+        interim.Country = proposed.Country;
+        interim.OperationCodes = [.. proposed.OperationCodes];
         interim.SiteName = proposed.SiteName;
         interim.AddressLine1 = proposed.AddressLine1;
         interim.AddressLine2 = proposed.AddressLine2;
