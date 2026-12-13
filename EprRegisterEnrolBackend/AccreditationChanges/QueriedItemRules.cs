@@ -112,8 +112,14 @@ public static class QueriedItemRules
 
     public static readonly IReadOnlyList<string> EditableInterimFields = [.. InterimFields.Select(f => f.Key)];
 
-    // RA-856 AC02B: none; an interim site's country and recycling operations are editable in a response.
-    public static readonly IReadOnlyList<string> LockedInterimFields = [];
+    // An interim site's country and recycling operations stay as they are, except on a site the operator adds in the
+    // response (RA-856 AC02B), which has none of its own yet.
+    public static readonly IReadOnlyList<string> LockedInterimFields = [ChangeRequestRules.Country, ChangeRequestRules.OperationCodes];
+
+    public static IReadOnlyList<string> LockedInterimFieldsFor(bool addedInResponse) => addedInResponse ? [] : LockedInterimFields;
+
+    public static IReadOnlyList<string> EditableInterimFieldsFor(bool addedInResponse) =>
+        addedInResponse ? EditableInterimFields : [.. EditableInterimFields.Except(LockedInterimFields)];
 
     /// <summary>The interim sites of the ORS that can be answered: the active ones, as the ORS summary lists them.</summary>
     public static IEnumerable<InterimSiteModel> ActiveInterimSites(OverseasSiteModel? site)
@@ -357,14 +363,25 @@ public static class QueriedItemRules
         }
     }
 
+    private static bool SameCodes(IEnumerable<string> sent, IEnumerable<string>? stored) =>
+        sent.ToHashSet(StringComparer.Ordinal).SetEquals(stored ?? []);
+
     /// <summary>The locked fields a body supplies, as validation errors keyed by field. Empty when it supplies none.</summary>
-    public static Dictionary<string, string[]> LockedViolations(PatchQueriedSiteRequest body, bool interim)
+    public static Dictionary<string, string[]> LockedViolations(
+        PatchQueriedSiteRequest body,
+        bool interim,
+        IInterimSiteFields? interimBase = null,
+        bool interimAddedInResponse = false
+    )
     {
         var supplied = new List<string>();
-        // RA-856 AC02B: an interim site's country and recycling operations can be changed; the ORS's cannot.
-        if (!interim && body.Country is not null)
+        // RA-856 AC02B: only an interim site the operator adds in the response can have its country and recycling
+        // operations set; an existing or submitted one's, and the ORS's, cannot change (sending them back as they
+        // are is not a change).
+        var detailsLocked = !(interim && interimAddedInResponse);
+        if (detailsLocked && body.Country is not null && !string.Equals(body.Country, interimBase?.Country, StringComparison.OrdinalIgnoreCase))
             supplied.Add(ChangeRequestRules.Country);
-        if (!interim && body.OperationCodes is not null)
+        if (detailsLocked && body.OperationCodes is not null && !SameCodes(body.OperationCodes, interimBase?.OperationCodes))
             supplied.Add(ChangeRequestRules.OperationCodes);
         if (body.Coordinates is not null)
             supplied.Add(ChangeRequestRules.Coordinates);

@@ -383,8 +383,8 @@ public static class ChangeRequestRules
                         answerable.Base,
                         item.Answers.InterimSites.Find(a => a.SiteId == answerable.Site.SiteId)
                     ),
-                    QueriedItemRules.EditableInterimFields,
-                    QueriedItemRules.LockedInterimFields
+                    QueriedItemRules.EditableInterimFieldsFor(false),
+                    QueriedItemRules.LockedInterimFieldsFor(false)
                 ))
                 // RA-667: then the interim sites the item adds, answered the same way.
                 .Concat(
@@ -396,8 +396,8 @@ public static class ChangeRequestRules
                             addition.Proposed!.Country,
                             addition.Proposed.OperationCodes,
                             InterimValues(addition.Proposed, QueriedItemRules.AnswersFor(item.Answers, addition)),
-                            QueriedItemRules.EditableInterimFields,
-                            QueriedItemRules.LockedInterimFields,
+                            QueriedItemRules.EditableInterimFieldsFor(addition.InQueryResponse),
+                            QueriedItemRules.LockedInterimFieldsFor(addition.InQueryResponse),
                             addition.ChangeId,
                             addition.InQueryResponse
                         ))

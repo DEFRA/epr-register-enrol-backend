@@ -239,7 +239,7 @@ public static class QueriedItemEndpoints
                     .Where(s => s.Site.SiteId == interimSiteId)
                     .Select(s => s.Base)
                     .FirstOrDefault() is { } interimBase
-                    ? (interimBase, a => a.SiteId == interimSiteId, () => new() { SiteId = interimSiteId })
+                    ? (interimBase, a => a.SiteId == interimSiteId, () => new() { SiteId = interimSiteId }, false)
                     : null
         );
 
@@ -288,14 +288,15 @@ public static class QueriedItemEndpoints
     private static InterimTarget AddedInterimTarget(Guid changeId) =>
         (item, _) =>
             QueriedItemRules.AddedInterimSites(item).FirstOrDefault(c => c.ChangeId == changeId) is { } addition
-                ? (addition.Proposed!, a => a.ChangeId == changeId, () => new() { ChangeId = changeId })
+                ? (addition.Proposed!, a => a.ChangeId == changeId, () => new() { ChangeId = changeId }, addition.InQueryResponse)
                 : null;
 
     // The interim site an answer is for: its values before any answer, which answers are its, and a new empty one.
     private delegate (
         IInterimSiteFields Base,
         Predicate<ChangeRequestInterimSiteAnswers> IsFor,
-        Func<ChangeRequestInterimSiteAnswers> Create
+        Func<ChangeRequestInterimSiteAnswers> Create,
+        bool AddedInResponse
     )? InterimTarget(ChangeRequestSite item, OverseasSiteModel? site);
 
     private static async Task<IResult> PatchInterimAsync(
@@ -306,9 +307,6 @@ public static class QueriedItemEndpoints
         InterimTarget target
     )
     {
-        var locked = QueriedItemRules.LockedViolations(body, interim: true);
-        if (locked.Count > 0)
-            return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
         // An interim site's fields are required as InterimFields says (its phone is), not as the ORS's are.
         var validation = await validator.ValidateAsync(
             new ValidationContext<PatchQueriedSiteRequest>(body)
@@ -327,7 +325,7 @@ public static class QueriedItemEndpoints
 
         // No adding or removing interim sites: only an active one of this ORS that the item does not remove, or one the
         // item adds, can be answered.
-        if (target(item, queried.Site) is not var (interimBase, isFor, create))
+        if (target(item, queried.Site) is not var (interimBase, isFor, create, addedInResponse))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
@@ -338,6 +336,10 @@ public static class QueriedItemEndpoints
                 },
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
+
+        var locked = QueriedItemRules.LockedViolations(body, interim: true, interimBase, addedInResponse);
+        if (locked.Count > 0)
+            return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
 
         var answers = item.Answers.InterimSites.Find(isFor);
         if (answers is null)

@@ -289,7 +289,7 @@ public sealed class QueriedUpdateInterimSiteResponseTests : IDisposable
     }
 
     [Fact]
-    public async Task AnInterimSitesCountryAndRecyclingOperations_CanBeChanged()
+    public async Task AnExistingInterimSitesCountryAndRecyclingOperations_CannotBeChanged()
     {
         await Queried();
 
@@ -299,8 +299,43 @@ public sealed class QueriedUpdateInterimSiteResponseTests : IDisposable
             Ct
         );
 
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        Item().Answers.InterimSites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnExistingInterimSite_SentBackWithItsOwnCountryAndOperations_IsNotAChange()
+    {
+        await Queried();
+
+        var response = await _client.PatchAsJsonAsync(
+            ItemUrl($"interim-sites/{Interim.SiteId}/answers"),
+            new
+            {
+                siteName = "Renamed",
+                country = Interim.Country,
+                operationCodes = Interim.OperationCodes,
+            },
+            Ct
+        );
+
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        Item().Answers.InterimSites.Should().HaveCount(1);
+        Item().Answers.InterimSites.Single().SiteName.Should().Be("Renamed");
+    }
+
+    [Fact]
+    public async Task ASiteTheOperatorAdds_CanHaveItsCountryAndRecyclingOperationsChanged()
+    {
+        await Queried();
+        var changeId = await AddInterim();
+
+        var response = await _client.PatchAsJsonAsync(
+            ItemUrl($"interim-sites/{changeId}/answers"),
+            new { country = "France", operationCodes = new[] { "R12", "R4" } },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         var answers = Item().Answers.InterimSites.Single();
         answers.Country.Should().Be("France");
         answers.OperationCodes.Should().BeEquivalentTo(["R12", "R4"]);
