@@ -155,12 +155,10 @@ public static class QueriedItemEndpoints
         return created ? Results.Created(string.Empty, view) : Results.Ok(view);
     }
 
-    // RA-667: what a new registered ORS has none of, so cannot answer: rejected loads, BES evidence and interim sites.
+    // RA-667 / RA-856: what a registered-only ORS (new, or an update of one) has none of, so cannot answer: rejected
+    // loads, BES evidence and interim sites.
     private const string NotSelectedMessage =
-        "A new overseas reprocessing site that is only being registered has no accreditation answers to change.";
-
-    // RA-856: also an update of a registered ORS, which has none of them either.
-    private static bool IsNewRegisteredSite(ChangeRequestSite item) => QueriedItemRules.HasNoAccreditationAnswers(item);
+        "An overseas reprocessing site that is only being registered has no accreditation answers to change.";
 
     private static Task<IResult> PatchAnswers(
         string organisationId,
@@ -200,7 +198,7 @@ public static class QueriedItemEndpoints
         var item = queried!.Item;
 
         // RA-667: a new registered ORS has no rejected loads to change; RA-856: nor has an update of a registered ORS.
-        if (IsNewRegisteredSite(item) && body.RejectedLoadsArrangements is not null)
+        if (QueriedItemRules.HasNoAccreditationAnswers(item) && body.RejectedLoadsArrangements is not null)
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
                 {
@@ -417,7 +415,7 @@ public static class QueriedItemEndpoints
         var (error, queried) = await load();
         if (error is not null)
             return error;
-        if (IsNewRegisteredSite(queried!.Item))
+        if (QueriedItemRules.HasNoAccreditationAnswers(queried!.Item))
             return Results.UnprocessableEntity(NotSelectedMessage);
 
         queried.Item.InterimSiteChanges.Add(
@@ -444,7 +442,7 @@ public static class QueriedItemEndpoints
         var (error, queried) = await load();
         if (error is not null)
             return error;
-        if (IsNewRegisteredSite(queried!.Item))
+        if (QueriedItemRules.HasNoAccreditationAnswers(queried!.Item))
             return Results.UnprocessableEntity(NotSelectedMessage);
 
         var interim = QueriedItemRules
@@ -471,7 +469,7 @@ public static class QueriedItemEndpoints
         var (error, queried) = await load();
         if (error is not null)
             return error;
-        if (IsNewRegisteredSite(queried!.Item))
+        if (QueriedItemRules.HasNoAccreditationAnswers(queried!.Item))
             return Results.UnprocessableEntity(NotSelectedMessage);
 
         return QueriedItemRules.RemoveOrUndo(queried.Item, changeId)
@@ -508,7 +506,7 @@ public static class QueriedItemEndpoints
         var (error, queried) = await RegistrationLoader(route, itemId, registrations, services)();
         if (error is not null)
             return error;
-        if (IsNewRegisteredSite(queried!.Item))
+        if (QueriedItemRules.HasNoAccreditationAnswers(queried!.Item))
             return Results.UnprocessableEntity(NotSelectedMessage);
 
         return await StartBesUploadAsync(route.OrganisationId, route.RegistrationId, body, services, uploads);
@@ -575,7 +573,7 @@ public static class QueriedItemEndpoints
             return error;
         var (request, item, site, _, accreditation) = queried!;
         // RA-667: a new registered ORS has no BES evidence.
-        if (IsNewRegisteredSite(item))
+        if (QueriedItemRules.HasNoAccreditationAnswers(item))
             return Results.UnprocessableEntity(NotSelectedMessage);
 
         var (uploadError, scannedFile) = await AccreditationApplicationEndpoints.TryResolveScannedFileAsync(
@@ -911,20 +909,20 @@ public static class QueriedItemEndpoints
 
         // RA-856 AC02B: the interim sites added and removed in the response so far (a replacement for what an earlier
         // send held, not a delta). An added site is sent whole, with the operator's answers to it folded in.
-        var addedInterimSites = item
-            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Add)
+        var addedInterimSites = QueriedItemRules
+            .ResponseAdditions(item)
             .Select(c => new AddedInterimSiteResponse(
                 c.ChangeId,
                 QueriedItemRules.Effective(c.Proposed!, QueriedItemRules.AnswersFor(item.Answers, c))
             ))
             .ToList();
-        var removedInterimSites = item
-            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
+        var removedInterimSites = QueriedItemRules
+            .ResponseRemovals(item)
             .Select(c => new RemovedInterimSiteResponse(
                 c.InterimSiteId,
-                InterimSiteSync.All(site!).FirstOrDefault(i => i.SiteId == c.InterimSiteId)?.SiteNumber
+                QueriedItemRules.InterimSiteNumber(site!, c.InterimSiteId)
             ))
-            .Concat((item.Query?.RemovedAdditions ?? []).Select(c => new RemovedInterimSiteResponse(null, null, c.ChangeId)))
+            .Concat(QueriedItemRules.ResponseRemovedAdditions(item).Select(c => new RemovedInterimSiteResponse(null, null, c.ChangeId)))
             .ToList();
         return new ChangeRequestQueryResponse(
             now,

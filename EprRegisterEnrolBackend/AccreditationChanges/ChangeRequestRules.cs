@@ -406,16 +406,18 @@ public static class ChangeRequestRules
             : [];
         // RA-856 AC02B: what the operator removed in this response, each with the id that undoes it.
         var removedInterimSites = open
-            ? item
-                .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
+            ? QueriedItemRules
+                .ResponseRemovals(item)
                 .Select(c => new RemovedInterimSiteView(
                     c.ChangeId,
                     c.InterimSiteId,
-                    InterimSiteSync.All(site!).FirstOrDefault(i => i.SiteId == c.InterimSiteId)?.SiteNumber,
+                    QueriedItemRules.InterimSiteNumber(site!, c.InterimSiteId),
                     c.Previous?.SiteName
                 ))
                 .Concat(
-                    query.RemovedAdditions.Select(c => new RemovedInterimSiteView(c.ChangeId, null, null, c.Proposed?.SiteName))
+                    QueriedItemRules
+                        .ResponseRemovedAdditions(item)
+                        .Select(c => new RemovedInterimSiteView(c.ChangeId, null, null, c.Proposed?.SiteName))
                 )
                 .ToList()
             : [];

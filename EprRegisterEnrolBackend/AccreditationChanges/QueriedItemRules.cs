@@ -1,5 +1,6 @@
 using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
 using MongoDB.Bson;
@@ -93,9 +94,6 @@ public static class QueriedItemRules
     /// <summary>The operation codes as one sorted, comma-joined value.</summary>
     internal static string JoinCodes(IEnumerable<string> codes) =>
         string.Join(',', codes.Select(c => c.Trim()).Order(StringComparer.Ordinal));
-
-    /// <summary>The comma-joined codes of an interim site field back as a list.</summary>
-    internal static List<string> SplitCodes(string codes) => [.. codes.Split(',', StringSplitOptions.RemoveEmptyEntries)];
 
     public static readonly IReadOnlyList<string> EditableOrsFields =
     [
@@ -450,14 +448,26 @@ public static class QueriedItemRules
     /// </summary>
     public static List<string> InterimStructureChanges(ChangeRequestSite item) =>
     [
-        .. item
-            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Add)
-            .Select(c => $"{InterimAddedKey}[{c.ChangeId}]"),
-        .. item
-            .InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove)
-            .Select(c => $"{InterimRemovedKey}[{c.InterimSiteId}]"),
-        .. (item.Query?.RemovedAdditions ?? []).Select(c => $"{InterimRemovedKey}[{c.ChangeId}]"),
+        .. ResponseAdditions(item).Select(c => $"{InterimAddedKey}[{c.ChangeId}]"),
+        .. ResponseRemovals(item).Select(c => $"{InterimRemovedKey}[{c.InterimSiteId}]"),
+        .. ResponseRemovedAdditions(item).Select(c => $"{InterimRemovedKey}[{c.ChangeId}]"),
     ];
+
+    /// <summary>RA-856 AC02B: the interim sites the operator added in the response.</summary>
+    public static IEnumerable<InterimSiteChange> ResponseAdditions(ChangeRequestSite item) =>
+        item.InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Add);
+
+    /// <summary>RA-856 AC02B: the existing interim sites the operator removed in the response.</summary>
+    public static IEnumerable<InterimSiteChange> ResponseRemovals(ChangeRequestSite item) =>
+        item.InterimSiteChanges.Where(c => c.InQueryResponse && c.Action == InterimSiteChangeAction.Remove);
+
+    /// <summary>RA-856 AC02B: the submitted additions the operator removed in the response.</summary>
+    public static IEnumerable<InterimSiteChange> ResponseRemovedAdditions(ChangeRequestSite item) =>
+        item.Query?.RemovedAdditions ?? [];
+
+    /// <summary>RA-856 AC02B: the number of an existing interim site of the ORS, if it is still on it.</summary>
+    public static string? InterimSiteNumber(OverseasSiteModel site, int? interimSiteId) =>
+        InterimSiteSync.All(site).FirstOrDefault(i => i.SiteId == interimSiteId)?.SiteNumber;
 
     /// <summary>
     /// RA-856 AC02B: the operator removes an existing interim site in their response. It replaces the item's change to
