@@ -7,7 +7,8 @@ public static class ServiceClientPolicies
     /// <summary>
     /// A service client with the <c>read</c> scope, making a read-only request (GET or HEAD).
     /// Every service client has this scope and no other: there is no per-client permission model
-    /// yet, and no way for a service client to record a change.
+    /// yet. The one change a service client can make, the ORS ID alignment, has its own policy
+    /// (<see cref="OrsIdAlignment"/>).
     /// </summary>
     public const string Read = "ServiceClientRead";
 

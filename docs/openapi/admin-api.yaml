@@ -3,9 +3,11 @@ info:
   title: Admin API (read, and Re/Ex's ORS ID alignment)
   version: 0.1.0-draft
   description: |
-    DRAFT read-only API for internal Defra support tooling: the RREPW Reg-Accred admin service
+    DRAFT API for internal Defra support tooling: the RREPW Reg-Accred admin service
     (`epr-register-enrol-admin`), used by the delivery team to support the live service without
-    direct database access. It is not for operators, regulators or other services, and is kept
+    direct database access. It is read-only, with one exception: the ORS ID alignment
+    (`PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids`), which only Re/Ex's client
+    may call. It is not for operators, regulators or other services, and is kept
     apart from the `/v1` accreditation API (`registration-accreditation-api.v2.yaml`), so either
     can change without affecting the other.
 
@@ -1696,7 +1698,9 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     MethodNotAllowed:
-      description: The API is read-only. Any method other than GET is refused (`code` `method_not_allowed`).
+      description: >-
+        The route does not take this method (`code` `method_not_allowed`). Every route takes GET only,
+        except the ORS ID alignment, which takes PUT.
       headers:
         Allow: { schema: { type: string } }
       content:
