@@ -2051,6 +2051,37 @@ public class HttpCaseWorkingApiAdapterTests
             .Be($"{TestUrl}/work-items/add-new-overseas-site/{workItemId}/resume-from-query");
     }
 
+    // RA-856: an ORS update (approved or registered) is answered on its own route, not add-ORS's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResumeChangeRequestItemFromQueryAsync_AnOrsUpdate_PostsToTheUpdateResumeFromQueryUrl(bool registered)
+    {
+        var workItemId = Guid.NewGuid();
+        var (adapter, handler) = CreateAdapter();
+        var item = new ChangeRequestSite
+        {
+            ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            SiteId = 4,
+            SiteName = "Site",
+            Selected = registered ? false : null,
+            CaseManagementWorkItemId = workItemId,
+        };
+
+        var result = await adapter.ResumeChangeRequestItemFromQueryAsync(
+            item,
+            QueryContact(),
+            QueryResponse(),
+            TestContext.Current.CancellationToken
+        );
+
+        result.IsSuccess.Should().BeTrue();
+        handler
+            .CapturedRequest!.RequestUri!.ToString()
+            .Should()
+            .Be($"{TestUrl}/work-items/update-overseas-site/{workItemId}/resume-from-query");
+    }
+
     // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id alone.
     [Fact]
     public async Task ResumeChangeRequestItemFromQueryAsync_SendsAnAddedInterimSiteByItsChangeId()

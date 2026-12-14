@@ -130,6 +130,39 @@ PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=tru
 - **Resend with the same `requestId`** after a timeout, a network error, a `502` or a `409`
   `concurrent_change`, signing it afresh. A request already applied answers with its original result
   and `changed: false`; the same `requestId` with a different body is `422` `request_id_reused`.
+### Reading every record (`/v2` fetch)
+
+If you read everything, rather than page through results for a person, use this route. `/v1` is
+unchanged, so switch when you are ready.
+
+| Route | Returns |
+| --- | --- |
+| `GET /v2/accreditations/fetch?page[size]=500` | every accreditation, in batches. The records are the same as `/v1` search items |
+
+```json
+{
+  "data": [{ "accreditationNumber": "A27EX9900010002PA", "accreditationYear": 2027 }],
+  "links": {
+    "self": "/v2/accreditations/fetch?page[size]=500",
+    "next": "/v2/accreditations/fetch?page[size]=500&page[after]=<cursor>"
+  },
+  "meta": { "page": { "size": 500 } }
+}
+```
+
+- The record in this example is shortened.
+- Request the first batch, then request `links.next` as given until it is `null`. Sign each request
+  as usual. A batch can hold fewer records than you asked for, even none, so only a `null` `next` means the end.
+- `page[size]` is 1 to 500, default 20. A larger value is a `400`.
+- It takes `filter[accreditationYear]`, `filter[organisationNumber]`,
+  `filter[registrationNumber]` and `filter[latestStatus.status]` (comma-separated, matches any).
+  They combine with AND. `next` carries them for you.
+- Records come in a fixed order. There is no sort and there are no totals.
+- Any other query parameter, including the `/v1` names such as `year` and `limit`, is a `400`.
+- The cursor is opaque. If a request is answered `invalid_cursor`, start again from the first batch. It is signed with your secret, so it
+  also stops working once the secret that signed it is withdrawn.
+- Each record is returned at most once. A walk is not a snapshot: an accreditation granted while you
+  are walking may only appear in your next walk.
 
 ## Response reference
 
@@ -395,7 +428,7 @@ routes.
 
 ### How do I read every accreditation?
 
-Request pages with `pageNumber=1,2,3…` and `limit=500`, the largest allowed, until you have
+Use [`/v2` fetch](#reading-every-record-v2-fetch). On `/v1`, request pages with `pageNumber=1,2,3…` and `limit=500`, the largest allowed, until you have
 `totalItems` items. Results are ordered by accreditation number, so the order is stable between pages.
 A page of 500 can be several megabytes and takes longer than a small one, so allow for that in your
 timeout. If a request is answered `503` (`query_timeout`), use a smaller `limit`.
@@ -452,6 +485,8 @@ Errors are `application/problem+json` with `status`, `detail`, a stable `code` a
 | 422 | `duplicate_from`, `request_id_reused`, `ors_id_capacity_exceeded` | the ORS ID alignment was refused: nothing changed |
 | 502 | `case_management_update_failed` | Case Management could not be updated, so nothing changed: send the same request again |
 | 503 | `alignment_unavailable` | ORS IDs cannot be corrected at the moment |
+| 400 | `unknown_parameter`, `repeated_parameter`, `sort_not_supported`, `invalid_cursor` | `/v2` fetch only: see [Reading every record](#reading-every-record-v2-fetch) |
+| 405 | `method_not_allowed` | any method other than GET |
 | 429 | `rate_limited` | too many requests: wait for the `Retry-After` seconds |
 | 503 | `query_timeout` | the database stopped a query for taking too long: retry, with a narrower search if you can |
 
@@ -466,7 +501,7 @@ and no trailing newline, then that you use the secret for this client and enviro
 
 ## Versioning and deprecation
 
-The version is in the path, so the routes above are version 1.
+The version is in the path. The `/v2` fetch route is served alongside `/v1`, which is unchanged.
 
 **Provisional for now.** The spec is a draft (`0.2.0-draft`). Until ReEx has consumed the API and
 we have settled its shape with them, we may make breaking changes to `/v1`, including to the fields
@@ -496,6 +531,8 @@ Contact. Contact the Reg-Acc team if a change would be a problem for you.
 
 - `PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids` corrects a registration's ORS
   IDs for a Re/Ex admin user (RA-867). It is the one write open to your client. See "Correcting ORS IDs".
+- A new `/v2` fetch route for reading every accreditation by cursor, with JSON:API-style `filter` and `page` parameters. See
+  [Reading every record](#reading-every-record-v2-fetch). `/v1` is unchanged.
 - Each application on `GET /v1/organisations/{organisationNumber}/registrations/{registrationNumber}`
   now has `createdAt`, the UTC time the application was started. That is when its overseas sites
   were copied from ReEx. If your client rejects fields it does not know, allow `createdAt` on a

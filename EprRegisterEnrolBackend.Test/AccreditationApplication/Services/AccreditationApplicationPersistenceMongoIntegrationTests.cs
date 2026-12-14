@@ -86,6 +86,8 @@ public sealed class AccreditationApplicationPersistenceMongoIntegrationTests : I
                 && k.Contains("\"accreditationReference\" : 1")
                 && k.Contains("\"_id\" : 1")
         );
+        // RA-778: backs the service client fetch, which reads approved applications in id order.
+        Assert.Contains(keyDocs, k => k == "{ \"applicationStatus\" : 1, \"_id\" : 1 }");
         // RA-740: backs the admin search's sort (most recently updated first, then id).
         Assert.Contains(keyDocs, k => k == "{ \"updatedAt\" : -1, \"_id\" : -1 }");
         Assert.Contains(keyDocs, k => k == "{ \"applicationReference\" : 1 }");

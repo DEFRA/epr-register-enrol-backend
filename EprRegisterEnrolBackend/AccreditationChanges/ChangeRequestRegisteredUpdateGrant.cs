@@ -44,6 +44,9 @@ internal static class ChangeRequestRegisteredUpdateGrant
         )
             return Results.Conflict("The change request has no submission date, ORS id or registration to grant it on.");
 
+        // RA-856: an answer to a query on the update is granted over what the update proposed.
+        QueriedItemRules.FoldUpdateAnswers(item, null);
+
         // Only a broken stored item grants no recycling operations; writing none would wipe the ORS's.
         var probe = new OverseasSiteDetails { OperationCodes = [] };
         if (UpdateOverseasSiteRules.GrantedDetails(probe, item).OperationCodes is null)

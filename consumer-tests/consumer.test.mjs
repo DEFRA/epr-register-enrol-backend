@@ -263,6 +263,59 @@ test("lists overseas sites as a page, and gets each one", live, async () => {
     }
 });
 
+// Reads a /v2 fetch to its end, following links.next as given.
+async function fetchAll(first) {
+    const records = [];
+    for (let next = first, batches = 0; next; batches += 1) {
+        assert.ok(batches < 1000, `${first} does not end`);
+        const res = await get(next, mine());
+        assert.equal(res.status, 200, next);
+        const body = await res.json();
+        assert.deepEqual(Object.keys(body), ["data", "links", "meta"]);
+        records.push(...body.data);
+        next = body.links.next;
+    }
+    return records;
+}
+
+test("fetches every accreditation by cursor, each once", live, async () => {
+    const records = await fetchAll("/v2/accreditations/fetch?page[size]=500");
+    const keys = records.map(
+        (r) =>
+            `${r.organisationNumber}/${r.registrationNumber}/${r.accreditationYear}/${r.accreditationNumber}`,
+    );
+    assert.equal(new Set(keys).size, keys.length);
+    for (const record of records) {
+        assertStatusTimeline(record, `fetched ${record.accreditationNumber}`);
+    }
+});
+
+test("fetch returns what search does for a registration, one at a time", live, async () => {
+    const search = await get(
+        `/v1/accreditations?organisationNumber=${ORG}&registrationNumber=${REG}&limit=500`,
+        mine(),
+    );
+    assert.equal(search.status, 200);
+    const { items } = await search.json();
+    const records = await fetchAll(
+        `/v2/accreditations/fetch?filter[organisationNumber]=${ORG}` +
+            `&filter[registrationNumber]=${REG}&page[size]=1`,
+    );
+    const byNumber = (list) =>
+        [...list].sort((a, b) => a.accreditationNumber.localeCompare(b.accreditationNumber));
+    assert.deepStrictEqual(byNumber(records), byNumber(items));
+});
+
+test("fetch refuses a sort, a /v1 parameter and a cursor it did not issue", live, async () => {
+    for (const [query, code] of [
+        ["sort=accreditationNumber", "sort_not_supported"],
+        [`year=${YEAR}`, "unknown_parameter"],
+        ["page[after]=nonsense", "invalid_cursor"],
+    ]) {
+        await assertProblem(await get(`/v2/accreditations/fetch?${query}`, mine()), 400, code);
+    }
+});
+
 test("unknown accreditation is 404", live, async () => {
     const res = await get(
         `/v1/organisations/${ORG}/registrations/NO-SUCH-REG/accreditations/${YEAR}`,

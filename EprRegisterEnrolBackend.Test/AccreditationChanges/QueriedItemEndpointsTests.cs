@@ -222,6 +222,8 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         Strings(query.GetProperty("editableFields")).Should().Contain(["siteName", "contactEmail", "rejectedLoadsArrangements", "besEvidence"]);
         Strings(query.GetProperty("lockedFields")).Should().Contain(["country", "coordinates", "operationCodes", "conditionsOfExport"]);
         var interim = query.GetProperty("interimSites").EnumerateArray().First();
+        // An existing interim site's country and recycling operations stay locked (RA-856 AC02B).
+        Strings(interim.GetProperty("editableFields")).Should().NotContain(["country", "operationCodes"]);
         Strings(interim.GetProperty("lockedFields")).Should().Equal("country", "operationCodes");
         interim.GetProperty("values").GetProperty("siteName").GetString().Should().Be(InterimSite.SiteName);
     }
@@ -377,7 +379,6 @@ public sealed class QueriedItemEndpointsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("country", "Germany")]
     [InlineData("rejectedLoadsArrangements", "Take them back")]
     public async Task PatchInterimSite_OfALockedField_Is422(string field, string value)
     {
@@ -459,6 +460,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         Strings(added.GetProperty("operationCodes")).Should().Equal("R12");
         added.GetProperty("values").GetProperty("siteName").GetString().Should().Be("Antwerp Hub");
         Strings(added.GetProperty("editableFields")).Should().Contain(["siteName", "addressLine1", "contactPhone"]);
+        Strings(added.GetProperty("editableFields")).Should().NotContain(["country", "operationCodes"]);
         Strings(added.GetProperty("lockedFields")).Should().Equal("country", "operationCodes");
     }
 
@@ -500,7 +502,6 @@ public sealed class QueriedItemEndpointsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("country", "Germany")]
     [InlineData("rejectedLoadsArrangements", "Take them back")]
     public async Task PatchAddedInterimSite_OfALockedField_Is422(string field, string value)
     {
@@ -513,14 +514,26 @@ public sealed class QueriedItemEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task PatchAddedInterimSite_OfItsRecyclingOperations_Is422()
+    public async Task PatchAddedInterimSite_OfItsRecyclingOperations_IsLocked_ForASubmittedAddition()
     {
         await SeedQueriedWithAnAddedInterimSite();
 
         var response = await _client.PatchAsJsonAsync(AddedUrl, new { operationCodes = OperationCodeR13 }, Ct);
 
+        // Only a site the operator adds in the response has its operations open; a submitted one's are locked.
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        Item().InterimSiteChanges.Single().Proposed!.OperationCodes.Should().Equal("R12");
+        Item().Answers.InterimSites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PatchAddedInterimSite_OfItsCountry_IsLocked_ForASubmittedAddition()
+    {
+        await SeedQueriedWithAnAddedInterimSite();
+
+        var response = await _client.PatchAsJsonAsync(AddedUrl, new { country = "Germany" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        Item().Answers.InterimSites.Should().BeEmpty();
     }
 
     [Fact]
