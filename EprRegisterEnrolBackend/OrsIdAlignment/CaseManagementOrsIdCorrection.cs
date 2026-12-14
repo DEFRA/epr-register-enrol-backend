@@ -25,9 +25,12 @@ public sealed record CaseManagementOrsIdCorrection(
     /// <summary>
     /// A fresh id for one call to Case Management for the alignment <paramref name="alignmentRequestId"/>. A put-back
     /// marks the call it undoes as reversed, so if a resend reused the alignment's id Case Management would refuse it
-    /// and Reg-Accred would commit IDs Case Management never took. At most 69 characters (Case Management takes 100).
+    /// and Reg-Accred would commit IDs Case Management never took. The alignment's id is written in its standard
+    /// 36-character form, whatever form it was sent in (the request only has to parse as a GUID), so a call id is
+    /// always 69 characters, inside Case Management's limit of 100.
     /// </summary>
-    public static string CallId(string alignmentRequestId) => $"{alignmentRequestId}.{Guid.NewGuid():N}";
+    public static string CallId(string alignmentRequestId) =>
+        $"{Guid.Parse(alignmentRequestId):D}.{Guid.NewGuid():N}";
 
     /// <summary>The same correction undone, to put Case Management back when Reg-Accred could not save its own.</summary>
     public CaseManagementOrsIdCorrection Reversed(IReadOnlyCollection<Guid> workItemIds) =>
