@@ -229,13 +229,6 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     );
     builder.Services.AddHostedService<OrganisationNameCorrectionMigration>();
 
-    // RA-788: one-off find-and-delete of duplicate draft accreditation applications (INC2560371).
-    // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
-    builder.Services.Configure<DuplicateApplicationDeletionOptions>(
-        builder.Configuration.GetSection(DuplicateApplicationDeletionOptions.SectionName)
-    );
-    builder.Services.AddHostedService<DuplicateApplicationDeletionMigration>();
-
     // RA-816: one-off re-read from ReEx of the status of registrations stored as Created.
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
     builder.Services.Configure<RegistrationStatusBackfillOptions>(

@@ -267,6 +267,7 @@ One `RegistrationApplication` per App.
 | `year` | `Year` | `year` | |
 | `applicationReference` | `ApplicationReference` | `applicationReference` | the case reference, set on submission. Omitted until then |
 | `applicationStatus` | `ApplicationStatus` | `applicationStatus` | **exception**: served as the enum member name, such as `Submitted`, as it is stored, not as int32 |
+| `createdAt` | `CreatedAt` | `createdAt` | set when Seed creates the application, which is when its overseas sites are copied from ReEx. Nothing changes it afterwards. Served in UTC. In the domain model it is Application `createdAt`, filled for older applications by the RA-706 backfill. After the cut, an application the backfill missed would serve its current version's `validFrom` instead (`ModelBackedApplicationPersistence.MissedByTheBackfill`), which is later than the seed, so cut-readiness check A must list nothing before the cut |
 | `accreditationNumber` | `AccreditationReference` | `accreditationReference` | omitted until the application holds one |
 | `overseasSites[]` | `OverseasSites.Sites` | `overseasSites.sites` | **exception**: every site, not only `selected == true`. Ordered by `orsId`, sites without one first. Empty for a reprocessor |
 
