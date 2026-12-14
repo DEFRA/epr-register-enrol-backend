@@ -474,13 +474,16 @@ static WebApplication SetupApplication(WebApplication app)
             GovPayConfig.ApiKeySecretName(service),
             service
         );
-    // RA-891: card payments are turned on one agency at a time.
-    if (startupLogger.IsEnabled(LogLevel.Information))
-        foreach (var service in PaymentRules.CardRegulatorCodes)
-            startupLogger.LogInformation(
-                "GOV.UK Pay card payments flag for {Service} is {State} (GovPay__CardPaymentsEnabled).",
-                service,
-                govPayCfg.CardPaymentsEnabled.GetValueOrDefault(service) ? "on" : "off"
+    // RA-891: card payments are turned on one agency at a time. A Warning, so it shows where the default level is
+    // Warning, as in prod.
+    if (startupLogger.IsEnabled(LogLevel.Warning))
+        foreach (
+            var service in PaymentRules.CardRegulatorCodes.Where(s => !govPayCfg.CardPaymentsEnabled.GetValueOrDefault(s))
+        )
+            startupLogger.LogWarning(
+                "{Setting} is off — {Service} card payments are not offered.",
+                $"GovPay__CardPaymentsEnabled__{service}",
+                service
             );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
