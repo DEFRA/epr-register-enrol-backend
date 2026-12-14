@@ -617,6 +617,48 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         );
     }
 
+    // RA-867 review: a work item listed twice has its sites merged, not the second listing dropped.
+    [Fact]
+    public async Task AlignAsync_MergesTheSitesOfAWorkItemListedTwice()
+    {
+        await SeedAsync();
+        var shared = Guid.NewGuid();
+        ChangeRequestSite Update(int siteId, string orsId) =>
+            new()
+            {
+                ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+                SiteId = siteId,
+                SiteName = $"Site {orsId}",
+                OrsId = orsId,
+                Status = ChangeItemStatus.Approved,
+                CaseManagementWorkItemId = shared,
+            };
+        var changeRequest = new AccreditationChangeRequest
+        {
+            OrganisationId = "6512a0f0c0ffee0000000001",
+            RegistrationId = ReExRegistrationId,
+            MaterialType = MaterialType.Plastic,
+            Year = 2027,
+            Sites = [Update(7, "007"), Update(2, "002")],
+        };
+        var requests = Substitute.For<IChangeRequestPersistence>();
+        requests.ListForRegistrationAsync("6512a0f0c0ffee0000000001", ReExRegistrationId, MaterialType.Plastic, Arg.Any<CancellationToken>())
+            .Returns([changeRequest]);
+        requests.UpdateAsync(default!, Ct, default).ReturnsForAnyArgs(true);
+
+        var (status, _) = await AlignAsync(
+            Request(NewRequestId(), ("007", "003"), ("002", "004")),
+            service: Service(changeRequests: requests)
+        );
+
+        status.Should().Be(StatusCodes.Status200OK);
+        var sent = CaseManagementCalls().Single().WorkItems.Where(w => w.WorkItemId == shared).ToList();
+        sent.Should().ContainSingle();
+        sent[0].Sites.Should().BeEquivalentTo(
+            [new CaseManagementOrsIdSite("7", "007", "003"), new CaseManagementOrsIdSite("2", "002", "004")]
+        );
+    }
+
     [Fact]
     public async Task AlignAsync_IsAmbiguous_WhenTheNumbersApplicationsBelongToTwoRegistrations()
     {

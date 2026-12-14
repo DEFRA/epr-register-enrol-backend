@@ -62,6 +62,9 @@ public static class OrsIdAlignmentEndpoints
             .RequireAuthorization(ServiceClientPolicies.OrsIdAlignment)
             .AddEndpointFilter<ServiceClientAccessLogFilter>()
             .AddEndpointFilter<ServiceClientRateLimitFilter>()
+            // No ServiceClientQueryTimeoutFilter, unlike the /admin group: that filter answers a read that ran past its
+            // MaxTime with a 503 to narrow the search. The alignment is a write in a transaction whose queries set no
+            // MaxTime, so there is nothing for it to catch, and "narrow the search" would not apply.
             .WithTags("Admin")
             .WithName("AlignRegistrationOrsIds");
 

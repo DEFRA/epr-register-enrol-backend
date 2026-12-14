@@ -423,8 +423,17 @@ public sealed class OrsIdAlignmentService(
                 );
             }
         }
-        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)], callId);
+        return new CaseManagementOrsIdCorrection(reason, Source, MergeByWorkItem(workItems), callId);
     }
+
+    // Case Management takes each work item once. Every change-request item has its own work item, so a repeat is not
+    // expected; if one happens, its sites are merged rather than dropped, so no site goes uncorrected.
+    private static List<CaseManagementOrsIdWorkItem> MergeByWorkItem(List<CaseManagementOrsIdWorkItem> workItems) =>
+        [
+            .. workItems
+                .GroupBy(w => w.WorkItemId)
+                .Select(g => new CaseManagementOrsIdWorkItem(g.Key, [.. g.SelectMany(w => w.Sites).Distinct()])),
+        ];
 
     private static object Body(string requestId, OrsIdRegistration registration, OrsIdAlignmentPlan plan, bool dryRun)
     {
