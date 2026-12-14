@@ -475,12 +475,13 @@ static WebApplication SetupApplication(WebApplication app)
             service
         );
     // RA-891: card payments are turned on one agency at a time.
-    foreach (var service in PaymentRules.CardRegulatorCodes)
-        startupLogger.LogInformation(
-            "GOV.UK Pay card payments flag for {Service} is {State} (GovPay__CardPaymentsEnabled).",
-            service,
-            govPayCfg.CardPaymentsEnabled.GetValueOrDefault(service) ? "on" : "off"
-        );
+    if (startupLogger.IsEnabled(LogLevel.Information))
+        foreach (var service in PaymentRules.CardRegulatorCodes)
+            startupLogger.LogInformation(
+                "GOV.UK Pay card payments flag for {Service} is {State} (GovPay__CardPaymentsEnabled).",
+                service,
+                govPayCfg.CardPaymentsEnabled.GetValueOrDefault(service) ? "on" : "off"
+            );
     if (!app.Environment.IsDevelopment() && caseWorkingCfg.UseStub)
         startupLogger.LogWarning(
             "CaseWorking__UseStub is still true outside Development — case working submissions will be stubbed, not sent."
