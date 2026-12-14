@@ -297,6 +297,78 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         )).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
     }
 
+    // RA-856 AC02B: a queried new approved ORS: the operator adds an interim site in the response, takes one back, removes one
+    // the ORS was submitted with (restoring it again), and the resubmit sends the interim sites whole.
+    [Fact]
+    public async Task NewApprovedOrsQuery_AddsAndRemovesInterimSites_AndResubmitsThem()
+    {
+        var (factory, caseWorking) = QueryFactory(this);
+        using var _ = factory;
+        using var client = FrontendClient(factory);
+        var (itemId, submittedChangeId) = await QueriedNewApprovedOrs(factory);
+
+        (await client.PostAsJsonAsync(ItemPath(itemId, "interim-sites"), NewSiteInterim("Porto Depot"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.Created);
+        var added = (await StoredItem(factory, itemId)).InterimSiteChanges.Single(c => c.InQueryResponse);
+        added.Proposed!.SiteName.Should().Be("Porto Depot");
+
+        // A response's own addition is deleted outright; the one it was submitted with moves to the removed additions.
+        (await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{added.ChangeId}"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{submittedChangeId}"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await StoredItem(factory, itemId);
+        stored.InterimSiteChanges.Should().BeEmpty();
+        stored.Query!.RemovedAdditions.Single().ChangeId.Should().Be(submittedChangeId);
+
+        (await client.PostAsJsonAsync(ItemPath(itemId, "resubmit"), ResubmitDeclaration, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await caseWorking
+            .Received(1)
+            .ResumeChangeRequestItemFromQueryAsync(
+                Arg.Is<ChangeRequestSite>(s => s.ItemId.ToString() == itemId),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Is<ChangeRequestQueryResponse>(r =>
+                    r.RemovedInterimSites!.Single().ChangeId == submittedChangeId && r.AddedInterimSites == null
+                ),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task NewApprovedOrsQuery_ARemovedSubmittedInterimSite_CanBeRestored()
+    {
+        var (factory, _) = QueryFactory(this);
+        using var __ = factory;
+        using var client = FrontendClient(factory);
+        var (itemId, submittedChangeId) = await QueriedNewApprovedOrs(factory);
+        await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{submittedChangeId}"), Ct);
+
+        (await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{submittedChangeId}"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var stored = await StoredItem(factory, itemId);
+        stored.InterimSiteChanges.Single().ChangeId.Should().Be(submittedChangeId);
+        stored.Query!.RemovedAdditions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NewRegisteredOrsQuery_CannotAddOrRemoveInterimSites()
+    {
+        var (factory, _) = QueryFactory(this);
+        using var __ = factory;
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        var itemId = await CompleteNewSite(client);
+        await SubmitAndQuery(factory);
+
+        (await client.PostAsJsonAsync(ItemPath(itemId, "interim-sites"), NewSiteInterim("Porto Depot"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{Guid.NewGuid()}"), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+    }
+
     [Fact]
     public async Task NewOrsQuery_AnItemThatIsNotQueried_Returns409()
     {

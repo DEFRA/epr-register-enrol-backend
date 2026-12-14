@@ -109,6 +109,37 @@ public class ChangeRequestGrantQueryAnswersTests
         return site;
     }
 
+    // RA-856 AC02B: an interim site's country and recycling operations can be answered, and are granted.
+    [Fact]
+    public void ApplyToLegacySiteAndOrs_InterimCountryAndOperationCodesAnswered_AreGranted()
+    {
+        var site = LegacySite();
+        var answers = new ChangeRequestSiteAnswers
+        {
+            InterimSites =
+            [
+                new ChangeRequestInterimSiteAnswers
+                {
+                    SiteId = 7,
+                    Country = "Belgium",
+                    OperationCodes = ["R12", "R13"],
+                },
+            ],
+        };
+        var ors = new OverseasSiteEntity { InterimSites = [new InterimSiteEntry { SiteNumber = "003" }] };
+
+        ChangeRequestGrant.ApplySuppliedAnswers(site, answers);
+        ChangeRequestGrant.ApplySuppliedAnswers(ors, answers, site);
+
+        var interim = site.InterimSites.Single();
+        interim.Country.Should().Be("Belgium");
+        interim.OperationCodes.Should().Equal("R12", "R13");
+        var entry = ors.InterimSites.Single();
+        entry.Address!.Country.Should().Be("Belgium");
+        entry.OperationCodes.Should().Equal("R12", "R13");
+        interim.SiteName.Should().Be("Old interim");
+    }
+
     [Fact]
     public void ApplyToLegacySite_PreRa603SingleInterimSite_IsKeptWhenNothingIsAnswered()
     {

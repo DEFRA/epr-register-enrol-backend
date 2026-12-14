@@ -272,6 +272,9 @@ internal static class ChangeRequestGrant
             if (site.InterimSites.Find(i => i.SiteId == change.SiteId) is not { } interim)
                 continue;
             interim.SiteName = change.SiteName ?? interim.SiteName;
+            interim.Country = change.Country ?? interim.Country;
+            if (change.OperationCodes is { } interimCodes)
+                interim.OperationCodes = [.. interimCodes];
             interim.AddressLine1 = change.AddressLine1 ?? interim.AddressLine1;
             interim.AddressLine2 = change.AddressLine2 ?? interim.AddressLine2;
             interim.TownOrCity = change.TownOrCity ?? interim.TownOrCity;
@@ -389,7 +392,10 @@ internal static class ChangeRequestGrant
             if (entry is null)
                 continue;
             entry.SiteName = change.SiteName ?? entry.SiteName;
+            if (change.OperationCodes is { } operationCodes)
+                entry.OperationCodes = [.. operationCodes];
             entry.Address ??= new PostalAddress();
+            entry.Address.Country = change.Country ?? entry.Address.Country;
             entry.Address.Line1 = change.AddressLine1 ?? entry.Address.Line1;
             entry.Address.Line2 = change.AddressLine2 ?? entry.Address.Line2;
             entry.Address.TownOrCity = change.TownOrCity ?? entry.Address.TownOrCity;
