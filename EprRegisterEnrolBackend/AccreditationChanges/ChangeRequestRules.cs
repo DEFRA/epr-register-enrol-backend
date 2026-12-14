@@ -574,6 +574,7 @@ public sealed record ChangeRequestSiteView(
     List<InterimSiteChange>? InterimSiteChanges = null,
     // RA-682: whether BES evidence files can be uploaded to the item now: its ORS takes BES evidence (outside the EU
     // and OECD, conditions of export not met) and Case Management can't hold the item. On an add or an update.
+    // RA-902: an add also takes optional files where this is false; see BesEvidenceOffered.
     bool BesEvidenceUploadAllowed = false,
     QueryDetailsView? Query = null,
     // RA-659: the accreditation application the item belongs to; null for a registration-only item.
