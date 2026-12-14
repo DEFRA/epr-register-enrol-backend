@@ -345,9 +345,10 @@ public sealed class QueriedUpdateInterimSiteResponseTests : IDisposable
     public async Task AnInterimSitesRecyclingOperations_WithoutAnInterimCode_Return400()
     {
         await Queried();
+        var changeId = await AddInterim();
 
         var response = await _client.PatchAsJsonAsync(
-            ItemUrl($"interim-sites/{Interim.SiteId}/answers"),
+            ItemUrl($"interim-sites/{changeId}/answers"),
             new { operationCodes = new[] { "R3" } },
             Ct
         );

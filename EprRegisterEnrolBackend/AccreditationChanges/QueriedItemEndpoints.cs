@@ -307,17 +307,6 @@ public static class QueriedItemEndpoints
         InterimTarget target
     )
     {
-        // An interim site's fields are required as InterimFields says (its phone is), not as the ORS's are.
-        var validation = await validator.ValidateAsync(
-            new ValidationContext<PatchQueriedSiteRequest>(body)
-            {
-                RootContextData = { [PatchQueriedSiteRequestValidator.InterimContextKey] = true },
-            },
-            services.CancellationToken
-        );
-        if (!validation.IsValid)
-            return Results.ValidationProblem(validation.ToDictionary());
-
         var (error, queried) = await load();
         if (error is not null)
             return error;
@@ -340,6 +329,18 @@ public static class QueriedItemEndpoints
         var locked = QueriedItemRules.LockedViolations(body, interim: true, interimBase, addedInResponse);
         if (locked.Count > 0)
             return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
+
+        // Locked fields are refused first (422). An interim site's fields are required as InterimFields says (its
+        // phone is), not as the ORS's are.
+        var validation = await validator.ValidateAsync(
+            new ValidationContext<PatchQueriedSiteRequest>(body)
+            {
+                RootContextData = { [PatchQueriedSiteRequestValidator.InterimContextKey] = true },
+            },
+            services.CancellationToken
+        );
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
 
         var answers = item.Answers.InterimSites.Find(isFor);
         if (answers is null)
