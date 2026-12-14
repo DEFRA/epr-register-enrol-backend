@@ -466,4 +466,31 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
             .SingleAsync(Ct);
         raw["tonnageBandUpgrade"]["fromBand"].AsString.Should().Be("UpTo500");
     }
+
+    // RA-497 T6: Case Management's status pushes name a tonnage band upgrade's work item too, so the request holding
+    // it is found by it, through an index of its own.
+    [Fact]
+    public async Task GetByCaseManagementWorkItemIdAsync_FindsTheRequestHoldingTheTonnageItem()
+    {
+        var workItemId = Guid.NewGuid();
+        var request = NewTonnageRequest();
+        request.Status = ChangeRequestStatus.Submitted;
+        request.TonnageBandUpgrade!.CaseManagementWorkItemId = workItemId;
+        await _persistence.InsertAsync(request, Ct);
+        await _persistence.InsertAsync(NewRequest("app-2", "reg-2"), Ct);
+
+        var found = await _persistence.GetByCaseManagementWorkItemIdAsync(workItemId, Ct);
+
+        found!.RequestId.Should().Be(request.RequestId);
+        (await _persistence.GetByCaseManagementWorkItemIdAsync(Guid.NewGuid(), Ct)).Should().BeNull();
+        var indexes = await (
+            await _factory
+                .GetCollection<MongoDB.Bson.BsonDocument>(ChangeRequestPersistence.CollectionName)
+                .Indexes.ListAsync(Ct)
+        ).ToListAsync(Ct);
+        indexes
+            .Select(index => index["key"].AsBsonDocument)
+            .Should()
+            .ContainEquivalentOf(new MongoDB.Bson.BsonDocument("tonnageBandUpgrade.caseManagementWorkItemId", 1));
+    }
 }

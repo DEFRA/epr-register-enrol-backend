@@ -644,7 +644,9 @@ public sealed record TonnageBandUpgradeView(
     PlannedTonnageBand RequestedBand,
     string? CaseManagementReference,
     PlannedTonnageBand? FromBand = null,
-    TonnageUpgradeCharge? Charge = null
+    TonnageUpgradeCharge? Charge = null,
+    // RA-497 T6: once granted, the accreditation's end date, which the new band holds to (ValidFrom to ValidTo).
+    DateTime? ValidTo = null
 )
 {
     public static TonnageBandUpgradeView From(AccreditationChangeRequest request, TonnageBandUpgradeItem item) =>
@@ -657,7 +659,8 @@ public sealed record TonnageBandUpgradeView(
             item.RequestedBand,
             item.CaseManagementReference,
             item.FromBand,
-            ChangeRequestRules.TonnageChargeOf(request, item)
+            ChangeRequestRules.TonnageChargeOf(request, item),
+            item.ValidTo
         );
 }
 

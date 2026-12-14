@@ -257,6 +257,8 @@ public class DevChangeRequestSeedService(
                 RequestedBand = band,
                 Status = item.Status,
                 ValidFrom = validFrom,
+                // RA-497 T6: a granted upgrade holds to the accreditation's end, as the grant leaves it.
+                ValidTo = validFrom is null ? null : ChangeRequestTonnageGrant.AccreditationEnd(target.Year),
                 AccreditationApplicationId = target.ApplicationId,
             };
         var site = target.Sites.Single(s => s.OrsId == item.OrsId);

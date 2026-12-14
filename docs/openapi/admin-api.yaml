@@ -1730,13 +1730,21 @@ components:
           description: The organisation number (ReEx's numeric org ID), for example 500112. Null when the stored organisation has none.
     OperatorJourneyAccreditation:
       type: object
-      required: [id, accreditationNumber, status, year, tonnageBand, registrationId, registrationNumber, material, organisation, updatedAt]
+      required: [id, accreditationNumber, status, year, tonnageBand, tonnageBandUpdatedAt, registrationId, registrationNumber, material, organisation, updatedAt]
       properties:
         id: { type: string, description: The accreditation's `entityId`. }
         accreditationNumber: { type: string, nullable: true }
         status: { type: string, enum: [Approved, Suspended, Cancelled] }
         year: { type: integer, format: int32 }
         tonnageBand: { type: string, nullable: true, enum: [up_to_500, up_to_5000, up_to_10000, over_10000] }
+        tonnageBandUpdatedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When the band was last set (RA-497, RA-838 AC04): the approval date of the in-year tonnage band upgrade
+            that granted it (a UK date, at 00:00 UTC), else when the accreditation was approved (`approvedAt`).
+            Null when neither is known.
         registrationId: { type: string, description: The registration's `entityId`. }
         registrationNumber: { type: string, nullable: true }
         material: { $ref: '#/components/schemas/MaterialType' }
@@ -2044,6 +2052,9 @@ components:
             applicationId: { $ref: '#/components/schemas/ExtendedObjectId' }
             status: { type: string, enum: [Approved, Suspended, Cancelled] }
             tonnageBand: { type: string, enum: [up_to_500, up_to_5000, up_to_10000, over_10000] }
+            tonnageBandUpdatedAt:
+              allOf: [{ $ref: '#/components/schemas/ExtendedDate' }]
+              description: Set when an in-year tonnage band upgrade is granted (RA-497) to its approval date. Absent until then.
             signatories:
               type: array
               x-personal-data: true

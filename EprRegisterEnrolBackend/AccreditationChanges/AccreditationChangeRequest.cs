@@ -327,6 +327,13 @@ public class TonnageBandUpgradeItem : ChangeRequestItem
     /// charge's parts still add up if the fee is changed later. Null while a draft.
     /// </summary>
     public int? AdminFeePence { get; set; }
+
+    /// <summary>
+    /// RA-497 T6 (RA-838 AC04): once granted, the accreditation's end date, 31 December of its year, as a date (from
+    /// 00:00 UTC): the new band holds from <see cref="ChangeRequestItem.ValidFrom"/> to the end of the accreditation.
+    /// Null until granted.
+    /// </summary>
+    public DateTime? ValidTo { get; set; }
 }
 
 public class ChangeRequestSite : ChangeRequestItem

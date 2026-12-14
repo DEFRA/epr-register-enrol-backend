@@ -132,7 +132,7 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
         lock (_lock)
         {
             var request = _requests.Find(r =>
-                r.Sites.Exists(s => s.CaseManagementWorkItemId == workItemId)
+                r.Items.Any(i => i.CaseManagementWorkItemId == workItemId)
             );
             return Task.FromResult(request is null ? null : Copy(request));
         }

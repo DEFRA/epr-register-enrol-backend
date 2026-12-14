@@ -195,7 +195,10 @@ public class ChangeRequestPersistence
         IClientSessionHandle? session = null
     )
     {
-        var filter = Filter.ElemMatch(r => r.Sites, s => s.CaseManagementWorkItemId == workItemId);
+        // RA-497 T6: a site's work item, or a tonnage band upgrade's.
+        var filter =
+            Filter.ElemMatch(r => r.Sites, s => s.CaseManagementWorkItemId == workItemId)
+            | Filter.Eq(r => r.TonnageBandUpgrade!.CaseManagementWorkItemId, workItemId);
         var find = session is null ? Collection.Find(filter) : Collection.Find(session, filter);
         return await find.FirstOrDefaultAsync(ct);
     }
@@ -313,6 +316,11 @@ public class ChangeRequestPersistence
             new(
                 builder.Ascending("sites.caseManagementWorkItemId"),
                 new CreateIndexOptions { Name = "by_site_case_management_work_item" }
+            ),
+            // RA-497 T6: and a tonnage band upgrade's item by its own.
+            new(
+                builder.Ascending("tonnageBandUpgrade.caseManagementWorkItemId"),
+                new CreateIndexOptions { Name = "by_tonnage_case_management_work_item" }
             ),
         ];
 }
