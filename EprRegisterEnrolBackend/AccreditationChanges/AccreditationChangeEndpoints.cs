@@ -127,6 +127,9 @@ public static class AccreditationChangeEndpoints
         return (null, accreditation);
     }
 
+    internal const string ExporterOnlyMessage =
+        "Overseas sites can only be added in-year to a granted (Approved) exporter accreditation.";
+
     // Every write adds or changes overseas sites, which only an exporter has.
     internal static async Task<(
         IResult? Error,
@@ -135,12 +138,7 @@ public static class AccreditationChangeEndpoints
     {
         var (error, accreditation) = await LoadGrantedAsync(organisationId, applicationId, services);
         if (error is null && !accreditation!.IsExporter)
-            return (
-                Results.Conflict(
-                    "Overseas sites can only be added in-year to a granted (Approved) exporter accreditation."
-                ),
-                null
-            );
+            return (Results.Conflict(ExporterOnlyMessage), null);
         return (error, accreditation);
     }
 

@@ -8,33 +8,46 @@ namespace EprRegisterEnrolBackend.Payments;
 /// </summary>
 internal static class PaymentRecords
 {
-    /// <summary>A charged site as a payment shows it: its name, then its ORS id when it has one.</summary>
-    internal static string? SiteLabel(ChangeRequestSite site) =>
-        site.OrsId is null ? site.SiteName : $"{site.SiteName} ({site.OrsId})";
+    /// <summary>
+    /// A charged item as a payment shows it. A site: its name, then its ORS id when it has one. RA-497: a tonnage band
+    /// upgrade: the band it moves to.
+    /// </summary>
+    internal static string? ItemLabel(ChangeRequestItem item) =>
+        item switch
+        {
+            ChangeRequestSite site => site.OrsId is null ? site.SiteName : $"{site.SiteName} ({site.OrsId})",
+            TonnageBandUpgradeItem upgrade =>
+                $"Tonnage band upgrade ({TonnageUpgradeCharges.Label(upgrade.RequestedBand)})",
+            _ => null,
+        };
 
-    /// <summary>One charged site of the request, as an application the payment covers.</summary>
-    internal static PaymentApplication ApplicationFor(AccreditationChangeRequest request, ChangeRequestSite site) =>
+    /// <summary>RA-497: the ApplicationType a request's payment is for: a tonnage band upgrade's, or an ORS change's.</summary>
+    internal static string PurposeOf(AccreditationChangeRequest request) =>
+        request.TonnageBandUpgrade is null ? "OrsChange" : "TonnageChange";
+
+    /// <summary>One charged item of the request, as an application the payment covers.</summary>
+    internal static PaymentApplication ApplicationFor(AccreditationChangeRequest request, ChangeRequestItem item) =>
         new()
         {
             Legacy = new PaymentLegacyLink
             {
                 RequestId = request.RequestId,
-                ItemId = site.ItemId,
+                ItemId = item.ItemId,
                 RequestVersion = request.Version,
             },
-            ApplicationReference = site.CaseManagementReference,
-            WorkItemId = site.CaseManagementWorkItemId,
-            Label = SiteLabel(site),
-            ChargePence = site.ChargePence!.Value,
+            ApplicationReference = item.CaseManagementReference,
+            WorkItemId = item.CaseManagementWorkItemId,
+            Label = ItemLabel(item),
+            ChargePence = item.ChargePence!.Value,
         };
 
     /// <summary>
-    /// A new payment for the request's <paramref name="sites"/>, charged their total, with the fields every payment
+    /// A new payment for the request's <paramref name="items"/>, charged their total, with the fields every payment
     /// has. The caller sets what is particular to the method (GOV.UK Pay or offline details, paid state).
     /// </summary>
     internal static PaymentRecord New(
         AccreditationChangeRequest request,
-        IReadOnlyCollection<ChangeRequestSite> sites,
+        IReadOnlyCollection<ChangeRequestItem> items,
         PaymentRegulator regulator,
         int attempt,
         NewPayment kind,
@@ -44,12 +57,12 @@ internal static class PaymentRecords
         {
             PaymentId = Guid.NewGuid().ToString(),
             OrganisationId = request.OrganisationId,
-            Purpose = "OrsChange",
+            Purpose = PurposeOf(request),
             Regulator = regulator,
             SubmissionReference = request.SubmissionReference,
             Attempt = attempt,
-            Applications = [.. sites.Select(s => ApplicationFor(request, s))],
-            AmountPence = sites.Sum(s => s.ChargePence!.Value),
+            Applications = [.. items.Select(i => ApplicationFor(request, i))],
+            AmountPence = items.Sum(i => i.ChargePence!.Value),
             PaymentReference = kind.PaymentReference,
             Method = kind.Method,
             Status = kind.Status,

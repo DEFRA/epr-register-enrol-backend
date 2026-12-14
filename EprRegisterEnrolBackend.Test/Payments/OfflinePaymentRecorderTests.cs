@@ -106,4 +106,30 @@ public class OfflinePaymentRecorderTests
 
         _payments.All.Single().Regulator.Code.Should().Be("Other");
     }
+
+    // RA-497: a tonnage band upgrade paid by bank transfer is recorded the same way, for its one item.
+    [Fact]
+    public async Task Records_a_received_bank_transfer_for_a_tonnage_upgrade()
+    {
+        var request = Request();
+        request.Sites = [];
+        request.TonnageBandUpgrade = new TonnageBandUpgradeItem
+        {
+            RequestedBand = PlannedTonnageBand.Over10000,
+            ChargePence = 351900,
+            CaseManagementReference = "IYC-TON-2026-0001",
+            CaseManagementWorkItemId = _workItemId,
+        };
+
+        await Record(request);
+
+        var payment = _payments.All.Single();
+        payment.Purpose.Should().Be("TonnageChange");
+        payment.AmountPence.Should().Be(351900);
+        payment.PaidAmountPence.Should().Be(351900);
+        var application = payment.Applications.Single();
+        application.Legacy.ItemId.Should().Be(request.TonnageBandUpgrade.ItemId);
+        application.ApplicationReference.Should().Be("IYC-TON-2026-0001");
+        application.Label.Should().Be("Tonnage band upgrade (More than 10,000 tonnes)");
+    }
 }

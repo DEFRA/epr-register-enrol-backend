@@ -79,7 +79,7 @@ public static class PaymentEndpoints
         var logger = payments.LoggerFactory.CreateLogger(typeof(PaymentEndpoints));
         var config = payments.Config.Value;
 
-        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
+        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedAsync(
             organisationId,
             applicationId,
             changes
@@ -90,6 +90,8 @@ public static class PaymentEndpoints
         var request = (await changes.Requests.ListAsync(organisationId, applicationId, ct)).FirstOrDefault(r =>
             r.RequestId == requestId
         );
+        if (!PaidForBy(accreditation!, request))
+            return ExporterOnly;
         if (request is null || request.Status != ChangeRequestStatus.Submitted)
             return Results.NotFound();
 
@@ -107,7 +109,7 @@ public static class PaymentEndpoints
         if (PaidRefusal(charged, previous) is { } paidRefusal)
             return paidRefusal;
 
-        var amount = charged.Sum(s => s.ChargePence!.Value);
+        var amount = charged.Sum(i => i.ChargePence!.Value);
         if (amount > config.CardLimitPence)
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
         if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
@@ -215,7 +217,7 @@ public static class PaymentEndpoints
     }
 
     // RA-860, RA-891: an agency whose card payments are turned off, or whose GOV.UK Pay key isn't set, takes no card
-    // payments: the rule CardAvailableAsync gives the frontend. Asked last, so a paid, in-progress or over-limit request
+    // payments: the rule CardAvailable gives the frontend. Asked last, so a paid, in-progress or over-limit request
     // gets that answer instead. Nothing is saved.
     private static IResult? NotConfiguredRefusal(PaymentRegulator regulator, GovPayConfig config, ILogger logger)
     {
@@ -238,9 +240,9 @@ public static class PaymentEndpoints
     // A request is paid all by card or all by bank transfer, never part of each. Once any item is paid (by card,
     // or by bank transfer once Case Management duly made it), no card payment is started: RA-721 AC04 when it
     // is all paid, and the rest goes by bank transfer when the regulator has started recording one.
-    private static IResult? PaidRefusal(List<ChangeRequestSite> charged, List<PaymentRecord> previous)
+    private static IResult? PaidRefusal(List<ChangeRequestItem> charged, List<PaymentRecord> previous)
     {
-        var paidItems = charged.Count(s => PaymentRules.IsItemPaid(s, previous));
+        var paidItems = charged.Count(i => PaymentRules.IsItemPaid(i, previous));
         if (paidItems == charged.Count)
             return Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle);
         return paidItems > 0
@@ -273,8 +275,21 @@ public static class PaymentEndpoints
         string.Equals(language, "cy", StringComparison.OrdinalIgnoreCase) ? "cy" : "en";
 
     // The description is shown on GOV.UK Pay's payment page and is English even when language=cy: the service's own
-    // Welsh copy hasn't been translated yet, so there is no agreed Welsh wording to send.
+    // Welsh copy hasn't been translated yet, so there is no agreed Welsh wording to send. RA-497: it says what is
+    // being paid for, so it is worded for the request's type of change.
     private static string DescriptionFor(
+        AccreditationChangeRequest request,
+        AccreditationApplicationModel accreditation,
+        int items
+    )
+    {
+        var text = request.TonnageBandUpgrade is { } upgrade
+            ? TonnageDescription(upgrade, accreditation)
+            : SitesDescription(request, accreditation, items);
+        return text.Length <= 255 ? text : text[..255];
+    }
+
+    private static string SitesDescription(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation,
         int sites
@@ -282,10 +297,15 @@ public static class PaymentEndpoints
     {
         var siteWord = sites == 1 ? "site" : "sites";
         var perSite = request.Sites.First(s => s.ChargePence is > 0).ChargePence!.Value / 100m;
-        var text =
-            $"Application charges to add {sites} new overseas reprocessing {siteWord} to your {request.Year} accreditation for "
+        return $"Application charges to add {sites} new overseas reprocessing {siteWord} to your {request.Year} accreditation for "
             + $"{request.MaterialType.ToString().ToLowerInvariant()} ({accreditation.AccreditationReference}), charged at £{perSite:0.##} each.";
-        return text.Length <= 255 ? text : text[..255];
+    }
+
+    // RA-497: e.g. "Upgrade tonnage band to up to 5,000 tonnes for accreditation R26ENG...".
+    private static string TonnageDescription(TonnageBandUpgradeItem upgrade, AccreditationApplicationModel accreditation)
+    {
+        var band = TonnageUpgradeCharges.Label(upgrade.RequestedBand);
+        return $"Upgrade tonnage band to {char.ToLowerInvariant(band[0])}{band[1..]} for accreditation {accreditation.AccreditationReference}";
     }
 
     // RA-777 AC07: verify=true asks GOV.UK Pay about any open attempt first (the pay page); the dashboard leaves it
@@ -304,9 +324,14 @@ public static class PaymentEndpoints
         ).FirstOrDefault(r => r.RequestId == requestId && r.Status == ChangeRequestStatus.Submitted);
         if (request is null)
             return Results.NotFound();
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
+        var accreditation = await GrantedAccreditationAsync(organisationId, applicationId, changes);
         return Results.Ok(
-            await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, verify == true, changes.CancellationToken)
+            await payments.Lifecycle.RequestPaymentAsync(
+                request,
+                CardAvailable(accreditation, request, payments.Config.Value),
+                verify == true,
+                changes.CancellationToken
+            )
         );
     }
 
@@ -318,31 +343,43 @@ public static class PaymentEndpoints
     )
     {
         var requests = await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken);
-        var cardAvailable = await CardAvailableAsync(organisationId, applicationId, changes, payments.Config.Value);
+        var accreditation = await GrantedAccreditationAsync(organisationId, applicationId, changes);
         var views = new List<RequestPaymentView>();
         foreach (var request in requests.Where(r => r.Status == ChangeRequestStatus.Submitted))
             views.Add(
-                await payments.Lifecycle.RequestPaymentAsync(request, cardAvailable, false, changes.CancellationToken)
+                await payments.Lifecycle.RequestPaymentAsync(
+                    request,
+                    CardAvailable(accreditation, request, payments.Config.Value),
+                    false,
+                    changes.CancellationToken
+                )
             );
         return Results.Ok(views);
     }
 
-    // RA-860, RA-891: an agency whose card payments are turned off, or part way through set-up with no GOV.UK Pay key
-    // yet, is offered bank transfer instead.
-    private static async Task<bool> CardAvailableAsync(
+    private static async Task<AccreditationApplicationModel?> GrantedAccreditationAsync(
         string organisationId,
         string applicationId,
-        AccreditationChangeEndpoints.ChangeServices changes,
+        AccreditationChangeEndpoints.ChangeServices changes
+    ) => (await AccreditationChangeEndpoints.LoadGrantedAsync(organisationId, applicationId, changes)).Accreditation;
+
+    // RA-497: a tonnage band upgrade is paid for on a granted accreditation of either type. Any other request changes
+    // overseas sites, which only an exporter has, so it is paid for only on an exporter's.
+    private static bool PaidForBy(AccreditationApplicationModel accreditation, AccreditationChangeRequest? request) =>
+        accreditation.IsExporter || request?.TonnageBandUpgrade is not null;
+
+    private static IResult ExporterOnly => Results.Conflict(AccreditationChangeEndpoints.ExporterOnlyMessage);
+
+    // RA-860, RA-891: an agency whose card payments are turned off, or part way through set-up with no GOV.UK Pay key
+    // yet, is offered bank transfer instead. Nor is card offered for a request its accreditation can't pay for.
+    private static bool CardAvailable(
+        AccreditationApplicationModel? accreditation,
+        AccreditationChangeRequest request,
         GovPayConfig config
-    )
-    {
-        var (_, accreditation) = await AccreditationChangeEndpoints.LoadGrantedExporterAsync(
-            organisationId,
-            applicationId,
-            changes
-        );
-        return config.TakesCardsFor(PaymentRules.RegulatorFor(accreditation?.Nation));
-    }
+    ) =>
+        accreditation is not null
+        && PaidForBy(accreditation, request)
+        && config.TakesCardsFor(PaymentRules.RegulatorFor(accreditation.Nation));
 
     private static IResult Problem(string detail, int status, string? title = null) =>
         Results.Problem(detail: detail, statusCode: status, title: title);

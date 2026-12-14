@@ -158,22 +158,26 @@ public class AccreditationChangeRequest
         TonnageBandUpgrade is null ? Sites : Sites.Append<ChangeRequestItem>(TonnageBandUpgrade);
 
     /// <summary>
-    /// RA-739: snapshots the charge at submit: the request's total and each site's own. RA-682 AC05: an update's own
-    /// charge is 0.
+    /// RA-739: snapshots the charge at submit: the request's total and each item's own. RA-682 AC05: an update's own
+    /// charge is 0. RA-497: a tonnage band upgrade is charged <paramref name="tonnage"/>'s total.
     /// </summary>
-    public void SetCharge(ChargeView charge)
+    public void SetCharge(ChargeView charge, TonnageUpgradeCharge? tonnage = null)
     {
-        ChargePence = charge.TotalPence;
         foreach (var site in Sites)
             site.ChargePence = ChangeRequestRules.IsChargeable(site) ? charge.ChargePerSitePence : 0;
+        if (TonnageBandUpgrade is { } upgrade)
+            upgrade.ChargePence =
+                tonnage?.TotalPence
+                ?? throw new ArgumentNullException(nameof(tonnage), "A tonnage band upgrade needs its charge.");
+        ChargePence = charge.TotalPence + (TonnageBandUpgrade?.ChargePence ?? 0);
     }
 
-    /// <summary>Clears the total and every site's charge together, when a request is reopened.</summary>
+    /// <summary>Clears the total and every item's charge together, when a request is reopened.</summary>
     public void ClearCharge()
     {
         ChargePence = null;
-        foreach (var site in Sites)
-            site.ChargePence = null;
+        foreach (var item in Items)
+            item.ChargePence = null;
     }
 
     /// <summary>
@@ -279,6 +283,14 @@ public abstract class ChangeRequestItem
     /// RA-682: set when a submit failed, to whether Case Management may hold this item's submission.
     /// </summary>
     public bool? CaseManagementMayHold { get; set; }
+
+    /// <summary>
+    /// RA-739: this item's own charge, snapshotted at submit beside the request's total
+    /// <see cref="AccreditationChangeRequest.ChargePence"/> and cleared with it when the request is reopened: a
+    /// site's per-site in-year ORS fee, or (RA-497) a tonnage band upgrade's band fee difference plus admin fee. Stored
+    /// under the same <c>chargePence</c> element it had when only sites held it, so stored sites read back unchanged.
+    /// </summary>
+    public int? ChargePence { get; set; }
 }
 
 public class TonnageBandUpgradeItem : ChangeRequestItem
@@ -310,12 +322,6 @@ public class ChangeRequestSite : ChangeRequestItem
     /// <see cref="ItemQuery.QuerySubmissions"/>.
     /// </summary>
     public ItemQuery? Query { get; set; }
-
-    /// <summary>
-    /// RA-739: this site's own charge, the per-site in-year ORS fee, snapshotted at submit beside the request's
-    /// total <see cref="AccreditationChangeRequest.ChargePence"/> and cleared with it when the request is reopened.
-    /// </summary>
-    public int? ChargePence { get; set; }
 
     /// <summary>
     /// RA-659: what the item does, from its <see cref="ChangeRequestItem.ChangeType"/>: the one place a site's change

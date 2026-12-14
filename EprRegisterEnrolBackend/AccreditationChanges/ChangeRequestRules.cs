@@ -241,10 +241,13 @@ public static class ChangeRequestRules
     /// <summary>
     /// RA-682 AC05: whether an item is charged. Only adding an ORS to the accreditation is: a registered ORS (RA-492)
     /// or, RA-667, a new ORS the operator adds to it (selected, a "New approved ORS"). A new registered ORS is free.
-    /// The charge, the payment reference and what Case Management is sent all follow this one rule.
+    /// The charge, the payment reference and what Case Management is sent all follow this one rule. RA-497: a tonnage
+    /// band upgrade is always charged.
     /// </summary>
     public static bool IsChargeable(ChangeRequestItem item) =>
-        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType
+        item.ChangeType
+            is AccreditationChangeRequest.AddOverseasSiteChangeType
+                or AccreditationChangeRequest.UpgradeTonnageBandChangeType
         || item is ChangeRequestSite { IsNewSite: true, Selected: true };
 
     /// <summary>RA-682 AC05: how many of the request's items are charged.</summary>
