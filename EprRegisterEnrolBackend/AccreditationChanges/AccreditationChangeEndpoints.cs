@@ -789,10 +789,12 @@ public static class AccreditationChangeEndpoints
         if (requestSite.IsWithdrawal)
             return Results.UnprocessableEntity("A withdrawal does not take evidence of broadly equivalent standards.");
 
-        // 422, as the other request rules here: a site inside the EU or OECD, or whose conditions
-        // of export are met, takes no BES evidence.
+        // 422, as the other request rules here: an update to a site inside the EU or OECD, or whose conditions
+        // of export are met, takes no BES evidence. RA-902: an add to the accreditation takes it for any site,
+        // optional where the rule doesn't require it.
         var ors = ChangeRequestRules.FindSite(accreditation!, siteId);
-        if (!ChangeRequestRules.IsBesEvidenceRequired(
+        if (!ChangeRequestRules.BesEvidenceOffered(requestSite)
+            && !ChangeRequestRules.IsBesEvidenceRequired(
                 ors,
                 ChangeRequestRules.Effective(ors, requestSite.Answers),
                 draft.MaterialType

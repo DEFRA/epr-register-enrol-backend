@@ -467,6 +467,14 @@ public static class ChangeRequestRules
             _ => IsBesEvidenceRequired(site, effective, material),
         };
 
+    /// <summary>
+    /// RA-902: whether the item takes BES evidence files whether or not the rule requires them: an add to the
+    /// accreditation, or a new ORS answered Yes. Optional where <see cref="BesEvidenceRequired"/> is false. An update
+    /// (RA-682 AC02) and a withdrawal (RA-676) are unchanged.
+    /// </summary>
+    public static bool BesEvidenceOffered(ChangeRequestSite item) =>
+        item.Kind == SiteChangeKind.AddToAccreditation || (item.Kind == SiteChangeKind.NewSite && item.Selected == true);
+
     public static ChangeRequestView ToView(
         AccreditationChangeRequest request,
         AccreditationApplicationModel accreditation
@@ -520,7 +528,8 @@ public static class ChangeRequestRules
                     Selected(requestSite, site),
                     NewOverseasSiteRules.IsAnswered(requestSite),
                     requestSite.ValidTo,
-                    ChargeOf(request, requestSite)
+                    ChargeOf(request, requestSite),
+                    BesEvidenceOffered(requestSite) && !request.IsFixed(requestSite)
                 );
             })
             .ToList();
@@ -577,7 +586,10 @@ public sealed record ChangeRequestSiteView(
     DateTime? ValidTo = null,
     // RA-875: the item's own charge (ChangeRequestRules.ChargeOf): as submitted, or today's while a draft. 0 when it
     // isn't charged.
-    int ChargePence = 0
+    int ChargePence = 0,
+    // RA-902: whether the item takes BES evidence files, required or optional (BesEvidenceRequired says which): an add
+    // to the accreditation or a new ORS answered Yes that Case Management can't hold. False on an update or withdrawal.
+    bool BesEvidenceOffered = false
 );
 
 /// <summary>

@@ -486,7 +486,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     }
 
     [Fact]
-    public async Task AddNewSiteBesFile_SiteNeedsNone_Returns422()
+    public async Task AddNewSiteBesFile_SelectedSiteNeedsNone_TakesAnOptionalFile()
     {
         using var factory = Factory();
         using var client = FrontendClient(factory);
@@ -496,9 +496,32 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = true }, Ct);
         var upload = await SeedCleanUpload(factory, "evidence.pdf");
 
+        var response = await client.PostAsJsonAsync(BesFilesPath(itemId), new { fileUploadId = upload }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var item = ItemIn(await Json(response), itemId);
+        item.GetProperty("besEvidenceOffered").GetBoolean().Should().BeTrue();
+        item.GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
+        MissingFieldsOf(item).Should().NotContain("besEvidence");
+        (await StoredDraft(factory))!.Sites.Single().BesEvidence!.BesEvidenceUploads.Single().Filename
+            .Should().Be("evidence.pdf");
+    }
+
+    [Fact]
+    public async Task AddNewSiteBesFile_SiteNotAddedToTheAccreditation_Returns422()
+    {
+        using var factory = Factory();
+        using var client = FrontendClient(factory);
+        await SeedRegistration(factory);
+        await SeedApprovedAccreditation(factory);
+        var itemId = await CompleteNewSite(client);
+        await client.PatchAsJsonAsync(NewSitePath(itemId), new { selected = false }, Ct);
+        var upload = await SeedCleanUpload(factory, "evidence.pdf");
+
         (await client.PostAsJsonAsync(BesFilesPath(itemId), new { fileUploadId = upload }, Ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.UnprocessableEntity);
+        (await StoredDraft(factory))!.Sites.Single().BesEvidence.Should().BeNull();
     }
 
     // RA-571's filename rule takes in the accreditation the new ORS joins, where its grant puts the files.
