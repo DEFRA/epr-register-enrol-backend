@@ -10,7 +10,7 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger)
     : ICaseWorkingApiAdapter
 {
-    // RA-492: mirrors ManagementBe's in-year change reference, IYC-{code}-{yyyy}-{seq:D5}, where
+    // RA-492: mirrors ManagementBe's in-year change reference, IYC-{code}-{yyyy}-{seq:D4} (RA-497: four digits), where
     // the code names the change type. Unknown change types are rejected, as ManagementBe rejects
     // a work-item type it has not registered.
     // ManagementBe is the source of truth for these codes: each work-item type declares its own
@@ -26,6 +26,8 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         // RA-659 / RA-667: a new ORS (New registered or New approved ORS) is ManagementBe's add-new-overseas-site
         // type, an IYC-ORS reference too. Without it a sandbox stack (stub case working) can't submit one.
         [AccreditationChangeRequest.AddNewOverseasSiteChangeType] = "ORS",
+        // RA-497: ManagementBe's upgrade-tonnage-band type has a series of its own.
+        [AccreditationChangeRequest.UpgradeTonnageBandChangeType] = "TON",
     };
 
     // Stub only: ManagementBe owns the real sequences, one per change code per year for the
@@ -35,10 +37,10 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
     private readonly ConcurrentDictionary<(string Code, int Year), long> _changeSequences = new();
     private readonly ConcurrentDictionary<int, long> _submissionSequences = new();
 
-    // The in-year change sequence segment is always five digits (RA-492). As ManagementBe
-    // (RA-739), the counter keeps increasing from 1 and the reference cycles through 00001 to
-    // 99999, so 99999 is followed by 00001 and 00000 is never shown.
-    private const long MaxChangeSequence = 99_999;
+    // The in-year change sequence segment is always four digits (RA-497; five before). As ManagementBe
+    // (RA-739), the counter keeps increasing from 1 and the reference cycles through 0001 to
+    // 9999, so 9999 is followed by 0001 and 0000 is never shown.
+    private const long MaxChangeSequence = 9_999;
 
     // ManagementBe accepts only a whole four-digit accreditation year.
     private const int MinChangeYear = 1000;
@@ -123,14 +125,15 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         var sites = changeRequest
             .Sites.Select((site, index) => new SiteWorkItemResult(
                 site.SiteId,
-                FormatChangeReference(
-                    codes[index],
-                    year,
-                    _changeSequences.AddOrUpdate((codes[index], year), 1, (_, current) => current + 1)
-                ),
+                NextChangeReference(codes[index], year),
                 Guid.NewGuid()
             ))
             .ToList();
+
+        // RA-497: a tonnage band upgrade is one work item of its own, coded TON.
+        var tonnage = changeRequest.TonnageBandUpgrade is { } upgrade
+            ? new WorkItemReferenceResult(NextChangeReference(ChangeCodeFor(upgrade.ChangeType), year), Guid.NewGuid())
+            : null;
 
         if (logger.IsEnabled(LogLevel.Information))
         {
@@ -138,13 +141,16 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
                 "StubCaseWorkingApiAdapter.SubmitChangeRequestAsync called for requestId={RequestId} submissionReference={SubmissionReference} references={References} org={OrganisationId}",
                 changeRequest.RequestId,
                 submissionReference,
-                string.Join(',', sites.Select(s => s.CaseReference)),
+                string.Join(',', sites.Select(s => s.CaseReference).Append(tonnage?.CaseReference).OfType<string>()),
                 changeRequest.OrganisationId
             );
         }
 
-        return Task.FromResult(new ChangeRequestSubmissionResult(sites, [submissionReference]));
+        return Task.FromResult(new ChangeRequestSubmissionResult(sites, [submissionReference], tonnage));
     }
+
+    private string NextChangeReference(string code, int year) =>
+        FormatChangeReference(code, year, _changeSequences.AddOrUpdate((code, year), 1, (_, current) => current + 1));
 
     public Task<NotificationStatusResult> GetNotificationStatusAsync(
         AccreditationApplicationModel application,
@@ -275,7 +281,7 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
     internal static string FormatChangeReference(string code, int year, long sequence) =>
         string.Create(
             CultureInfo.InvariantCulture,
-            $"IYC-{code}-{year:D4}-{(sequence - 1) % MaxChangeSequence + 1:D5}"
+            $"IYC-{code}-{year:D4}-{(sequence - 1) % MaxChangeSequence + 1:D4}"
         );
 
     // RA-739: as ManagementBe, SUB-{yyyy}-{seq} with at least four digits; it grows past 9999

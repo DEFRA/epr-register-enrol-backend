@@ -252,6 +252,8 @@ public class DevChangeRequestSeedService(
             return new TonnageBandUpgradeItem
             {
                 ItemId = itemId,
+                // RA-497: as Submit stores it, from the band below the one requested.
+                FromBand = band - 1,
                 RequestedBand = band,
                 Status = item.Status,
                 ValidFrom = validFrom,
@@ -328,8 +330,14 @@ public class DevChangeRequestSeedService(
             SubmissionReference = reference,
         };
         // RA-739: a submitted request with a chargeable item holds what Submit stores: each site's own charge and the total.
-        if (!draft && ChangeRequestRules.ChargeableSites(request) > 0)
-            request.SetCharge(ChangeRequestRules.Charge(ChangeRequestRules.ChargeableSites(request)));
+        // RA-497: and a tonnage band upgrade its own charge, the band fee difference plus the admin fee.
+        if (!draft && (ChangeRequestRules.ChargeableSites(request) > 0 || request.IsTonnageBandUpgrade))
+            request.SetCharge(
+                ChangeRequestRules.Charge(ChangeRequestRules.ChargeableSites(request)),
+                request.TonnageBandUpgrade is { FromBand: { } from } upgrade
+                    ? TonnageUpgradeCharges.Charge(from, upgrade.RequestedBand)
+                    : null
+            );
         return request;
     }
 

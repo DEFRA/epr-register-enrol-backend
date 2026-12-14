@@ -308,6 +308,24 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         ItemsOf(requests).Where(i => i.Status.IsActive()).Should().ContainSingle();
     }
 
+    // RA-497: a seeded tonnage band upgrade holds what a real submit stores: the band it moves from (the band below
+    // the requested one), and its charge (band fee difference plus the admin fee).
+    [Fact]
+    public async Task SeedAsync_TonnageBandUpgradesCarryTheirFromBandAndCharge()
+    {
+        var requests = await SeedAndList(ReprocessorApp);
+
+        foreach (var request in requests)
+        {
+            var upgrade = request.TonnageBandUpgrade!;
+            upgrade.FromBand.Should().Be(upgrade.RequestedBand - 1);
+            var charge = TonnageUpgradeCharges.Charge(upgrade.FromBand!.Value, upgrade.RequestedBand);
+            upgrade.ChargePence.Should().Be(charge.TotalPence);
+            upgrade.AdminFeePence.Should().Be(charge.AdminFeePence);
+            request.ChargePence.Should().Be(charge.TotalPence);
+        }
+    }
+
     // RA-492's org and the empty org keep no change requests, so their specs and empty states hold.
     [Theory]
     [InlineData(50019)]

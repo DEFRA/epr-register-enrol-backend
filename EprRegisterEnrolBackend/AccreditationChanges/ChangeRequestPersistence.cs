@@ -35,7 +35,10 @@ public interface IChangeRequestPersistence
         CancellationToken ct = default
     );
 
-    /// <summary>RA-659: the registration's single InProgress request, if any, whatever items it holds.</summary>
+    /// <summary>
+    /// RA-659: the registration's single InProgress request of ORS changes, if any, whatever items it holds. RA-497: not
+    /// its tonnage band upgrade draft, which is a draft of its own.
+    /// </summary>
     Task<AccreditationChangeRequest?> GetDraftForRegistrationAsync(
         string organisationId,
         string registrationId,
@@ -53,7 +56,7 @@ public interface IChangeRequestPersistence
         IClientSessionHandle? session = null
     );
 
-    /// <summary>False when another InProgress request already exists for the registration.</summary>
+    /// <summary>False when another InProgress request of the same kind (RA-497) already exists for the registration.</summary>
     Task<bool> InsertAsync(AccreditationChangeRequest request, CancellationToken ct = default);
 
     /// <summary>
@@ -76,7 +79,10 @@ public class ChangeRequestPersistence
         IChangeRequestPersistence
 {
     internal const string CollectionName = "accreditationChangeRequests";
-    internal const string OneDraftIndexName = "one_in_progress_request_per_registration";
+    internal const string OneDraftIndexName = "one_in_progress_request_per_registration_and_kind";
+
+    /// <summary>RA-497: the one-draft index before it was keyed by change kind.</summary>
+    internal const string PreRa497OneDraftIndexName = "one_in_progress_request_per_registration";
 
     /// <summary>RA-659: the one-draft index before it moved from the accreditation to the registration.</summary>
     internal const string ObsoleteOneDraftIndexName = "one_in_progress_request_per_accreditation";
@@ -87,29 +93,32 @@ public class ChangeRequestPersistence
     )
         : base(connectionFactory, CollectionName, loggerFactory)
     {
-        DropObsoleteOneDraftIndex();
+        DropObsoleteIndex(ObsoleteOneDraftIndexName);
+        DropObsoleteIndex(PreRa497OneDraftIndexName);
     }
 
-    // RA-659: the old index would go on refusing a second draft per accreditation, which the registration's one draft
-    // already prevents, so it is dropped rather than left to drift. Absent on a new database. A failure is logged, not
-    // thrown, as the index reconcile does, so startup never fails on it.
-    private void DropObsoleteOneDraftIndex()
+    // RA-659: the per-accreditation index would go on refusing a second draft per accreditation, which the registration's
+    // one draft already prevents, so it is dropped rather than left to drift. RA-497: the per-registration index would go
+    // on refusing a tonnage draft beside an ORS draft, which the kind-keyed index allows, so it goes too; its key differs
+    // from the new index's, so the reconcile would leave it. Absent on a new database. A failure is logged, not thrown,
+    // as the index reconcile does, so startup never fails on it.
+    private void DropObsoleteIndex(string indexName)
     {
         try
         {
             var names = Collection.Indexes.List().ToList().Select(index => index["name"].AsString);
-            if (!names.Contains(ObsoleteOneDraftIndexName))
+            if (!names.Contains(indexName))
                 return;
-            Collection.Indexes.DropOne(ObsoleteOneDraftIndexName);
+            Collection.Indexes.DropOne(indexName);
             Logger.LogInformation(
                 "Dropped the obsolete {IndexName} index on {Collection}",
-                ObsoleteOneDraftIndexName,
+                indexName,
                 CollectionName
             );
         }
         catch (MongoException ex)
         {
-            Logger.LogWarning(ex, "Could not drop the obsolete {IndexName} index", ObsoleteOneDraftIndexName);
+            Logger.LogWarning(ex, "Could not drop the obsolete {IndexName} index", indexName);
         }
     }
 
@@ -175,6 +184,8 @@ public class ChangeRequestPersistence
             .Find(
                 ForRegistration(organisationId, registrationId, materialType)
                     & Filter.Eq(r => r.Status, ChangeRequestStatus.InProgress)
+                    // RA-497: the ORS draft; a tonnage band upgrade's is found among the registration's requests.
+                    & Filter.Eq(r => r.TonnageBandUpgrade, null)
             )
             .FirstOrDefaultAsync(ct);
 
@@ -265,11 +276,15 @@ public class ChangeRequestPersistence
             // belong to, so registration-only and accreditation items share it. Every draft has stored its
             // registration id since RA-492, so moving the index needs no data migration. A legacy draft without one
             // is outside the index: a partial index can only select a present value.
+            // RA-497: keyed by change kind too, so the registration has one ORS draft and one tonnage band upgrade draft,
+            // which never share a request. The kind is the tonnage item's change type: absent (null) on every ORS request,
+            // stored or new, so ORS drafts collide with each other as before and need no data migration.
             new(
                 builder
                     .Ascending(r => r.OrganisationId)
                     .Ascending(r => r.RegistrationId)
-                    .Ascending(r => r.MaterialType),
+                    .Ascending(r => r.MaterialType)
+                    .Ascending(r => r.TonnageBandUpgrade!.ChangeType),
                 new CreateIndexOptions<AccreditationChangeRequest>
                 {
                     Name = OneDraftIndexName,

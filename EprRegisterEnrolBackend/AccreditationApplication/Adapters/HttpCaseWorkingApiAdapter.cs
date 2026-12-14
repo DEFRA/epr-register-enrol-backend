@@ -116,6 +116,9 @@ public class HttpCaseWorkingApiAdapter(
     {
         var url = RequireUrl("change request");
         var endpoint = $"{url.TrimEnd('/')}/work-items";
+        // RA-497: a tonnage band upgrade is a request of its own, with no sites.
+        if (changeRequest.TonnageBandUpgrade is { } upgrade)
+            return await SubmitTonnageBandUpgradeAsync(changeRequest, upgrade, applicant, endpoint, cancellationToken);
         var sites = SubmissionOrder(changeRequest);
         if (sites.Count == 0)
             throw new InvalidOperationException($"Change request {changeRequest.RequestId} has no sites to submit.");
@@ -235,6 +238,138 @@ public class HttpCaseWorkingApiAdapter(
 
         return new ChangeRequestSubmissionResult(sites, [response.SubmissionReference]);
     }
+
+    // RA-497: ManagementBe's upgrade-tonnage-band type is not split per site: the request is one work item, and the
+    // 201 (or idempotent replay on operatorRequestId) is that work item, its SUB and IYC-TON references in its payload
+    // (management-be docs/work-items.md, "Tonnage band upgrade").
+    private async Task<ChangeRequestSubmissionResult> SubmitTonnageBandUpgradeAsync(
+        AccreditationChangeRequest changeRequest,
+        TonnageBandUpgradeItem upgrade,
+        ChangeRequestApplicant applicant,
+        string endpoint,
+        CancellationToken cancellationToken
+    )
+    {
+        // RA-497 AC7: never sent with ORS changes; Submit refuses such a request before it gets here.
+        if (changeRequest.Sites.Count > 0)
+            throw new InvalidOperationException(
+                $"Change request {changeRequest.RequestId} holds a tonnage band upgrade and sites."
+            );
+        var body = new CreateWorkItemRequest
+        {
+            TypeId = AccreditationChangeRequest.UpgradeTonnageBandChangeType,
+            Source = "operator-fe",
+            Payload = BuildTonnageBandUpgradePayload(changeRequest, upgrade, applicant),
+        };
+
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Submitting change request {RequestId} as {TypeId} to ManagementBe at {Endpoint} org={OrganisationId}",
+                changeRequest.RequestId,
+                body.TypeId,
+                endpoint,
+                changeRequest.OrganisationId
+            );
+        }
+
+        using var response = await PostWorkItemAsync(
+            endpoint,
+            body,
+            changeRequest.SubmittedBy?.Email ?? changeRequest.OrganisationId,
+            changeRequest.SubmittedBy?.FullName,
+            cancellationToken
+        );
+
+        WorkItemResponseDto? result;
+        try
+        {
+            result = await response.Content.ReadFromJsonAsync<WorkItemResponseDto>(JsonOptions, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to parse ManagementBe upgrade-tonnage-band response from {Endpoint}; cannot obtain its references",
+                endpoint
+            );
+            throw new HttpRequestException($"Failed to parse ManagementBe work item response from {endpoint}.", ex);
+        }
+
+        var submissionReference = PayloadString(result, "submissionReference");
+        var applicationReference = PayloadString(result, "applicationReference");
+        if (string.IsNullOrWhiteSpace(submissionReference) || string.IsNullOrWhiteSpace(applicationReference))
+        {
+            logger.LogError(
+                "ManagementBe response from {Endpoint} did not include the references of change request {RequestId}",
+                endpoint,
+                changeRequest.RequestId
+            );
+            throw new HttpRequestException(
+                $"ManagementBe work item response from {endpoint} did not include a submission and application reference."
+            );
+        }
+
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Change request {RequestId} submitted as {SubmissionReference}: {Reference}",
+                changeRequest.RequestId,
+                submissionReference,
+                applicationReference
+            );
+        }
+
+        return new ChangeRequestSubmissionResult(
+            [],
+            [submissionReference],
+            new WorkItemReferenceResult(applicationReference, result!.Id == Guid.Empty ? null : result.Id)
+        );
+    }
+
+    private static string? PayloadString(WorkItemResponseDto? workItem, string name) =>
+        workItem?.Payload is { ValueKind: JsonValueKind.Object } payload
+        && payload.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    // RA-497: T2's contract. The charge (band fee difference plus admin fee) and payment reference are top level, as
+    // there is no site to carry them; the rest is what BuildChangeRequestPayload sends for an ORS change, so the card,
+    // header, filters, routing and audit read it the same way.
+    internal static object BuildTonnageBandUpgradePayload(
+        AccreditationChangeRequest changeRequest,
+        TonnageBandUpgradeItem upgrade,
+        ChangeRequestApplicant applicant
+    ) =>
+        new
+        {
+            operatorRequestId = changeRequest.RequestId,
+            operatorOrganisationId = changeRequest.OrganisationId,
+            accreditationApplicationId = changeRequest.AccreditationApplicationIdOf(upgrade),
+            organisationName = applicant.OrganisationName,
+            registrationId = changeRequest.RegistrationId,
+            registrationReference = applicant.RegistrationReference,
+            accreditationReference = changeRequest.AccreditationReference,
+            material = changeRequest.MaterialType.ToString(),
+            accreditationYear = changeRequest.Year,
+            nation = applicant.Nation?.ToString(),
+            wasteProcessingType = applicant.WasteProcessingType,
+            operatorOrgNumber = applicant.OrgNumber,
+            chargePence = upgrade.ChargePence ?? 0,
+            submittedBy = changeRequest.SubmittedBy,
+            paymentReference = changeRequest.PaymentReference,
+            tonnageBand = new
+            {
+                fromBand = (
+                    upgrade.FromBand
+                    ?? throw new InvalidOperationException(
+                        $"Tonnage band upgrade {upgrade.ItemId} has no current band to send."
+                    )
+                ).ToString(),
+                toBand = upgrade.RequestedBand.ToString(),
+            },
+        };
 
     // ManagementBe echoes siteId as the operator sent it: a number, or a string if it was one.
     private static bool TryReadSiteId(JsonElement value, out int siteId)

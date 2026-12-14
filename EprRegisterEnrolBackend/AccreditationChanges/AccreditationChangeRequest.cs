@@ -100,6 +100,15 @@ public class AccreditationChangeRequest
     /// <summary>A tonnage band upgrade request's single item; such a request has no sites.</summary>
     public TonnageBandUpgradeItem? TonnageBandUpgrade { get; set; }
 
+    /// <summary>
+    /// RA-497: a tonnage band upgrade request, which holds its one item and nothing else. Its kind is its own: it has a
+    /// draft of its own beside the registration's ORS draft (the one-draft index is keyed by the tonnage item's change
+    /// type, absent on an ORS request), and the ORS steps never take it up.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsTonnageBandUpgrade => TonnageBandUpgrade is not null;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -166,9 +175,12 @@ public class AccreditationChangeRequest
         foreach (var site in Sites)
             site.ChargePence = ChangeRequestRules.IsChargeable(site) ? charge.ChargePerSitePence : 0;
         if (TonnageBandUpgrade is { } upgrade)
-            upgrade.ChargePence =
-                tonnage?.TotalPence
-                ?? throw new ArgumentNullException(nameof(tonnage), "A tonnage band upgrade needs its charge.");
+        {
+            var upgradeCharge =
+                tonnage ?? throw new ArgumentNullException(nameof(tonnage), "A tonnage band upgrade needs its charge.");
+            upgrade.ChargePence = upgradeCharge.TotalPence;
+            upgrade.AdminFeePence = upgradeCharge.AdminFeePence;
+        }
         ChargePence = charge.TotalPence + (TonnageBandUpgrade?.ChargePence ?? 0);
     }
 
@@ -178,6 +190,8 @@ public class AccreditationChangeRequest
         ChargePence = null;
         foreach (var item in Items)
             item.ChargePence = null;
+        if (TonnageBandUpgrade is { } upgrade)
+            upgrade.AdminFeePence = null;
     }
 
     /// <summary>
@@ -298,8 +312,21 @@ public class TonnageBandUpgradeItem : ChangeRequestItem
     public TonnageBandUpgradeItem()
         : base(AccreditationChangeRequest.UpgradeTonnageBandChangeType) { }
 
+    /// <summary>
+    /// RA-497: the accreditation's band when the upgrade was asked for, and again at submit, which the charge and
+    /// Case Management's <c>tonnageBand.fromBand</c> are worked out from. Null only on an item stored before RA-497.
+    /// </summary>
+    [BsonRepresentation(BsonType.String)]
+    public PlannedTonnageBand? FromBand { get; set; }
+
     [BsonRepresentation(BsonType.String)]
     public required PlannedTonnageBand RequestedBand { get; set; }
+
+    /// <summary>
+    /// RA-497: the admin fee within <see cref="ChangeRequestItem.ChargePence"/>, snapshotted with it at submit so the
+    /// charge's parts still add up if the fee is changed later. Null while a draft.
+    /// </summary>
+    public int? AdminFeePence { get; set; }
 }
 
 public class ChangeRequestSite : ChangeRequestItem

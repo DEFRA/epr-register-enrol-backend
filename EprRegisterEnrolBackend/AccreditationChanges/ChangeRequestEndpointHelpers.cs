@@ -23,8 +23,18 @@ internal static class ChangeRequestEndpointHelpers
     private const string PaymentReferenceField = nameof(SubmitRequest.PaymentReference);
     private const string PaymentReferenceRequiredMessage = "Payment reference is required.";
 
+    private const string MixedTonnageMessage =
+        "A tonnage band upgrade is submitted on its own, without overseas site changes.";
+
     internal static bool HoldsActiveItemFor(AccreditationChangeRequest request, OverseasSiteModel site) =>
         request.Sites.Exists(item => item.Status.IsActive() && ChangeRequestRules.IsForSite(item, site));
+
+    /// <summary>
+    /// RA-497: the registration's ORS draft, which the ORS steps work on. Its tonnage band upgrade draft is a draft of its
+    /// own (<see cref="TonnageBandUpgradeEndpoints"/>).
+    /// </summary>
+    internal static bool IsOrsDraft(AccreditationChangeRequest request) =>
+        request.Status == ChangeRequestStatus.InProgress && !request.IsTonnageBandUpgrade;
 
     /// <summary>
     /// RA-667 po9.19: whether the draft's new ORSs are asked "add it to an existing accreditation?", as the frontend
@@ -67,7 +77,7 @@ internal static class ChangeRequestEndpointHelpers
         var orsSites = sites.Select(s => s.Site).ToList();
         // RA-659: the registration's one draft is the active request, on the registration view and on the view of the
         // accreditation it holds items for (or of any, while it holds none). The caller lists only such requests.
-        var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
+        var draft = requests.FirstOrDefault(IsOrsDraft);
         return header with
         {
             Sites = sites
@@ -165,11 +175,20 @@ internal static class ChangeRequestEndpointHelpers
     )
     {
         var (draft, applicant, orsSites, registrationId, accreditationQuestionApplies) = submission;
+        // RA-497 AC7: a tonnage band upgrade is a request of its own and never shares one with ORS changes.
+        if (draft.IsTonnageBandUpgrade && draft.Sites.Count > 0)
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]> { ["tonnageBandUpgrade"] = [MixedTonnageMessage] },
+                title: "The change request is incomplete.",
+                statusCode: StatusCodes.Status422UnprocessableEntity
+            );
         // RA-739: the validator is shared with application submit, where the payment reference is optional.
         // Case Management requires it on a charged change request: it is the reference the operator was told to
-        // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none.
+        // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none. RA-497: a tonnage
+        // band upgrade is always charged.
         var chargeableSites = ChangeRequestRules.ChargeableSites(draft);
-        if (chargeableSites > 0 && string.IsNullOrWhiteSpace(body.PaymentReference))
+        var charged = chargeableSites > 0 || draft.IsTonnageBandUpgrade;
+        if (charged && string.IsNullOrWhiteSpace(body.PaymentReference))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]> { [PaymentReferenceField] = [PaymentReferenceRequiredMessage] }
             );
@@ -197,7 +216,7 @@ internal static class ChangeRequestEndpointHelpers
         if (allocated is { } full)
             return full;
 
-        return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, services, submit);
+        return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, charged, services, submit);
     }
 
     // RA-682 AC07: an update's previous details are the ORS's as it stands now, not when the change was started.
@@ -261,7 +280,8 @@ internal static class ChangeRequestEndpointHelpers
                     )
             )
             .ToDictionary(e => e.Key, e => new[] { e.Message });
-        if (draft.Sites.Count == 0)
+        // RA-497: a tonnage band upgrade is a change too, with no sites.
+        if (draft.IsEmpty)
             incomplete["sites"] = ["Add at least one change."];
         // BES evidence is held on the accreditation, so only a draft holding one has any to check.
         if (accreditation is not null)
@@ -276,6 +296,7 @@ internal static class ChangeRequestEndpointHelpers
         IReadOnlyList<OverseasSiteModel> orsSites,
         SubmitRequest body,
         int chargeableSites,
+        bool charged,
         ChangeServices services,
         SubmitServices submit
     )
@@ -287,8 +308,10 @@ internal static class ChangeRequestEndpointHelpers
             Email = body.Email,
         };
         // RA-682 AC05: a request with nothing to pay keeps no payment reference, whatever the form sent.
-        draft.PaymentReference = chargeableSites > 0 ? body.PaymentReference : null;
-        draft.SetCharge(ChangeRequestRules.Charge(chargeableSites));
+        draft.PaymentReference = charged ? body.PaymentReference : null;
+        // RA-497: a tonnage band upgrade's charge is its band fee difference plus the admin fee, from the band it moves
+        // from as Submit has just set it.
+        draft.SetCharge(ChangeRequestRules.Charge(chargeableSites), TonnageChargeAtSubmit(draft));
         draft.Status = ChangeRequestStatus.Submitted;
         draft.SetItemStatuses(ChangeItemStatus.Submitted);
         draft.SubmittedAt = DateTime.UtcNow;
@@ -344,6 +367,12 @@ internal static class ChangeRequestEndpointHelpers
             item.CaseManagementReference = site.CaseReference;
             item.CaseManagementWorkItemId = site.WorkItemId;
         }
+        // RA-497: a tonnage band upgrade is one work item of its own.
+        if (draft.TonnageBandUpgrade is { } upgrade && result.TonnageBandUpgrade is { } sent)
+        {
+            upgrade.CaseManagementReference = sent.CaseReference;
+            upgrade.CaseManagementWorkItemId = sent.WorkItemId;
+        }
         // Not cancellable: Case Management holds the work items now, and a Submitted request can't
         // be sent again, so its references must be saved even if the caller has gone. Nothing else
         // writes a Submitted request, so this only fails if the store does.
@@ -356,17 +385,26 @@ internal static class ChangeRequestEndpointHelpers
         return Results.Ok(ChangeRequestRules.ToView(draft, orsSites));
     }
 
+    private static TonnageUpgradeCharge? TonnageChargeAtSubmit(AccreditationChangeRequest draft) =>
+        draft.TonnageBandUpgrade is { } upgrade
+            ? TonnageUpgradeCharges.Charge(
+                upgrade.FromBand
+                    ?? throw new InvalidOperationException($"Tonnage band upgrade {upgrade.ItemId} has no current band."),
+                upgrade.RequestedBand
+            )
+            : null;
+
     // One submission, so every item shares its fate. A failure that may follow a save holds them; a refusal
     // ManagementBe answered proves it holds nothing; anything else (a defect, nothing configured) sent nothing, so
     // what an earlier attempt left stands.
     private static void MarkWhetherCaseManagementMayHold(AccreditationChangeRequest draft, Exception ex)
     {
-        foreach (var item in draft.Sites)
+        foreach (var item in draft.Items)
         {
             item.CaseManagementMayHold = CaseWorkingSubmissionFailure.MayHold(ex)
                 || (!CaseWorkingSubmissionFailure.ProvesNothingHeld(ex) && draft.IsFixed(item));
         }
-        draft.SentToCaseManagement = draft.Sites.Exists(s => s.CaseManagementMayHold == true);
+        draft.SentToCaseManagement = draft.Items.Any(i => i.CaseManagementMayHold == true);
     }
 
     // Undoes Submit's save after Case Management failed. Not cancellable: the caller may have gone,

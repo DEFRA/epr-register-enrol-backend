@@ -101,9 +101,11 @@ public sealed record CaseWorkingSubmissionResult(string CaseReference, Guid? Wor
 // items, and one entry per submitted site, in the request's site order.
 // RA-767: a request is one submission, so SubmissionReferences holds its one reference. SubmissionReference is
 // the first, or null if there are none.
+// RA-497: a tonnage band upgrade request has no sites; its one work item is TonnageBandUpgrade.
 public sealed record ChangeRequestSubmissionResult(
     IReadOnlyList<SiteWorkItemResult> Sites,
-    IReadOnlyList<string> SubmissionReferences
+    IReadOnlyList<string> SubmissionReferences,
+    WorkItemReferenceResult? TonnageBandUpgrade = null
 )
 {
     public string? SubmissionReference => SubmissionReferences.Count > 0 ? SubmissionReferences[0] : null;
@@ -158,6 +160,9 @@ public sealed record ChangeRequestApplicant(
 
 // WorkItemId is null when ManagementBe's entry carried no usable id; the reference is what counts.
 public sealed record SiteWorkItemResult(int SiteId, string CaseReference, Guid? WorkItemId);
+
+// RA-497: a work item that is no site's, such as a tonnage band upgrade's IYC-TON reference and id.
+public sealed record WorkItemReferenceResult(string CaseReference, Guid? WorkItemId);
 
 // RA-698: what an operator's response to a queried item carries to ManagementBe. Site holds only the ORS values that
 // changed, keyed as the item's editable fields (siteName, addressLine1, ..., rejectedLoadsArrangements); each

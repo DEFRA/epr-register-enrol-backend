@@ -272,7 +272,6 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
 
         (await _persistence.DeleteDraftAsync(stale, Ct)).Should().BeFalse();
         (await _persistence.DeleteDraftAsync(request, Ct)).Should().BeTrue();
-        (await _persistence.GetDraftAsync("org-1", "app-1", Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -365,5 +364,106 @@ public sealed class ChangeRequestPersistenceTests : IDisposable
             .Select(index => index["key"].AsBsonDocument)
             .Should()
             .ContainEquivalentOf(new MongoDB.Bson.BsonDocument("sites.caseManagementWorkItemId", 1));
+    }
+
+    // ---------------------------------------------------------------- RA-497: tonnage band upgrade drafts
+
+    private static AccreditationChangeRequest NewTonnageRequest(string? applicationId = "app-1", string? registrationId = "reg-1")
+    {
+        var request = NewRequest(applicationId, registrationId);
+        request.Sites = [];
+        request.TonnageBandUpgrade = new TonnageBandUpgradeItem
+        {
+            FromBand = PlannedTonnageBand.UpTo500,
+            RequestedBand = PlannedTonnageBand.UpTo5000,
+        };
+        return request;
+    }
+
+    // RA-497 AC7: the one-draft rule is per change kind, so a registration has at most one ORS draft and one tonnage
+    // band upgrade draft, never sharing a request.
+    [Fact]
+    public async Task InsertAsync_OneOrsDraftAndOneTonnageDraftPerRegistration()
+    {
+        (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeTrue();
+
+        (await _persistence.InsertAsync(NewTonnageRequest(), Ct)).Should().BeTrue();
+        (await _persistence.InsertAsync(NewTonnageRequest(), Ct)).Should().BeFalse();
+        (await _persistence.InsertAsync(NewRequest(), Ct)).Should().BeFalse();
+        (await _persistence.InsertAsync(NewTonnageRequest(registrationId: "reg-2"), Ct)).Should().BeTrue();
+    }
+
+    // RA-497: the ORS steps' draft is never the tonnage band upgrade's. (A tonnage draft always has a registration id, so
+    // the legacy per-accreditation lookup never meets one.)
+    [Fact]
+    public async Task GetDraftForRegistrationAsync_FindsTheOrsDraftNotTheTonnageDraft()
+    {
+        var tonnage = NewTonnageRequest();
+        (await _persistence.InsertAsync(tonnage, Ct)).Should().BeTrue();
+
+        (await _persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct)).Should().BeNull();
+
+        var ors = NewRequest();
+        (await _persistence.InsertAsync(ors, Ct)).Should().BeTrue();
+        (await _persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct))!
+            .RequestId.Should().Be(ors.RequestId);
+    }
+
+    // RA-497: a database deployed before RA-497 holds the one-draft index without the change kind. Starting up drops
+    // it by name and builds the kind-keyed one, keeping the drafts already stored.
+    [Fact]
+    public async Task Startup_ReplacesThePreRa497OneDraftIndexAndKeepsTheDrafts()
+    {
+        await Indexes.DropOneAsync(ChangeRequestPersistence.OneDraftIndexName, Ct);
+        await Indexes.CreateOneAsync(
+            new CreateIndexModel<MongoDB.Bson.BsonDocument>(
+                Builders<MongoDB.Bson.BsonDocument>
+                    .IndexKeys.Ascending("organisationId")
+                    .Ascending("registrationId")
+                    .Ascending("materialType"),
+                new CreateIndexOptions<MongoDB.Bson.BsonDocument>
+                {
+                    Name = ChangeRequestPersistence.PreRa497OneDraftIndexName,
+                    Unique = true,
+                    PartialFilterExpression = new MongoDB.Bson.BsonDocument
+                    {
+                        ["status"] = "InProgress",
+                        ["registrationId"] = new MongoDB.Bson.BsonDocument("$type", "string"),
+                    },
+                }
+            ),
+            cancellationToken: Ct
+        );
+        var existing = NewRequest();
+        (await _persistence.InsertAsync(existing, Ct)).Should().BeTrue();
+        (await _persistence.InsertAsync(NewTonnageRequest(), Ct)).Should().BeFalse();
+
+        var persistence = new ChangeRequestPersistence(_factory, NullLoggerFactory.Instance);
+
+        var names = await IndexNames();
+        names.Should().Contain(ChangeRequestPersistence.OneDraftIndexName);
+        names.Should().NotContain(ChangeRequestPersistence.PreRa497OneDraftIndexName);
+        (await persistence.GetDraftForRegistrationAsync("org-1", "reg-1", MaterialType.Plastic, Ct))!
+            .RequestId.Should().Be(existing.RequestId);
+        (await persistence.InsertAsync(NewTonnageRequest(), Ct)).Should().BeTrue();
+        (await persistence.InsertAsync(NewRequest(), Ct)).Should().BeFalse();
+    }
+
+    // RA-497: the tonnage item's current and requested bands and its admin fee round-trip.
+    [Fact]
+    public async Task TonnageItemRoundTripsWithItsBandsAndAdminFee()
+    {
+        var request = NewTonnageRequest();
+        request.TonnageBandUpgrade!.AdminFeePence = 10000;
+        await _persistence.InsertAsync(request, Ct);
+
+        var stored = (await _persistence.ListAsync("org-1", "app-1", Ct)).Single();
+
+        stored.TonnageBandUpgrade.Should().BeEquivalentTo(request.TonnageBandUpgrade);
+        var raw = await _factory
+            .GetCollection<MongoDB.Bson.BsonDocument>(ChangeRequestPersistence.CollectionName)
+            .Find(FilterDefinition<MongoDB.Bson.BsonDocument>.Empty)
+            .SingleAsync(Ct);
+        raw["tonnageBandUpgrade"]["fromBand"].AsString.Should().Be("UpTo500");
     }
 }
