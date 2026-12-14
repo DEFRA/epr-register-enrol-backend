@@ -10,8 +10,10 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 
 /// <summary>
 /// RA-676: grants a withdraw-overseas-site change request item: the approved ORS is withdrawn from the accreditation
-/// as of the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
-/// selected and holds that date as its <c>validTo</c> (its answers stay, so the ORS can be added again; its BES evidence does not, and is asked for again).
+/// after the effective date the caseworker entered, which may be in the past or the future. The legacy site is no longer
+/// selected and holds that date as its <c>validTo</c>, the last day it is accredited (review BE F8: inclusive,
+/// <see cref="ChangeItemValidity"/>). Its answers stay, so the ORS can be added again; its BES evidence does not, and
+/// is asked for again.
 /// RA-667: its interim sites are left alone: the ORS's withdrawn state makes them inactive for the accreditation, and
 /// only an operator's Remove sets an interim site's <c>RemovedAt</c>, so an ORS added again has them back as they were.
 /// In the domain model the Accreditation is written in a new version without the ORS's entry. The ORS itself stays on

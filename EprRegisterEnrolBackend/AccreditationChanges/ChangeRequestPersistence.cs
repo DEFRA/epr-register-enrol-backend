@@ -183,9 +183,8 @@ public class ChangeRequestPersistence
         await Collection
             .Find(
                 ForRegistration(organisationId, registrationId, materialType)
-                    & Filter.Eq(r => r.Status, ChangeRequestStatus.InProgress)
                     // RA-497: the ORS draft; a tonnage band upgrade's is found among the registration's requests.
-                    & Filter.Eq(r => r.TonnageBandUpgrade, null)
+                    & Filter.Where(AccreditationChangeRequest.OrsDraft)
             )
             .FirstOrDefaultAsync(ct);
 

@@ -218,9 +218,22 @@ internal sealed class DevExporterOrg
         // Nothing raised: for general exploratory testing, across all four regulators.
         new(Scenario(50045, "Explore Test M England Ltd"), Accredited: 5, Registered: 5),
         new(Scenario(50046, "Explore Test N England Ltd"), Accredited: 5, Registered: 5),
-        new(Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA"), Accredited: 5, Registered: 5),
+        // RA-497 (review BE F11): 50047 on the lowest tonnage band, to upgrade, and 50048 on the top band, which has
+        // none to offer. No e2e spec uses either.
         new(
-            Scenario(50048, "Explore Test P Scotland Ltd", Nation.Scotland, "Glasgow", "G1 1AA"),
+            Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA", PlannedTonnageBand.UpTo500),
+            Accredited: 5,
+            Registered: 5
+        ),
+        new(
+            Scenario(
+                50048,
+                "Explore Test P Scotland Ltd",
+                Nation.Scotland,
+                "Glasgow",
+                "G1 1AA",
+                PlannedTonnageBand.Over10000
+            ),
             Accredited: 5,
             Registered: 5
         ),
@@ -242,11 +255,13 @@ internal sealed class DevExporterOrg
         string name,
         Nation nation = Nation.England,
         string town = "Reading",
-        string postcode = "RG1 1AA"
+        string postcode = "RG1 1AA",
+        PlannedTonnageBand? tonnageBand = null
     ) =>
         new()
         {
             OrgId = orgId,
+            TonnageBand = tonnageBand,
             Nation = nation,
             Name = name,
             TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
@@ -392,6 +407,12 @@ internal sealed class DevExporterOrg
     /// </summary>
     internal IReadOnlyList<DevExporterApplication> Applications { get; init; } =
         [new(0, ApplicationStatus.Approved)];
+
+    /// <summary>
+    /// RA-497: the planned tonnage band of its exporter accreditations, so a fresh stack can upgrade one with no Mongo
+    /// edit. None by default, as an accreditation approved before the band was asked for.
+    /// </summary>
+    internal PlannedTonnageBand? TonnageBand { get; init; }
 
     /// <summary>The org's reprocessor registration, if it has one besides its exporter registration.</summary>
     internal DevReprocessorRegistration? Reprocessor { get; init; }

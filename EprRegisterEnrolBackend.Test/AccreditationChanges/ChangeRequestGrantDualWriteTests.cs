@@ -1095,6 +1095,24 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // Review BE F8: valid-to is inclusive. A withdrawn ORS is still accredited on the date the caseworker entered,
+    // the whole day, and not on the day after.
+    [Fact]
+    public async Task ApprovedWithdrawal_TheOrsIsValidOnItsValidToDayAndNotTheDayAfter()
+    {
+        await SubmittedWithdrawalAsync();
+
+        var response = await PushAsync("approved", DecidedAt);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await ItemAsync();
+        var validTo = DateOnly.FromDateTime(AccreditedFrom);
+        Assert.True(ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, validTo.AddDays(-1)));
+        Assert.True(ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, validTo));
+        Assert.False(ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, validTo.AddDays(1)));
+        Assert.Equal(AccreditedFrom.AddDays(1), ChangeItemValidity.EndsAt(item.ValidTo!.Value));
+    }
+
     // The effective date may be in the future: the grant still applies at the push and only stores the date.
     [Fact]
     public async Task ApprovedWithdrawal_FutureEffectiveDate_AppliesAtThePushAndStoresTheDate()

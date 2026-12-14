@@ -18,7 +18,8 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 internal static class ChangeRequestTonnageGrant
 {
     /// <summary>
-    /// The date a granted band holds to: the accreditation's end, 31 December of its year, as a date (from 00:00 UTC).
+    /// The date a granted band holds to: the accreditation's end, 31 December of its year, as a date (00:00 UTC). It is
+    /// inclusive (review BE F8, <see cref="ChangeItemValidity"/>): the band holds for the whole of 31 December.
     /// </summary>
     public static DateTime AccreditationEnd(int year) => new(year, 12, 31, 0, 0, 0, DateTimeKind.Utc);
 

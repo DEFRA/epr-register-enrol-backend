@@ -576,7 +576,7 @@ public sealed record ChangeRequestSiteView(
     bool Selected = false,
     // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
     bool AccreditationAnswered = false,
-    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    // RA-812: the date a granted withdrawal is valid to, that day included (review BE F8). Null on any other item.
     DateTime? ValidTo = null,
     // RA-875: the item's own charge (ChangeRequestRules.ChargeOf): as submitted, or today's while a draft. 0 when it
     // isn't charged.
@@ -645,7 +645,8 @@ public sealed record TonnageBandUpgradeView(
     string? CaseManagementReference,
     PlannedTonnageBand? FromBand = null,
     TonnageUpgradeCharge? Charge = null,
-    // RA-497 T6: once granted, the accreditation's end date, which the new band holds to (ValidFrom to ValidTo).
+    // RA-497 T6: once granted, the accreditation's end date, which the new band holds to (ValidFrom to ValidTo, both
+    // days included: review BE F8).
     DateTime? ValidTo = null
 )
 {

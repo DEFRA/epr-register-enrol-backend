@@ -1090,6 +1090,17 @@ public sealed class PaymentEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_is_404_for_an_unknown_request_of_a_reprocessor()
+    {
+        Client(exporter: false);
+
+        (await _client!.PostAsync($"{Base}/requests/unknown/payments", null, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Status_of_an_unpaid_tonnage_upgrade_is_outstanding_with_its_one_item()
     {
         Client(exporter: false);

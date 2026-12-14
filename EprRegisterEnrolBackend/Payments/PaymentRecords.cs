@@ -1,4 +1,5 @@
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 
 namespace EprRegisterEnrolBackend.Payments;
 
@@ -23,7 +24,7 @@ internal static class PaymentRecords
 
     /// <summary>RA-497: the ApplicationType a request's payment is for: a tonnage band upgrade's, or an ORS change's.</summary>
     internal static string PurposeOf(AccreditationChangeRequest request) =>
-        request.TonnageBandUpgrade is null ? "OrsChange" : "TonnageChange";
+        request.TonnageBandUpgrade is null ? nameof(ApplicationType.OrsChange) : nameof(ApplicationType.TonnageChange);
 
     /// <summary>One charged item of the request, as an application the payment covers.</summary>
     internal static PaymentApplication ApplicationFor(AccreditationChangeRequest request, ChangeRequestItem item) =>

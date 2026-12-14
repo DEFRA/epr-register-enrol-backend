@@ -1935,7 +1935,7 @@ components:
         validTo:
           type: string
           format: date-time
-          description: End of the version's period, exclusive, to the millisecond as stored. `9999-12-31T23:59:59.999Z` while current.
+          description: End of the version's period, exclusive, to the millisecond as stored. `9999-12-31T23:59:59.999Z` while current. This is the record's system time; an in-year change's `validTo` date (on the change request view) is a different thing, and inclusive.
         isCurrent: { type: boolean }
         status:
           type: string

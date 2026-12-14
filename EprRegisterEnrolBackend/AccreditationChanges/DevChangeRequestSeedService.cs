@@ -47,7 +47,8 @@ public class DevChangeRequestSeedService(
         ChangeItemStatus Status,
         (int Month, int Day)? ValidFrom,
         (int Month, int Day)? WithdrawnAt,
-        (int Month, int Day)? ValidTo = null
+        (int Month, int Day)? ValidTo = null,
+        PlannedTonnageBand? FromBand = null
     );
 
     private sealed record RequestSeed(string ChangeType, int Month, int Day, ItemSeed[] Items);
@@ -60,11 +61,13 @@ public class DevChangeRequestSeedService(
         (int, int)? validTo = null
     ) => new(orsId, null, status, validFrom, withdrawnAt, validTo);
 
+    // RA-497: an upgrade names the band it moves from, as Submit stores it.
     private static ItemSeed Band(
-        PlannedTonnageBand band,
+        PlannedTonnageBand from,
+        PlannedTonnageBand to,
         ChangeItemStatus status,
         (int, int)? validFrom = null
-    ) => new(null, band, status, validFrom, null);
+    ) => new(null, to, status, validFrom, null, FromBand: from);
 
     // Oldest first. ValidFrom is when a granted change took effect; a withdrawn update was granted first, but
     // Dragon's withdrawn New ORS accreditation never was (RA-697: its site is registered only).
@@ -72,22 +75,22 @@ public class DevChangeRequestSeedService(
     [
         new(Update, 2, 3, [Ors("001", ChangeItemStatus.Approved, (3, 2)), Ors("002", ChangeItemStatus.Approved, (3, 2))]),
         new(Add, 2, 20, [Ors("004", ChangeItemStatus.Rejected)]),
-        new(Tonnage, 3, 10, [Band(PlannedTonnageBand.UpTo5000, ChangeItemStatus.Approved, (4, 1))]),
+        new(Tonnage, 3, 10, [Band(PlannedTonnageBand.UpTo500, PlannedTonnageBand.UpTo5000, ChangeItemStatus.Approved, (4, 1))]),
         new(Add, 4, 6, [Ors("004", ChangeItemStatus.Withdrawn, withdrawnAt: (6, 15))]),
         new(Update, 5, 12, [Ors("003", ChangeItemStatus.Rejected)]),
         new(Update, 6, 2, [Ors("001", ChangeItemStatus.Withdrawn, (6, 22), (7, 10))]),
-        new(Tonnage, 6, 25, [Band(PlannedTonnageBand.Over10000, ChangeItemStatus.Rejected)]),
+        new(Tonnage, 6, 25, [Band(PlannedTonnageBand.UpTo10000, PlannedTonnageBand.Over10000, ChangeItemStatus.Rejected)]),
         new(Update, 7, 14, [Ors("001", ChangeItemStatus.Queried), Ors("002", ChangeItemStatus.Submitted)]),
         new(Update, 8, 20, [Ors("003", ChangeItemStatus.Updated)]),
-        new(Tonnage, 9, 8, [Band(PlannedTonnageBand.UpTo10000, ChangeItemStatus.DulyMade)]),
+        new(Tonnage, 9, 8, [Band(PlannedTonnageBand.UpTo5000, PlannedTonnageBand.UpTo10000, ChangeItemStatus.DulyMade)]),
         new(Add, 10, 1, [Ors("004", ChangeItemStatus.InProgress)]),
     ];
 
     private static readonly RequestSeed[] ReprocessorRequests =
     [
-        new(Tonnage, 3, 3, [Band(PlannedTonnageBand.UpTo5000, ChangeItemStatus.Approved, (4, 1))]),
-        new(Tonnage, 5, 19, [Band(PlannedTonnageBand.Over10000, ChangeItemStatus.Rejected)]),
-        new(Tonnage, 8, 4, [Band(PlannedTonnageBand.UpTo10000, ChangeItemStatus.Submitted)]),
+        new(Tonnage, 3, 3, [Band(PlannedTonnageBand.UpTo500, PlannedTonnageBand.UpTo5000, ChangeItemStatus.Approved, (4, 1))]),
+        new(Tonnage, 5, 19, [Band(PlannedTonnageBand.UpTo10000, PlannedTonnageBand.Over10000, ChangeItemStatus.Rejected)]),
+        new(Tonnage, 8, 4, [Band(PlannedTonnageBand.UpTo5000, PlannedTonnageBand.UpTo10000, ChangeItemStatus.Submitted)]),
     ];
 
     // RA-697 task 014: org 50018's exporter registration also has a registration-only request (no accreditation):
@@ -252,8 +255,7 @@ public class DevChangeRequestSeedService(
             return new TonnageBandUpgradeItem
             {
                 ItemId = itemId,
-                // RA-497: as Submit stores it, from the band below the one requested.
-                FromBand = band - 1,
+                FromBand = item.FromBand,
                 RequestedBand = band,
                 Status = item.Status,
                 ValidFrom = validFrom,

@@ -518,7 +518,7 @@ internal static class ChangeRequestGrant
 /// <summary>
 /// RA-782: what Case Management decided for an item: the date the granted change takes effect, and the push's
 /// <c>occurredAt</c>, which stamps what the grant writes. RA-812: an add or an update is valid from the effective
-/// date; a withdrawal is valid to it.
+/// date; a withdrawal is valid to it, that day included (review BE F8).
 /// </summary>
 internal sealed record ChangeRequestDecision(DateTime EffectiveDate, DateTime DecidedAt);
 

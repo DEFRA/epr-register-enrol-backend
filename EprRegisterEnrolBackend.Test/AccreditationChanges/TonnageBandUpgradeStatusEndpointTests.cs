@@ -124,6 +124,26 @@ public sealed class TonnageBandUpgradeStatusEndpointTests : IDisposable
         Item().CaseManagementStatusUpdatedAt.Should().Be(occurredAt);
     }
 
+    // Review BE F8: valid-to is inclusive. The new band holds on every day from the approval date to 31 December,
+    // that day included, and not on 1 January.
+    [Fact]
+    public async Task Approved_TheNewBandIsValidOnItsValidToDayAndNotTheDayAfter()
+    {
+        SeedSubmitted(ChangeItemStatus.DulyMade);
+
+        (await Push("approved", Watermark.AddDays(8), ApprovalDate)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var item = Item();
+        ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, new DateOnly(2026, 6, 9)).Should().BeFalse();
+        ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, new DateOnly(2026, 6, 10)).Should().BeTrue();
+        ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, new DateOnly(2026, 12, 31)).Should().BeTrue();
+        ChangeItemValidity.IsValidOn(item.ValidFrom, item.ValidTo, new DateOnly(2027, 1, 1)).Should().BeFalse();
+        ChangeItemValidity
+            .EndsAt(item.ValidTo!.Value)
+            .Should()
+            .Be(new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+    }
+
     // An older Case Management sends no effectiveDate: the upgrade, like an ORS update, takes effect from the UK date
     // of occurredAt, when it confirmed the contact.
     [Fact]

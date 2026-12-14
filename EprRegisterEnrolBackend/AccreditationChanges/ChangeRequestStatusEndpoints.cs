@@ -18,8 +18,9 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// its approval date, which Case Management sends as <c>effectiveDate</c> (the UK date the update was determined). A
 /// push without one, from a Case Management that predates it, falls back to the UK date of <c>occurredAt</c>.
 /// RA-676: <c>approved</c> for a withdraw-ORS item must carry the <c>effectiveDate</c> the caseworker entered, which the
-/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held from 00:00 UTC as entered,
-/// as an update's date is (RA-767, RA-782): the ORS is valid up to the start of that day.
+/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held as a date (00:00 UTC) as
+/// entered. Review BE F8: valid-to is inclusive (<see cref="ChangeItemValidity"/>): the ORS is still accredited on
+/// that day and not on the day after.
 /// RA-497 T6: a tonnage band upgrade's item is pushed to as a site's is; <c>approved</c> moves the accreditation to the
 /// requested band (<see cref="ChangeRequestTonnageGrant"/>) from the approval date, falling back as an update does.
 /// </summary>
@@ -316,7 +317,8 @@ public static class ChangeRequestStatusEndpoints
                 return refused;
             }
             // RA-812: a withdrawn ORS is valid to the date the caseworker entered; anything else is valid from it.
-            // RA-497 T6: a new tonnage band holds until the accreditation ends.
+            // RA-497 T6: a new tonnage band holds until the accreditation ends. Both valid-to dates are inclusive
+            // (review BE F8, ChangeItemValidity).
             if (item is ChangeRequestSite { IsWithdrawal: true } withdrawal)
                 withdrawal.ValidTo = decision.EffectiveDate;
             else

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using MongoDB.Bson;
@@ -108,6 +109,20 @@ public class AccreditationChangeRequest
     [BsonIgnore]
     [JsonIgnore]
     public bool IsTonnageBandUpgrade => TonnageBandUpgrade is not null;
+
+    /// <summary>
+    /// RA-497: the registration's ORS draft, which the ORS steps work on: InProgress and not a tonnage band upgrade.
+    /// The one definition, both as the store's filter and in memory (<see cref="IsOrsDraft"/>).
+    /// </summary>
+    internal static readonly Expression<Func<AccreditationChangeRequest, bool>> OrsDraft = r =>
+        r.Status == ChangeRequestStatus.InProgress && r.TonnageBandUpgrade == null;
+
+    private static readonly Func<AccreditationChangeRequest, bool> OrsDraftCheck = OrsDraft.Compile();
+
+    /// <summary>RA-497: whether this is the registration's ORS draft (<see cref="OrsDraft"/>).</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsOrsDraft => OrsDraftCheck(this);
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
@@ -329,8 +344,9 @@ public class TonnageBandUpgradeItem : ChangeRequestItem
     public int? AdminFeePence { get; set; }
 
     /// <summary>
-    /// RA-497 T6 (RA-838 AC04): once granted, the accreditation's end date, 31 December of its year, as a date (from
-    /// 00:00 UTC): the new band holds from <see cref="ChangeRequestItem.ValidFrom"/> to the end of the accreditation.
+    /// RA-497 T6 (RA-838 AC04): once granted, the accreditation's end date, 31 December of its year, as a date (00:00
+    /// UTC): the new band holds from <see cref="ChangeRequestItem.ValidFrom"/> to the end of the accreditation, both days
+    /// included (review BE F8, <see cref="ChangeItemValidity"/>).
     /// Null until granted.
     /// </summary>
     public DateTime? ValidTo { get; set; }
@@ -414,8 +430,8 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>
     /// RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to. Null on
-    /// any other item. It is the caseworker's date as entered, from 00:00 UTC, as an ORS update's interim sites are
-    /// withdrawn from its approval date (RA-767, RA-782): the ORS is not accredited on that day itself.
+    /// any other item. It is the caseworker's date as entered, as a date (00:00 UTC). Review BE F8: it is inclusive
+    /// (<see cref="ChangeItemValidity"/>): the ORS is still accredited on that day and not on the day after.
     /// </summary>
     public DateTime? ValidTo { get; set; }
 

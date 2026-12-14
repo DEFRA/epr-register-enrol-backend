@@ -200,6 +200,41 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         registration!.Status.Should().Be(RegistrationStatus.Approved);
     }
 
+    // RA-497 (review BE F11): a fresh stack can start a tonnage band upgrade with no Mongo edit: org 50047's
+    // Approved current-year accreditation is on the lowest band and org 50048's on the top band. No e2e spec uses
+    // either org; every other org's accreditation still has no band.
+    [Theory]
+    [InlineData("50047", PlannedTonnageBand.UpTo500)]
+    [InlineData("50048", PlannedTonnageBand.Over10000)]
+    public async Task SeedAsync_GivesTheTonnageUpgradeOrgsApprovedAccreditationItsBand(
+        string organisationId,
+        PlannedTonnageBand band
+    )
+    {
+        var seeded = await SeedOnce(organisationId: organisationId);
+
+        seeded.Year.Should().Be(2026);
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.Prns.PlannedTonnageBand.Should().Be(band);
+        // The domain model's Accreditation takes it from here when the application is migrated.
+        TonnageBandConversion.FromLegacy(seeded.Prns.PlannedTonnageBand).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task SeedAsync_GivesNoOtherOrgsAccreditationATonnageBand()
+    {
+        var persistence = new FakeAccreditationApplicationPersistence();
+        await CreateSut(persistence).SeedAsync(Ct);
+
+        var banded = new List<string>();
+        foreach (var org in DevExporterOrg.All)
+            foreach (var application in await ExporterApplications(persistence, org.OrganisationId))
+                if (application.Prns.PlannedTonnageBand is not null)
+                    banded.Add(org.OrganisationId);
+
+        banded.Should().BeEquivalentTo(["50047", "50048"]);
+    }
+
     // RA-812: org 50050, whose ORS 001 is seeded as its granted withdrawal left it and whose ORS 002's withdrawal
     // was refused.
     [Fact]

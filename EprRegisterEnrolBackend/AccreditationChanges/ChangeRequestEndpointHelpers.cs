@@ -30,11 +30,10 @@ internal static class ChangeRequestEndpointHelpers
         request.Sites.Exists(item => item.Status.IsActive() && ChangeRequestRules.IsForSite(item, site));
 
     /// <summary>
-    /// RA-497: the registration's ORS draft, which the ORS steps work on. Its tonnage band upgrade draft is a draft of its
-    /// own (<see cref="TonnageBandUpgradeEndpoints"/>).
+    /// RA-497: the registration's ORS draft (<see cref="AccreditationChangeRequest.OrsDraft"/>). Its tonnage band
+    /// upgrade draft is a draft of its own (<see cref="TonnageBandUpgradeEndpoints"/>).
     /// </summary>
-    internal static bool IsOrsDraft(AccreditationChangeRequest request) =>
-        request.Status == ChangeRequestStatus.InProgress && !request.IsTonnageBandUpgrade;
+    internal static bool IsOrsDraft(AccreditationChangeRequest request) => request.IsOrsDraft;
 
     /// <summary>
     /// RA-667 po9.19: whether the draft's new ORSs are asked "add it to an existing accreditation?", as the frontend

@@ -90,9 +90,11 @@ public static class PaymentEndpoints
         var request = (await changes.Requests.ListAsync(organisationId, applicationId, ct)).FirstOrDefault(r =>
             r.RequestId == requestId
         );
+        if (request is null)
+            return Results.NotFound();
         if (!PaidForBy(accreditation!, request))
             return ExporterOnly;
-        if (request is null || request.Status != ChangeRequestStatus.Submitted)
+        if (request.Status != ChangeRequestStatus.Submitted)
             return Results.NotFound();
 
         var charged = PaymentRules.ChargedItems(request);

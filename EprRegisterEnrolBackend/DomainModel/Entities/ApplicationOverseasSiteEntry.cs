@@ -12,7 +12,10 @@ public class ApplicationOverseasSiteEntry
     public ObjectId? OverseasSiteId { get; set; }
     public bool Selected { get; set; } = true;
 
-    /// <summary>RA-676: when the ORS was withdrawn from the accreditation (the legacy site's <c>validTo</c>), else null.</summary>
+    /// <summary>
+    /// RA-676: when the ORS was withdrawn from the accreditation (the legacy site's <c>validTo</c>), else null: the last
+    /// day it is accredited, inclusive (review BE F8).
+    /// </summary>
     public string? ValidTo { get; set; }
 
     /// <summary>
