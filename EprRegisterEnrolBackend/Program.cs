@@ -475,13 +475,13 @@ static WebApplication SetupApplication(WebApplication app)
             service
         );
     // RA-891: card payments are turned on one agency at a time. A Warning, so it shows where the default level is
-    // Warning, as in prod.
+    // Warning, as in prod. Worded apart from the missing-key line, which the Card payment key missing alert matches.
     if (startupLogger.IsEnabled(LogLevel.Warning))
         foreach (
             var service in PaymentRules.CardRegulatorCodes.Where(s => !govPayCfg.CardPaymentsEnabled.GetValueOrDefault(s))
         )
             startupLogger.LogWarning(
-                "{Setting} is off — {Service} card payments are not offered.",
+                "{Setting} is false — {Service} card payments are turned off.",
                 $"GovPay__CardPaymentsEnabled__{service}",
                 service
             );
