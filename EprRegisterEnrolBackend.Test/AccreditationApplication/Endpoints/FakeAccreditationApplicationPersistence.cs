@@ -261,6 +261,27 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
         );
     }
 
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> FetchGrantedAccreditationsAsync(
+        GrantedAccreditationFilter filter,
+        int firstYear,
+        ObjectId? after,
+        int limit,
+        TimeSpan? maxTime = null
+    )
+    {
+        var (all, _) = await SearchGrantedAccreditationsAsync(
+            filter,
+            firstYear,
+            0,
+            int.MaxValue,
+            maxTime
+        );
+        return all.Where(a => after is null || a.Id!.Value.CompareTo(after.Value) > 0)
+            .OrderBy(a => a.Id)
+            .Take(limit)
+            .ToList();
+    }
+
     public Task<UnservableApprovedCounts> CountUnservableApprovedAsync(
         int firstYear,
         CancellationToken cancellationToken = default

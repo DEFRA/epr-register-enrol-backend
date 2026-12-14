@@ -148,7 +148,9 @@ public sealed partial class ModelBackedApplicationPersistenceTests
     public async Task SearchGrantedAccreditations_ByStatus_FindsTheSamePageAndTotal(string status)
     {
         await ApiDataAsync();
-        var filter = new GrantedAccreditationFilter(Status: status);
+        var filter = new GrantedAccreditationFilter(
+            Statuses: status is null ? null : [status]
+        );
 
         var (legacyItems, legacyTotal) = await _legacy.SearchGrantedAccreditationsAsync(
             filter,
@@ -166,6 +168,40 @@ public sealed partial class ModelBackedApplicationPersistenceTests
         Assert.Equal(status == "approved", legacyTotal > 0);
         Assert.Equal(legacyTotal, modelTotal);
         Assert.Equal(Ids(legacyItems), Ids(modelItems));
+    }
+
+    // RA-778: the fetch returns the same records in the same order from either source, batch by batch.
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(2027, null, null)]
+    [InlineData(null, 500027, null)]
+    [InlineData(null, null, "approved")]
+    [InlineData(null, null, "suspended")]
+    public async Task FetchGrantedAccreditations_FindsTheSameBatches(
+        int? year,
+        int? organisationNumber,
+        string? status
+    )
+    {
+        await ApiDataAsync();
+        var filter = new GrantedAccreditationFilter(year, organisationNumber, Statuses: status is null ? null : [status]);
+        ObjectId? after = null;
+
+        for (var batch = 0; batch < 5; batch++)
+        {
+            var legacy = await _legacy.FetchGrantedAccreditationsAsync(filter, FirstYear, after, 1);
+            var model = await _model.FetchGrantedAccreditationsAsync(filter, FirstYear, after, 1);
+
+            Assert.Equal(Ids(legacy), Ids(model));
+            if (legacy.Count == 0)
+            {
+                return;
+            }
+
+            after = legacy[^1].Id;
+        }
+
+        Assert.Fail("The walk did not end.");
     }
 
     [Theory]
