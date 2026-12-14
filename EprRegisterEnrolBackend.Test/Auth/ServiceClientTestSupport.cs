@@ -20,12 +20,14 @@ internal static class ServiceClientSigner
         string secret,
         string? timestamp = null,
         string? nonce = null,
-        string? signatureOverride = null
+        string? signatureOverride = null,
+        string? userId = null,
+        string? userName = null
     )
     {
         timestamp ??= Timestamp();
         nonce ??= NewNonce();
-        return new Dictionary<string, string>
+        var headers = new Dictionary<string, string>
         {
             ["x-cdp-client-id"] = clientId,
             ["x-cdp-auth-timestamp"] = timestamp,
@@ -35,12 +37,18 @@ internal static class ServiceClientSigner
                 ?? CaseManagementAuthenticationHandler.ComputeSignature(
                     secret,
                     clientId,
-                    null,
-                    null,
+                    userId,
+                    userName,
                     timestamp,
                     nonce
                 ),
         };
+        // RA-867: a request made for a user (the ORS ID alignment) signs and sends the user too.
+        if (userId is not null)
+            headers["x-cdp-user-id"] = userId;
+        if (userName is not null)
+            headers["x-cdp-user-name"] = userName;
+        return headers;
     }
 
     public static HttpRequestMessage Request(
@@ -50,12 +58,14 @@ internal static class ServiceClientSigner
         string secret,
         string? timestamp = null,
         string? nonce = null,
-        string? signatureOverride = null
+        string? signatureOverride = null,
+        string? userId = null,
+        string? userName = null
     )
     {
         var request = new HttpRequestMessage(method, url);
         foreach (
-            var (name, value) in Headers(clientId, secret, timestamp, nonce, signatureOverride)
+            var (name, value) in Headers(clientId, secret, timestamp, nonce, signatureOverride, userId, userName)
         )
         {
             request.Headers.TryAddWithoutValidation(name, value);

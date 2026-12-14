@@ -128,6 +128,9 @@ internal static class ChangeRequestUpdateGrant
         );
         if (application is null)
             return Results.Conflict(NotAccreditedMessage);
+        // RA-856: an answer to a query on the update is granted over what the update proposed, an existing interim
+        // site's included.
+        QueriedItemRules.FoldUpdateAnswers(item, AccreditedSite(application, item));
         if (RefuseGrant(application, item) is { } refused)
             return refused;
 
@@ -449,9 +452,12 @@ internal static class ChangeRequestUpdateGrant
         );
     }
 
-    // An interim site keeps its own country and recycling operations (RA-682): only what the operator may change.
+    // RA-682: the update's own change to an interim site keeps its country and recycling operations (SetInterimChange),
+    // so copying them is a no-op there; RA-856 AC02B: the operator's response may change them, and then they are copied.
     private static void CopyDetails(InterimSiteModel interim, InterimSiteDetails proposed)
     {
+        interim.Country = proposed.Country;
+        interim.OperationCodes = [.. proposed.OperationCodes];
         interim.SiteName = proposed.SiteName;
         interim.AddressLine1 = proposed.AddressLine1;
         interim.AddressLine2 = proposed.AddressLine2;

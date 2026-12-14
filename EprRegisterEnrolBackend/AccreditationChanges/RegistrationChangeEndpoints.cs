@@ -416,7 +416,8 @@ public static class RegistrationChangeEndpoints
         RegistrationRouteKeys route,
         Guid itemId,
         RegistrationServices registrations,
-        ChangeServices services
+        ChangeServices services,
+        bool includeRegisteredUpdate = false
     )
     {
         var (error, held) = await LoadRegistrationAsync(
@@ -434,7 +435,10 @@ public static class RegistrationChangeEndpoints
             held!.Registration.Material,
             services.CancellationToken
         );
-        var request = requests.Find(r => r.Sites.Exists(s => s.ItemId == itemId && s.IsNewSite));
+        // RA-856: a registered ORS's update is answered on the registration's routes too (it is on no accreditation).
+        var request = requests.Find(r =>
+            r.Sites.Exists(s => s.ItemId == itemId && (s.IsNewSite || (includeRegisteredUpdate && s.IsRegisteredUpdate)))
+        );
         if (request is null)
             return (Results.NotFound(), null, null);
         var (readError, loaded) = await ReadDraftAsync(route.OrganisationId, held, request, registrations, services);

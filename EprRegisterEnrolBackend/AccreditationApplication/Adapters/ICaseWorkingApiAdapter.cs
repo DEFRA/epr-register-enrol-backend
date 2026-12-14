@@ -1,6 +1,7 @@
 using System.Globalization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
@@ -63,6 +64,17 @@ public interface ICaseWorkingApiAdapter
     Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
         Guid workItemId,
         CardPaymentNotice payment,
+        CancellationToken cancellationToken = default
+    );
+
+    // RA-867: asks ManagementBe to correct the ORS IDs its work items hold, as the last step of an ORS ID alignment,
+    // while the alignment's transaction is still open. Never throws: an unreachable or misconfigured ManagementBe is
+    // NotApplied, so the alignment rolls back. On a refusal, UpdatedWorkItemIds names any work items ManagementBe
+    // changed anyway (only a race there does that), so they can be put back.
+    Task<CaseManagementOrsIdResult> CorrectOrsIdsAsync(
+        CaseManagementOrsIdCorrection correction,
+        string userId,
+        string? userName,
         CancellationToken cancellationToken = default
     );
 
@@ -174,8 +186,19 @@ public sealed record ChangeRequestQueryResponse(
     IReadOnlyDictionary<string, string?> Site,
     IReadOnlyList<InterimSiteResponse> InterimSites,
     IReadOnlyList<BesEvidenceFileModel> NewBesFiles,
-    IReadOnlyList<string>? RemovedBesFileIds = null
+    IReadOnlyList<string>? RemovedBesFileIds = null,
+    IReadOnlyList<AddedInterimSiteResponse>? AddedInterimSites = null,
+    IReadOnlyList<RemovedInterimSiteResponse>? RemovedInterimSites = null
 );
+
+// RA-856 AC02B: an interim site the operator added in the response, by the id of the add change it becomes (it has no
+// siteId or siteNumber until granted), with its full details. The lists are the response so far, not a delta: ManagementBe
+// replaces what an earlier send of this round put on the item.
+public sealed record AddedInterimSiteResponse(Guid ChangeId, EprRegisterEnrolBackend.AccreditationChanges.InterimSiteDetails Details);
+
+// RA-856 AC02B: an interim site the operator removed in the response: an existing one (by its siteId and siteNumber), or
+// one the item was submitted with (by the changeId of its add).
+public sealed record RemovedInterimSiteResponse(int? SiteId, string? SiteNumber, Guid? ChangeId = null);
 
 // RA-667: an interim site the item adds has no siteId or siteNumber until it is granted, so it carries the ChangeId of
 // its add change (the item's interimSiteChanges entry case management holds) instead.

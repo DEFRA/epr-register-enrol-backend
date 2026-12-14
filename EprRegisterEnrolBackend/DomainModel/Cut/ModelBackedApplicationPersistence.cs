@@ -533,10 +533,47 @@ public sealed class ModelBackedApplicationPersistence(
         TimeSpan? maxTime = null
     )
     {
+        var granted = await GrantedAccreditationsAsync(filter, firstYear, maxTime);
+
+        var total = (long)granted.Count;
+        var items = granted
+            .OrderBy(a => a.AccreditationReference, StringComparer.Ordinal)
+            .ThenBy(a => a.Id)
+            .Skip(skip)
+            .Take(limit)
+            .ToList();
+
+        return (items, total);
+    }
+
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> FetchGrantedAccreditationsAsync(
+        GrantedAccreditationFilter filter,
+        int firstYear,
+        ObjectId? after,
+        int limit,
+        TimeSpan? maxTime = null
+    )
+    {
+        var granted = await GrantedAccreditationsAsync(filter, firstYear, maxTime);
+
+        return granted
+            .Where(a => after is null || a.Id!.Value.CompareTo(after.Value) > 0)
+            .OrderBy(a => a.Id)
+            .Take(limit)
+            .ToList();
+    }
+
+    // What search and fetch serve, before either orders and pages it.
+    private async Task<List<AccreditationApplicationModel>> GrantedAccreditationsAsync(
+        GrantedAccreditationFilter filter,
+        int firstYear,
+        TimeSpan? maxTime
+    )
+    {
         // RA-702, as legacy: every accreditation served is approved, so a search for any other status finds none.
-        if (filter.Status is not null && filter.Status != ApprovedStatusName)
+        if (filter.Statuses is not null && !filter.Statuses.Contains(ApprovedStatusName))
         {
-            return ([], 0);
+            return [];
         }
 
         var envelope = Builders<ApplicationEntity>.Filter.Eq(
@@ -551,7 +588,7 @@ public sealed class ModelBackedApplicationPersistence(
             );
             if (ofOrganisation is null)
             {
-                return ([], 0);
+                return [];
             }
             envelope &= ofOrganisation;
         }
@@ -563,7 +600,7 @@ public sealed class ModelBackedApplicationPersistence(
             maxTime
         );
 
-        var granted = results
+        return results
             .Where(a =>
                 a.OrgId != null
                 && a.Year >= firstYear
@@ -578,16 +615,6 @@ public sealed class ModelBackedApplicationPersistence(
                 )
             )
             .ToList();
-
-        var total = (long)granted.Count;
-        var items = granted
-            .OrderBy(a => a.AccreditationReference, StringComparer.Ordinal)
-            .ThenBy(a => a.Id)
-            .Skip(skip)
-            .Take(limit)
-            .ToList();
-
-        return (items, total);
     }
 
     public async Task<UnservableApprovedCounts> CountUnservableApprovedAsync(
@@ -610,6 +637,30 @@ public sealed class ModelBackedApplicationPersistence(
             approved.Count(a => IsBlank(a.RegistrationReference)),
             approved.Count(a => IsBlank(a.AccreditationReference))
         );
+    }
+
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        var registration = await stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Eq(r => r.RegistrationNumber, registrationNumber),
+            session,
+            cancellationToken
+        );
+        if (registration?.ReExRegistrationId is not { } reExRegistrationId)
+        {
+            return [];
+        }
+
+        var results = await ProjectCurrentAsync(OnRegistrationOnly(reExRegistrationId), session, cancellationToken);
+        return results
+            .Where(a => a.RegistrationReference == registrationNumber)
+            .OrderBy(a => a.Year)
+            .ThenBy(a => a.Id)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<string>> GetOrsIdsByRegistrationAsync(

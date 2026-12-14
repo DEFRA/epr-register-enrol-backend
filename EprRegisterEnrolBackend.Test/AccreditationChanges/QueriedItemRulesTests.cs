@@ -281,7 +281,8 @@ public class QueriedItemRulesTests
         interim.Values[QueriedItemRules.TownOrCity].Should().Be("Nice");
         interim.Values[QueriedItemRules.SiteName].Should().Be("Interim");
         interim.EditableFields.Should().NotBeEmpty();
-        interim.LockedFields.Should().NotBeEmpty();
+        interim.LockedFields.Should().Equal(ChangeRequestRules.Country, ChangeRequestRules.OperationCodes);
+        interim.EditableFields.Should().NotContain([ChangeRequestRules.Country, ChangeRequestRules.OperationCodes]);
     }
 
     [Fact]

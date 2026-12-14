@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.Utils;
 using Microsoft.Extensions.Options;
 
@@ -987,12 +988,28 @@ public class HttpCaseWorkingApiAdapter(
             }),
             // Absent (null is dropped by JsonOptions) unless there is something to remove, as before this field existed.
             RemovedBesFileIds = response.RemovedBesFileIds is { Count: > 0 } removed ? removed : null,
+            // RA-856 AC02B: absent unless the operator added or removed an interim site in the response.
+            AddedInterimSites = response.AddedInterimSites is { Count: > 0 } added
+                ? added.Select(a => new { changeId = a.ChangeId, details = a.Details })
+                : null,
+            RemovedInterimSites = response.RemovedInterimSites is { Count: > 0 } removedSites
+                ? removedSites.Select(r => new
+                {
+                    siteId = r.SiteId,
+                    siteNumber = r.SiteNumber,
+                    changeId = r.ChangeId,
+                })
+                : null,
         };
 
-        // RA-667 task 013: routed by type: a new ORS (approved or registered) is answered on its own type's route.
-        var typeId = item.IsNewSite
-            ? AccreditationChangeRequest.AddNewOverseasSiteChangeType
-            : AccreditationChangeRequest.AddOverseasSiteChangeType;
+        // RA-667 task 013, RA-856: routed by type: a new ORS and an ORS update (each approved or registered) are answered
+        // on their own type's route, so a response never lands on add-ORS's.
+        var typeId = item.ChangeType switch
+        {
+            AccreditationChangeRequest.AddNewOverseasSiteChangeType => AccreditationChangeRequest.AddNewOverseasSiteChangeType,
+            AccreditationChangeRequest.UpdateOverseasSiteChangeType => AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+            _ => AccreditationChangeRequest.AddOverseasSiteChangeType,
+        };
         var endpoint = $"{url.TrimEnd('/')}/work-items/{typeId}/{workItemId}/resume-from-query";
 
         try
@@ -1142,6 +1159,84 @@ public class HttpCaseWorkingApiAdapter(
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
+
+    public async Task<CaseManagementOrsIdResult> CorrectOrsIdsAsync(
+        CaseManagementOrsIdCorrection correction,
+        string userId,
+        string? userName,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError("CaseWorking API URL is not configured. Cannot correct ORS IDs.");
+            return CaseManagementOrsIdResult.NotApplied("The Case Management URL is not configured.");
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/ors-ids";
+        var body = new
+        {
+            reason = correction.Reason,
+            source = correction.Source,
+            requestId = correction.RequestId,
+            reversalOf = correction.ReversalOf,
+            workItems = correction.WorkItems.Select(w => new
+            {
+                workItemId = w.WorkItemId,
+                sites = w.Sites.Select(s => new
+                {
+                    siteId = s.SiteId,
+                    fromOrsId = s.FromOrsId,
+                    toOrsId = s.ToOrsId,
+                }),
+            }),
+        };
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Put, endpoint, body, userId, userName);
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            var updated = UpdatedWorkItems(responseBody);
+            if (response.IsSuccessStatusCode)
+            {
+                return new CaseManagementOrsIdResult(true, updated, null);
+            }
+
+            LogManagementBeError(LogLevel.Warning, (int)response.StatusCode, endpoint, responseBody);
+            return new CaseManagementOrsIdResult(
+                false,
+                updated,
+                $"Case Management answered {(int)response.StatusCode}."
+            );
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
+            return CaseManagementOrsIdResult.NotApplied("Case Management could not be reached.");
+        }
+    }
+
+    // The work items ManagementBe answered "updated" for, from a 200 or a 409's workItems list; none when the body has
+    // no such list.
+    private static List<Guid> UpdatedWorkItems(string responseBody)
+    {
+        try
+        {
+            return JsonNode.Parse(responseBody)?["workItems"] is JsonArray items
+                ? [
+                    .. items
+                        .Where(i => i?["outcome"]?.GetValue<string>() == "updated")
+                        .Select(i => Guid.Parse(i!["workItemId"]!.GetValue<string>())),
+                ]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 
     public async Task NotifySiteAddedAsync(
         AccreditationApplicationModel application,
@@ -1750,6 +1845,10 @@ public class HttpCaseWorkingApiAdapter(
 
         // Optional on the consumer: the fileIds sent earlier that the operator has since deleted.
         public IReadOnlyList<string>? RemovedBesFileIds { get; init; }
+
+        public IEnumerable<object>? AddedInterimSites { get; init; }
+
+        public IEnumerable<object>? RemovedInterimSites { get; init; }
     }
 
     internal sealed class WithdrawWorkItemRequest

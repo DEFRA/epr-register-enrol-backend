@@ -33,7 +33,7 @@ public sealed class AccreditationApplicationPersistenceMongoIntegrationTests : I
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
     [Fact]
-    public async Task Constructor_creates_the_twelve_declared_indexes()
+    public async Task Constructor_creates_the_fourteen_declared_indexes()
     {
         _ = new AccreditationApplicationPersistence(_factory, NullLoggerFactory.Instance);
 
@@ -44,7 +44,7 @@ public sealed class AccreditationApplicationPersistenceMongoIntegrationTests : I
             .Select(i => i["key"].AsBsonDocument.ToString())
             .ToList();
 
-        Assert.Equal(12, keyDocs.Count);
+        Assert.Equal(14, keyDocs.Count);
 
         Assert.Contains(keyDocs, k => k == "{ \"organisationId\" : 1 }");
         Assert.Contains(keyDocs, k => k == "{ \"applicationStatus\" : 1 }");
@@ -86,10 +86,18 @@ public sealed class AccreditationApplicationPersistenceMongoIntegrationTests : I
                 && k.Contains("\"accreditationReference\" : 1")
                 && k.Contains("\"_id\" : 1")
         );
+        // RA-778: backs the service client fetch, which reads approved applications in id order.
+        Assert.Contains(keyDocs, k => k == "{ \"applicationStatus\" : 1, \"_id\" : 1 }");
         // RA-740: backs the admin search's sort (most recently updated first, then id).
         Assert.Contains(keyDocs, k => k == "{ \"updatedAt\" : -1, \"_id\" : -1 }");
         Assert.Contains(keyDocs, k => k == "{ \"applicationReference\" : 1 }");
         Assert.Contains(keyDocs, k => k == "{ \"caseManagementWorkItemId\" : 1 }");
+        // RA-867: backs the ORS ID alignment's lookup by registration number alone.
+        Assert.Contains(
+            indexes,
+            i => i["name"].AsString == "registration_reference"
+                && i["key"].AsBsonDocument.ToString() == "{ \"registrationReference\" : 1 }"
+        );
 
         var appRef = indexes.Single(i => i["key"].AsBsonDocument.Contains("applicationReference"));
         Assert.True(appRef.GetValue("unique", false).ToBoolean());

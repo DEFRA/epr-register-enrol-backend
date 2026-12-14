@@ -177,6 +177,29 @@ public class AccreditationApplicationPersistence(
             .OfType<string>()
             .ToList();
 
+    public Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registrationNumber);
+        return GetByRegistrationReferenceCoreAsync(registrationNumber, session, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<AccreditationApplicationModel>> GetByRegistrationReferenceCoreAsync(
+        string registrationNumber,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) =>
+        await Find(
+                Builders<AccreditationApplicationModel>.Filter.Eq(a => a.RegistrationReference, registrationNumber),
+                session
+            )
+            .SortBy(a => a.Year)
+            .ThenBy(a => a.Id)
+            .ToListAsync(cancellationToken);
+
     // RA-603: every interim site, withdrawn ones included - their numbers stay claimed for as
     // long as the record does, which under AC05 is permanently.
     public async Task<IReadOnlyList<string>> GetInterimSiteNumbersByRegistrationAsync(
@@ -265,11 +288,57 @@ public class AccreditationApplicationPersistence(
         TimeSpan? maxTime = null
     )
     {
+        var granted = GrantedAccreditations(filter, firstYear);
+        if (granted is null)
+            return ([], 0);
+
+        var total = await Collection.CountDocumentsAsync(
+            granted,
+            new CountOptions { MaxTime = maxTime }
+        );
+        var items = await Collection
+            .Find(granted, new FindOptions { MaxTime = maxTime })
+            .SortBy(a => a.AccreditationReference)
+            .ThenBy(a => a.Id)
+            .Skip(skip)
+            .Limit(limit)
+            .ToListAsync();
+        return (items, total);
+    }
+
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> FetchGrantedAccreditationsAsync(
+        GrantedAccreditationFilter filter,
+        int firstYear,
+        ObjectId? after,
+        int limit,
+        TimeSpan? maxTime = null
+    )
+    {
+        var granted = GrantedAccreditations(filter, firstYear);
+        if (granted is null)
+            return [];
+
+        if (after is not null)
+            granted &= Builders<AccreditationApplicationModel>.Filter.Gt(a => a.Id, after);
+
+        return await Collection
+            .Find(granted, new FindOptions { MaxTime = maxTime })
+            .SortBy(a => a.Id)
+            .Limit(limit)
+            .ToListAsync();
+    }
+
+    // What search and fetch serve; null when the filter can match nothing.
+    private static FilterDefinition<AccreditationApplicationModel>? GrantedAccreditations(
+        GrantedAccreditationFilter filter,
+        int firstYear
+    )
+    {
         // RA-702: every accreditation served today is approved, and nothing yet records a suspension
         // or cancellation, so a search for any other status finds none. When a source for them lands,
         // this is where the status filter becomes a real query.
-        if (filter.Status is not null && filter.Status != "approved")
-            return ([], 0);
+        if (filter.Statuses is not null && !filter.Statuses.Contains("approved"))
+            return null;
 
         var filters = Builders<AccreditationApplicationModel>.Filter;
         var granted = filters.And(
@@ -293,18 +362,7 @@ public class AccreditationApplicationPersistence(
                 filters.Eq(a => a.RegistrationReference, filter.RegistrationNumber)
             );
 
-        var total = await Collection.CountDocumentsAsync(
-            granted,
-            new CountOptions { MaxTime = maxTime }
-        );
-        var items = await Collection
-            .Find(granted, new FindOptions { MaxTime = maxTime })
-            .SortBy(a => a.AccreditationReference)
-            .ThenBy(a => a.Id)
-            .Skip(skip)
-            .Limit(limit)
-            .ToListAsync();
-        return (items, total);
+        return granted;
     }
 
     public async Task<(
@@ -994,6 +1052,14 @@ public class AccreditationApplicationPersistence(
                 ),
                 new CreateIndexOptions { Name = "granted_search_sort" }
             ),
+            // RA-778: backs the service client fetch, which reads approved applications in id order.
+            new CreateIndexModel<AccreditationApplicationModel>(
+                builder.Combine(
+                    builder.Ascending(a => a.ApplicationStatus),
+                    builder.Ascending(a => a.Id)
+                ),
+                new CreateIndexOptions { Name = "granted_fetch_sort" }
+            ),
             // RA-740: backs the admin search's sort (most recently updated first, then id), so a
             // page of every application is read in order from the index, not sorted in memory.
             new CreateIndexModel<AccreditationApplicationModel>(
@@ -1023,6 +1089,13 @@ public class AccreditationApplicationPersistence(
             new CreateIndexModel<AccreditationApplicationModel>(
                 builder.Ascending(a => a.ApplicationReference),
                 new CreateIndexOptions { Unique = true, Sparse = true }
+            ),
+            // RA-867: backs GetByRegistrationReferenceAsync, the ORS ID alignment's lookup of every year's
+            // application by registration number alone. The (OrgId, RegistrationReference, Year) index
+            // above cannot serve it, because the lookup has no organisation number.
+            new CreateIndexModel<AccreditationApplicationModel>(
+                builder.Ascending(a => a.RegistrationReference),
+                new CreateIndexOptions { Name = "registration_reference" }
             ),
             // Backs GetByCaseManagementWorkItemIdAsync, called on every inbound Case Management
             // service query push —
