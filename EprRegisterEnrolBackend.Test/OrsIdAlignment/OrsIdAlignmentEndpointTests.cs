@@ -124,6 +124,18 @@ public sealed class OrsIdAlignmentEndpointTests : IDisposable
         (await ErrorCodesAsync(response)).Should().Equal("registration_not_found");
     }
 
+    // The domain model is off in this host, so a real (not dry) run cannot change legacy and the model together.
+    [Fact]
+    public async Task ARealRun_IsUnavailable_WhileTheDomainModelIsNotWrittenToo()
+    {
+        await SeedAsync();
+
+        var response = await PutAsync(Path, Body());
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodesAsync(response)).Should().Equal("alignment_unavailable");
+    }
+
     [Fact]
     public async Task ARequestWithNoUser_IsUnauthorised()
     {

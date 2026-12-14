@@ -1179,7 +1179,10 @@ paths:
             `invalid_timestamp`, `expired_timestamp`, `invalid_signature`, `reused_nonce`).
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrsIdAlignmentProblem'
+                  - $ref: '#/components/schemas/Problem'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           description: No registration has this current number (`registration_not_found`).

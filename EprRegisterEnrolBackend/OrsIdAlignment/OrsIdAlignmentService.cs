@@ -45,8 +45,9 @@ public sealed record OrsIdAlignmentWriters(
 ///   request (<see cref="OrsIdAlignmentRecordStore"/>). If Case Management refuses, everything rolls back and the
 ///   answer is 502 <c>case_management_update_failed</c>; any work items it changed anyway are put back.</item>
 ///   <item>If the commit itself fails after Case Management applied its part, Case Management is put back too. A
-///   put-back names the request it undoes, so Case Management never applies that request to a work item afterwards,
-///   even if the original call is still in flight.</item>
+///   put-back names the call it undoes, so Case Management never applies that call to a work item afterwards, even if
+///   it is still in flight. Each call has its own id (<see cref="CaseManagementOrsIdCorrection.CallId"/>), so a resend
+///   of the same request is a new call that Case Management applies.</item>
 ///   <item>A registration whose applications hold no Re/Ex registration id cannot be matched to the domain model, so
 ///   with the model on the alignment is refused (409 <c>registration_id_missing</c>) rather than changing legacy and
 ///   Case Management alone.</item>
@@ -200,7 +201,13 @@ public sealed class OrsIdAlignmentService(
         var newIds = NewIds(plan);
 
         // Built before the change requests are rewritten: Case Management holds the sites as they were.
-        var correction = CaseManagementCorrection(registration, newIds, request.Reason!, request.RequestId!);
+        // A fresh id for each call: a put-back marks the call it undoes, and a resend must not look like that call.
+        var correction = CaseManagementCorrection(
+            registration,
+            newIds,
+            request.Reason!,
+            CaseManagementOrsIdCorrection.CallId(request.RequestId!)
+        );
 
         await OrsIdLegacyWriter.WriteAsync(writers.Applications, registration.Applications, newIds, session, token);
         if (writers.ModelWriter is not null)
@@ -379,7 +386,7 @@ public sealed class OrsIdAlignmentService(
         OrsIdRegistration registration,
         IReadOnlyDictionary<string, string> newIds,
         string reason,
-        string requestId
+        string callId
     )
     {
         var workItems = new List<CaseManagementOrsIdWorkItem>();
@@ -416,7 +423,7 @@ public sealed class OrsIdAlignmentService(
                 );
             }
         }
-        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)], requestId);
+        return new CaseManagementOrsIdCorrection(reason, Source, [.. workItems.DistinctBy(w => w.WorkItemId)], callId);
     }
 
     private static object Body(string requestId, OrsIdRegistration registration, OrsIdAlignmentPlan plan, bool dryRun)

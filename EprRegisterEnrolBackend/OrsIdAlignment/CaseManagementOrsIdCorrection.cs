@@ -5,10 +5,14 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 /// holding a corrected ORS, each site's ID before and after, as Case Management holds the site.
 /// </summary>
 /// <param name="Source">Where the correction came from, for Case Management's audit entry.</param>
-/// <param name="RequestId">The alignment's request id. Case Management records it in its audit entry.</param>
+/// <param name="RequestId">
+/// This call's own id (<see cref="CallId"/>): the alignment's request id, then a fresh suffix. Case Management records
+/// it in its audit entry, so the alignment can still be traced, but no two calls share it.
+/// </param>
 /// <param name="ReversalOf">
-/// Set on a put-back to the <paramref name="RequestId"/> it undoes. Case Management then refuses to apply that
-/// request to any work item the put-back has seen, so a slow original cannot land after its own put-back.
+/// Set on a put-back to the <paramref name="RequestId"/> of the call it undoes. Case Management then refuses to apply
+/// that call to any work item the put-back has seen, so a slow original cannot land after its own put-back. Because
+/// the id is per call, a resend of the same alignment is a new call and is not refused.
 /// </param>
 public sealed record CaseManagementOrsIdCorrection(
     string Reason,
@@ -18,11 +22,18 @@ public sealed record CaseManagementOrsIdCorrection(
     string? ReversalOf = null
 )
 {
+    /// <summary>
+    /// A fresh id for one call to Case Management for the alignment <paramref name="alignmentRequestId"/>. A put-back
+    /// marks the call it undoes as reversed, so if a resend reused the alignment's id Case Management would refuse it
+    /// and Reg-Accred would commit IDs Case Management never took. At most 69 characters (Case Management takes 100).
+    /// </summary>
+    public static string CallId(string alignmentRequestId) => $"{alignmentRequestId}.{Guid.NewGuid():N}";
+
     /// <summary>The same correction undone, to put Case Management back when Reg-Accred could not save its own.</summary>
     public CaseManagementOrsIdCorrection Reversed(IReadOnlyCollection<Guid> workItemIds) =>
         this with
         {
-            RequestId = Guid.NewGuid().ToString(),
+            RequestId = $"{RequestId}.put-back",
             ReversalOf = RequestId,
             WorkItems =
             [

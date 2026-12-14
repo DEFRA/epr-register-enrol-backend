@@ -453,9 +453,19 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         );
     }
 
-    // RA-867 review: a put-back names the request it undoes, so Case Management can refuse a slow original afterwards.
+    // Every correction sent to Case Management so far, in order.
+    private List<CaseManagementOrsIdCorrection> CaseManagementCalls() =>
+        [
+            .. _caseWorking
+                .ReceivedCalls()
+                .Where(c => c.GetMethodInfo().Name == nameof(ICaseWorkingApiAdapter.CorrectOrsIdsAsync))
+                .Select(c => (CaseManagementOrsIdCorrection)c.GetArguments()[0]!),
+        ];
+
+    // RA-867 review: each call carries its own id, prefixed with the alignment's, and a put-back names the call it
+    // undoes, so Case Management can refuse a slow original afterwards.
     [Fact]
-    public async Task AlignAsync_SendsCaseManagementTheRequestId_AndAPutBackNamesTheRequestItUndoes()
+    public async Task AlignAsync_GivesEachCaseManagementCallItsOwnId_AndAPutBackNamesTheCallItUndoes()
     {
         await SeedAsync();
         CaseManagementAnswers(applied: false);
@@ -463,18 +473,39 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
 
         await AlignAsync(Request(requestId, ("007", "003")));
 
-        await _caseWorking.Received(1).CorrectOrsIdsAsync(
-            Arg.Is<CaseManagementOrsIdCorrection>(c => c.RequestId == requestId && c.ReversalOf == null),
-            "alice-1",
-            "Alice Example",
-            Arg.Any<CancellationToken>()
-        );
-        await _caseWorking.Received(1).CorrectOrsIdsAsync(
-            Arg.Is<CaseManagementOrsIdCorrection>(c => c.ReversalOf == requestId && c.RequestId != requestId && c.RequestId != null),
-            "alice-1",
-            "Alice Example",
-            Arg.Any<CancellationToken>()
-        );
+        var calls = CaseManagementCalls();
+        calls.Should().HaveCount(2);
+        calls[0].RequestId.Should().StartWith(requestId + ".").And.HaveLength(requestId.Length + 33);
+        calls[0].ReversalOf.Should().BeNull();
+        calls[1].ReversalOf.Should().Be(calls[0].RequestId);
+        calls[1].RequestId.Should().NotBe(calls[0].RequestId).And.StartWith(requestId + ".");
+        calls.Should().OnlyContain(c => c.RequestId!.Length <= 100);
+    }
+
+    // RA-867 review (Chris): Case Management is unreachable, so the put-back marks the call as reversed on every work
+    // item; Re/Ex then resends the same request, as the 502 tells it to. The resend must be a call Case Management has
+    // not marked, or it would answer "unchanged" and Reg-Accred would commit IDs Case Management never took.
+    [Fact]
+    public async Task AlignAsync_AResendAfterAPutBack_IsANewCallThatCaseManagementApplies()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: false);
+        var requestId = NewRequestId();
+        var (firstStatus, _) = await AlignAsync(Request(requestId, ("007", "003")));
+        CaseManagementAnswers(applied: true);
+
+        var (resendStatus, body) = await AlignAsync(Request(requestId, ("007", "003")));
+
+        firstStatus.Should().Be(StatusCodes.Status502BadGateway);
+        resendStatus.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("changed").GetBoolean().Should().BeTrue();
+        var calls = CaseManagementCalls();
+        var markedReversed = calls.Where(c => c.ReversalOf is not null).Select(c => c.ReversalOf).ToHashSet();
+        var resend = calls[^1];
+        resend.ReversalOf.Should().BeNull();
+        resend.RequestId.Should().StartWith(requestId + ".");
+        markedReversed.Should().NotContain(resend.RequestId);
+        (await LegacyOrsIdsAsync()).Should().Equal("003", "002", "003", "002");
     }
 
     // RA-867 review: the dry run runs the domain model's checks too, so it answers as the real run does.

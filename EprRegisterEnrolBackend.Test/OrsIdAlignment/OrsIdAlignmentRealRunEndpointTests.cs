@@ -105,19 +105,25 @@ public sealed class OrsIdAlignmentRealRunEndpointTests : IDisposable
         );
     }
 
-    private Task<HttpResponseMessage> PutAsync(string url)
+    private Task<HttpResponseMessage> PutAsync(string url, string? requestId = null, string from = "007", string to = "003")
     {
         var request = ServiceClientSigner.Request(HttpMethod.Put, url, ReExClientId, ReExSecret, userId: "alice-1", userName: "Alice Example");
         request.Content = JsonContent.Create(
             new
             {
-                requestId = Guid.NewGuid().ToString(),
-                pairs = new[] { new { from = "007", to = "003" } },
+                requestId = requestId ?? Guid.NewGuid().ToString(),
+                pairs = new[] { new { from, to } },
                 reason = "Admin data correction",
             }
         );
         return _client.SendAsync(request, Ct);
     }
+
+    private static async Task<IEnumerable<string?>> ErrorCodesAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("errors")
+            .EnumerateArray()
+            .Select(e => e.GetProperty("code").GetString());
 
     private async Task<string?> LegacyOrsIdAsync()
     {
@@ -169,11 +175,7 @@ public sealed class OrsIdAlignmentRealRunEndpointTests : IDisposable
         var response = await PutAsync(Path);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
-        var codes = (await response.Content.ReadFromJsonAsync<JsonElement>(Ct))
-            .GetProperty("errors")
-            .EnumerateArray()
-            .Select(e => e.GetProperty("code").GetString());
-        codes.Should().Equal("case_management_update_failed");
+        (await ErrorCodesAsync(response)).Should().Equal("case_management_update_failed");
         (await LegacyOrsIdAsync()).Should().Be("007");
         // Put back: the same correction reversed, naming the request it undoes.
         await _caseWorking.Received(1).CorrectOrsIdsAsync(
@@ -182,5 +184,52 @@ public sealed class OrsIdAlignmentRealRunEndpointTests : IDisposable
             "Alice Example",
             Arg.Any<CancellationToken>()
         );
+    }
+
+    [Fact]
+    public async Task ARealRun_IsConflict_AndChangesNothing_ForAFromNoOrsHolds()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: true);
+
+        var response = await PutAsync(Path, from: "999");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCodesAsync(response)).Should().Equal("stale_ors_id");
+        (await LegacyOrsIdAsync()).Should().Be("007");
+        await _caseWorking.DidNotReceiveWithAnyArgs().CorrectOrsIdsAsync(default!, default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task AResend_AnswersWithTheOriginalResult_AndChangesNothing()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: true);
+        var requestId = Guid.NewGuid().ToString();
+        (await PutAsync(Path, requestId)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var resend = await PutAsync(Path, requestId);
+
+        resend.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await resend.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        body.GetProperty("changed").GetBoolean().Should().BeFalse();
+        body.GetProperty("requestId").GetString().Should().Be(requestId);
+        (await LegacyOrsIdAsync()).Should().Be("003");
+        await _caseWorking.ReceivedWithAnyArgs(1).CorrectOrsIdsAsync(default!, default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task ARequestIdAlreadyAppliedWithADifferentBody_IsUnprocessable()
+    {
+        await SeedAsync();
+        CaseManagementAnswers(applied: true);
+        var requestId = Guid.NewGuid().ToString();
+        (await PutAsync(Path, requestId)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var reused = await PutAsync(Path, requestId, from: "003", to: "004");
+
+        reused.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCodesAsync(reused)).Should().Equal("request_id_reused");
+        (await LegacyOrsIdAsync()).Should().Be("003");
     }
 }
