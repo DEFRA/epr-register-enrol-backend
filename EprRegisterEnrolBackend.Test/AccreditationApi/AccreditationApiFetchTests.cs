@@ -202,6 +202,8 @@ public class AccreditationApiFetchTests : IDisposable
     [Theory]
     [InlineData("filter[registrationNumber]=R27EX5000270012AL", 1)]
     [InlineData("filter[latestStatus.status]=suspended", 0)]
+    [InlineData("filter[latestStatus.status]=suspended,cancelled", 0)]
+    [InlineData("filter[latestStatus.status]=suspended,approved", 2)]
     [InlineData("filter%5BaccreditationYear%5D=2027", 2)]
     public async Task Fetch_FiltersByEachField(string query, int expected)
     {

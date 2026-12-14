@@ -26,6 +26,7 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
     private const int Org = 500027;
     private const string Registration = "R27EX5000270012AL";
     private const string OtherRegistration = "R27EX5000270099AL";
+    private const string ThirdRegistration = "R27EX5000270077AL";
     private const string LegacyCollection = "accreditationApplications";
     private const string LegacyOnlySiteName = "Renamed In Legacy Only";
     private const string Signatory = "Signatory In Both";
@@ -280,6 +281,36 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
         Assert.Equal([Registration], registrations);
     }
 
+    // RA-778: fetch takes where to carry on from what was found, not what is served, so a record the
+    // model leaves out shortens its batch, to nothing if it is the only one, without ending the walk.
+    [Theory]
+    [InlineData(1, new[] { 1, 0, 1 })]
+    [InlineData(2, new[] { 1, 1 })]
+    public async Task Fetch_ABatchShortOfARecordNotInTheModel_StillHasNext(
+        int size,
+        int[] expected
+    )
+    {
+        await MigrateAsync(await GrantedAsync());
+        await GrantedAsync(OtherRegistration);
+        await MigrateAsync(await GrantedAsync(ThirdRegistration));
+
+        var served = new List<string?>();
+        var batchSizes = new List<int>();
+        var path = $"/v2/accreditations/fetch?page[size]={size}";
+        while (path is not null)
+        {
+            var batch = await JsonAsync(await GetAsync(path));
+            var data = batch.GetProperty("data").EnumerateArray().ToList();
+            batchSizes.Add(data.Count);
+            served.AddRange(data.Select(a => a.GetProperty("registrationNumber").GetString()));
+            path = batch.GetProperty("links").GetProperty("next").GetString();
+        }
+
+        Assert.Equal(expected, batchSizes);
+        Assert.Equal([Registration, ThirdRegistration], served);
+    }
+
     // RA-802: the sites on a search item come from the same source as the accreditation. Site 001 is
     // renamed in legacy alone, so the model's name is served and the legacy app serves the rename.
     [Fact]
@@ -368,6 +399,7 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
     [InlineData("/overseas-sites")]
     [InlineData("/overseas-sites/001")]
     [InlineData("search")]
+    [InlineData("fetch")]
     [InlineData("registration")]
     public async Task Parity_SameJsonFromBothSources(string route)
     {
@@ -376,6 +408,7 @@ public sealed class AccreditationApiReadFromModelTests : IDisposable
         var path = route switch
         {
             "search" => $"/v1/accreditations?organisationNumber={Org}",
+            "fetch" => "/v2/accreditations/fetch",
             "registration" => RegistrationPath,
             _ => AccreditationPath() + route,
         };

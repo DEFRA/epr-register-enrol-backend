@@ -571,7 +571,7 @@ public sealed class ModelBackedApplicationPersistence(
     )
     {
         // RA-702, as legacy: every accreditation served is approved, so a search for any other status finds none.
-        if (filter.Status is not null && filter.Status != ApprovedStatusName)
+        if (filter.Statuses is not null && !filter.Statuses.Contains(ApprovedStatusName))
         {
             return [];
         }

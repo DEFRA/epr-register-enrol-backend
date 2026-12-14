@@ -148,7 +148,9 @@ public sealed partial class ModelBackedApplicationPersistenceTests
     public async Task SearchGrantedAccreditations_ByStatus_FindsTheSamePageAndTotal(string status)
     {
         await ApiDataAsync();
-        var filter = new GrantedAccreditationFilter(Status: status);
+        var filter = new GrantedAccreditationFilter(
+            Statuses: status is null ? null : [status]
+        );
 
         var (legacyItems, legacyTotal) = await _legacy.SearchGrantedAccreditationsAsync(
             filter,
@@ -182,7 +184,7 @@ public sealed partial class ModelBackedApplicationPersistenceTests
     )
     {
         await ApiDataAsync();
-        var filter = new GrantedAccreditationFilter(year, organisationNumber, Status: status);
+        var filter = new GrantedAccreditationFilter(year, organisationNumber, Statuses: status is null ? null : [status]);
         ObjectId? after = null;
 
         for (var batch = 0; batch < 5; batch++)

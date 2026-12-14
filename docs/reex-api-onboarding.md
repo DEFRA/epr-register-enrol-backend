@@ -116,7 +116,7 @@ unchanged, so switch when you are ready.
 
 ```json
 {
-  "data": [],
+  "data": [{ "accreditationNumber": "A27EX9900010002PA", "accreditationYear": 2027 }],
   "links": {
     "self": "/v2/accreditations/fetch?page[size]=500",
     "next": "/v2/accreditations/fetch?page[size]=500&page[after]=<cursor>"
@@ -125,15 +125,17 @@ unchanged, so switch when you are ready.
 }
 ```
 
+- The record in this example is shortened.
 - Request the first batch, then request `links.next` as given until it is `null`. Sign each request
-  as usual. A batch can hold fewer records than you asked for, so only a `null` `next` means the end.
+  as usual. A batch can hold fewer records than you asked for, even none, so only a `null` `next` means the end.
 - `page[size]` is 1 to 500, default 20. A larger value is a `400`.
 - It takes `filter[accreditationYear]`, `filter[organisationNumber]`,
   `filter[registrationNumber]` and `filter[latestStatus.status]` (comma-separated, matches any).
   They combine with AND. `next` carries them for you.
 - Records come in a fixed order. There is no sort and there are no totals.
 - Any other query parameter, including the `/v1` names such as `year` and `limit`, is a `400`.
-- The cursor is opaque. If a request is answered `invalid_cursor`, start again from the first batch.
+- The cursor is opaque. If a request is answered `invalid_cursor`, start again from the first batch. It is signed with your secret, so it
+  also stops working once the secret that signed it is withdrawn.
 - Each record is returned at most once. A walk is not a snapshot: an accreditation granted while you
   are walking may only appear in your next walk.
 

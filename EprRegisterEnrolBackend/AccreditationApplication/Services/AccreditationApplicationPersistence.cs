@@ -314,7 +314,7 @@ public class AccreditationApplicationPersistence(
         // RA-702: every accreditation served today is approved, and nothing yet records a suspension
         // or cancellation, so a search for any other status finds none. When a source for them lands,
         // this is where the status filter becomes a real query.
-        if (filter.Status is not null && filter.Status != "approved")
+        if (filter.Statuses is not null && !filter.Statuses.Contains("approved"))
             return null;
 
         var filters = Builders<AccreditationApplicationModel>.Filter;

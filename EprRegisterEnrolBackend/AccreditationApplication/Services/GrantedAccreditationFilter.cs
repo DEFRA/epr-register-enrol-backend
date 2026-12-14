@@ -8,5 +8,5 @@ public sealed record GrantedAccreditationFilter(
     int? Year = null,
     int? OrganisationNumber = null,
     string? RegistrationNumber = null,
-    string? Status = null
+    IReadOnlyList<string>? Statuses = null
 );

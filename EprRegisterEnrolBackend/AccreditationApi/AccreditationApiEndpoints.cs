@@ -106,7 +106,12 @@ public static partial class AccreditationApiEndpoints
         }
 
         var (items, total) = await accreditations.SearchAsync(
-            new GrantedAccreditationFilter(year, organisationNumber, registrationNumber, status),
+            new GrantedAccreditationFilter(
+                year,
+                organisationNumber,
+                registrationNumber,
+                status is null ? null : [status]
+            ),
             (paging.PageNumber - 1) * paging.Limit,
             paging.Limit,
             cancellationToken

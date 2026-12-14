@@ -134,7 +134,8 @@ When you add one, update:
 
 **(proposed)** Agree a new version and the notice period with consumers, serve it alongside the old one with
 its own response types, spec and tests, and keep the old tests passing unchanged until it is removed. No date
-is agreed for removing the `/v1` search.
+is agreed for removing the `/v1` search. `/v2` fetch is a deliberate exception on response types:
+it changes only how records are paged, so it reuses the `/v1` search item.
 
 ## Keeping the spec and the code in step
 
@@ -161,12 +162,13 @@ Points that are easy to miss:
 - **Required and optional.** A field the spec marks `required` is always sent. An optional field we don't hold is
   left out (`JsonIgnore(Condition = WhenWritingNull)`), not sent as `null`. Some fields are always present and
   can be `null`, such as `effectiveToDate`. Keep the DTO and the spec the same.
-- **Search items** share the summary type with the single accreditation. A change to it appears in both.
+- **Search items** share the summary type with the single accreditation. A change to it appears in both, and
+  in `/v2` fetch, which serves the same records.
 - **Two data sources.** `DomainModel:ReadFromModel` decides whether content comes from the Legacy document or
   the domain model. A change must give the right response with the flag off and on.
-- **Page size limits.** Search and the overseas sites list have separate maximums. A change to one needs the
-  right spec parameter (`SearchLimit` or `Limit`), the route table and "How do I read every accreditation?" in
-  the onboarding guide, the page size table at the top of this guide, and the limit checks in both the backend
+- **Page size limits.** Search, fetch and the overseas sites list each have their own maximum. A change to one needs
+  the right spec parameter (`SearchLimit`, `PageSize` or `Limit`), the route table and "How do I read every
+  accreditation?" in the onboarding guide, the page size table at the top of this guide, and the limit checks in both the backend
   tests and `test/api/validation.test.js` in `epr-register-enrol-fe-tests`.
 - **Derived fields.** `latestStatus` and `statusTimeline` are both worked out from `statusHistory`
   (`StatusHistoryBuilder`, `StatusTimelineBuilder`) and must agree. They share one ordering rule,

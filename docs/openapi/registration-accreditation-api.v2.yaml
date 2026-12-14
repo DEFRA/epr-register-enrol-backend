@@ -355,7 +355,8 @@ components:
       in: query
       description: >-
         The cursor from the previous `links.next`. Opaque: don't build or change it. It only works with
-        the same route, filters and client it was issued for.
+        the same route, filters and client it was issued for, and
+        stops working once the client secret that signed it is withdrawn.
       schema: { type: string }
 
   responses:

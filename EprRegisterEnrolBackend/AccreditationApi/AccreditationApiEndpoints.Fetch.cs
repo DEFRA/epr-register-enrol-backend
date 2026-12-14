@@ -15,8 +15,9 @@ public static partial class AccreditationApiEndpoints
 {
     private const string AccreditationsFetchRoute = "/v2/accreditations/fetch";
 
-    // Fetch is for reading everything in as few requests as possible.
-    private const int MaxFetchSize = MaxSearchLimit;
+    // Fetch is for reading everything in as few requests as possible. Its own number, so changing
+    // the search limit does not change what a fetch accepts.
+    private const int MaxFetchSize = 500;
 
     private const string PageSizeParameter = "page[size]";
     private const string PageAfterParameter = "page[after]";
@@ -205,10 +206,7 @@ public static partial class AccreditationApiEndpoints
                     problem = statuses
                         .Select(status => CheckStatus(status, name))
                         .FirstOrDefault(p => p is not null);
-                    filter = filter with
-                    {
-                        Status = statuses.Contains("approved") ? "approved" : statuses[0],
-                    };
+                    filter = filter with { Statuses = statuses };
                     break;
             }
 
