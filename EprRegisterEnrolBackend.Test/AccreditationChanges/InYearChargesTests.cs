@@ -58,6 +58,49 @@ public class InYearChargesTests
         charge.Should().Be(ChangeRequestRules.Charge(1));
     }
 
+    [Fact]
+    public void A_submitted_item_shows_the_charge_it_was_submitted_with()
+    {
+        var view = ChangeRequestRules.ToView(Request(ChangeRequestStatus.Submitted, 30000), []);
+
+        view.Sites.Single().ChargePence.Should().Be(30000);
+    }
+
+    [Fact]
+    public void A_draft_item_shows_the_configured_price()
+    {
+        var view = ChangeRequestRules.ToView(Request(ChangeRequestStatus.InProgress, 30000), []);
+
+        view.Sites.Single().ChargePence.Should().Be(ChangeRequestRules.OverseasSiteChargePence);
+    }
+
+    [Fact]
+    public void A_submitted_item_with_no_stored_charge_shows_the_configured_price()
+    {
+        var view = ChangeRequestRules.ToView(Request(ChangeRequestStatus.Submitted, [null]), []);
+
+        view.Sites.Single().ChargePence.Should().Be(ChangeRequestRules.OverseasSiteChargePence);
+    }
+
+    [Fact]
+    public void An_item_that_isnt_charged_shows_no_charge()
+    {
+        var request = Request(ChangeRequestStatus.InProgress, [null]);
+        request.Sites =
+        [
+            new ChangeRequestSite
+            {
+                ChangeType = AccreditationChangeRequest.UpdateOverseasSiteChangeType,
+                SiteId = 1,
+                SiteName = "Site 1",
+            },
+        ];
+
+        var view = ChangeRequestRules.ToView(request, []);
+
+        view.Sites.Single().ChargePence.Should().Be(0);
+    }
+
     [Theory]
     [InlineData("0")]
     [InlineData("-100")]

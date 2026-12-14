@@ -193,6 +193,7 @@ Logger names below are short for `EprRegisterEnrolBackend.Payments.<name>`.
 | GOV.UK Pay couldn't be asked how a payment ended | backend | `PaymentLifecycle` | warn | `could not be reached to check payment`, `answered HTTP` |
 | A card payment couldn't be started | backend | `PaymentEndpoints` | **error** | `could not be reached to create payment`, `refused payment`, `was not saved` |
 | A regulator's GOV.UK Pay key is missing | backend | start-up (each instance) | warn | `card payments are not offered`. `PaymentEndpoints` also logs `is not set` if a payment is attempted, which is rare as card payment isn't offered |
+| A regulator's card payments are turned off (RA-891, `GovPay__CardPaymentsEnabled__{service}` false) | backend | start-up (each instance) | warn | `card payments are turned off`. Expected, so no alert: in prod NRW is off until it goes live. `PaymentEndpoints` logs the same words if a payment is attempted, which is rare as card payment isn't offered |
 | The follow-up of open card payments failed | backend | `OpenPaymentFollowUpService` | **error** | `Following up open card payments failed` |
 | The follow-up ran (every run, every instance, every 5 minutes, even when it found nothing) | backend | `OpenPaymentFollowUpService` | info | `Followed up N card payments; GOV.UK Pay could not be asked about N` |
 | The follow-up picked up a payment | backend | `OpenPaymentFollowUpService` | info | `Card payment follow-up picked up payment`, then `open in GOV.UK Pay`, `never given a GOV.UK Pay id` or `Case Management not told` |
