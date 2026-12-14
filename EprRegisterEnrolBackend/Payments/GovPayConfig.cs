@@ -37,11 +37,21 @@ public class GovPayConfig
         ApiKeys.TryGetValue(service, out var key) && !string.IsNullOrWhiteSpace(key) ? key : null;
 
     /// <summary>
-    /// RA-718, RA-860: whether card payment is offered for a regulator: one GOV.UK Pay takes cards for (see
-    /// <see cref="PaymentRules.RegulatorFor"/>) whose own service's key is set.
+    /// RA-891: a temporary flag per service (GovPay__CardPaymentsEnabled__EA, GovPay__CardPaymentsEnabled__NRW), to
+    /// turn card payments on one agency at a time. Off when unset. Delete it once card payments are on for every
+    /// agency.
+    /// </summary>
+    public Dictionary<string, bool> CardPaymentsEnabled { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// RA-718, RA-860, RA-891: whether card payment is offered, and may be started, for a regulator: one GOV.UK Pay
+    /// takes cards for (see <see cref="PaymentRules.RegulatorFor"/>) whose service is turned on and whose key is set.
+    /// Payments already started are unaffected: they are checked with <see cref="ApiKeyFor"/>.
     /// </summary>
     public bool TakesCardsFor(PaymentRegulator? regulator) =>
-        regulator is not null && ApiKeyFor(regulator.Code) is not null;
+        regulator is not null
+        && CardPaymentsEnabled.GetValueOrDefault(regulator.Code)
+        && ApiKeyFor(regulator.Code) is not null;
 
     /// <summary>
     /// RA-720 (F29): how often <see cref="OpenPaymentFollowUpService"/> follows up payments the operator didn't come
