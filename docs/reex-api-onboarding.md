@@ -105,31 +105,6 @@ accreditation's tonnage band history. BES evidence is not served. The
 [Response reference](#response-reference) and [Common questions](#common-questions) below give the fields and rules, including which overseas
 sites and interim sites are returned.
 
-## Correcting ORS IDs (RA-867)
-
-One write is open to your client: correcting a registration's ORS IDs once regulators have approved
-the corrections, from your Admin UI. The full contract is in `docs/openapi/admin-api.yaml`
-(`alignRegistrationOrsIds`).
-
-```
-PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=true]
-{ "requestId": "<a new UUID per submission>", "reason": "Admin data correction",
-  "pairs": [ { "from": "007", "to": "003" }, { "from": "005", "to": null } ] }
-```
-
-- **Sign it for the user.** Send `x-cdp-user-id` (and `x-cdp-user-name`) for the Re/Ex admin user, and
-  put them in the payload in place of the two empty lines. A request with no user is `401`
-  `user_required`.
-- **A pair names an ORS by the ID it holds now** and applies to every year. A blank `to` gives it a
-  new ID. Use `dryRun=true` first to see the result; nothing is written or sent.
-- **All or nothing.** Every problem comes back in one `errors` array and nothing changes. A `502`
-  `case_management_update_failed` also changed nothing.
-- **Closed change requests follow their ORS.** A granted, refused or withdrawn in-year change request
-  holding a corrected ID gets the new ID too, as its Case Management work item does; a new ORS still in
-  flight is pending and is neither changed nor sent.
-- **Resend with the same `requestId`** after a timeout, a network error, a `502` or a `409`
-  `concurrent_change`, signing it afresh. A request already applied answers with its original result
-  and `changed: false`; the same `requestId` with a different body is `422` `request_id_reused`.
 ### Reading every record (`/v2` fetch)
 
 If you read everything, rather than page through results for a person, use this route. `/v1` is
@@ -163,6 +138,32 @@ unchanged, so switch when you are ready.
   also stops working once the secret that signed it is withdrawn.
 - Each record is returned at most once. A walk is not a snapshot: an accreditation granted while you
   are walking may only appear in your next walk.
+
+## Correcting ORS IDs (RA-867)
+
+One write is open to your client: correcting a registration's ORS IDs once regulators have approved
+the corrections, from your Admin UI. The full contract is in `docs/openapi/admin-api.yaml`
+(`alignRegistrationOrsIds`).
+
+```
+PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=true]
+{ "requestId": "<a new UUID per submission>", "reason": "Admin data correction",
+  "pairs": [ { "from": "007", "to": "003" }, { "from": "005", "to": null } ] }
+```
+
+- **Sign it for the user.** Send `x-cdp-user-id` (and `x-cdp-user-name`) for the Re/Ex admin user, and
+  put them in the payload in place of the two empty lines. A request with no user is `401`
+  `user_required`.
+- **A pair names an ORS by the ID it holds now** and applies to every year. A blank `to` gives it a
+  new ID. Use `dryRun=true` first to see the result; nothing is written or sent.
+- **All or nothing.** Every problem comes back in one `errors` array and nothing changes. A `502`
+  `case_management_update_failed` also changed nothing.
+- **Closed change requests follow their ORS.** A granted, refused or withdrawn in-year change request
+  holding a corrected ID gets the new ID too, as its Case Management work item does; a new ORS still in
+  flight is pending and is neither changed nor sent.
+- **Resend with the same `requestId`** after a timeout, a network error, a `502` or a `409`
+  `concurrent_change`, signing it afresh. A request already applied answers with its original result
+  and `changed: false`; the same `requestId` with a different body is `422` `request_id_reused`.
 
 ## Response reference
 
@@ -486,7 +487,6 @@ Errors are `application/problem+json` with `status`, `detail`, a stable `code` a
 | 502 | `case_management_update_failed` | Case Management could not be updated, so nothing changed: send the same request again |
 | 503 | `alignment_unavailable` | ORS IDs cannot be corrected at the moment |
 | 400 | `unknown_parameter`, `repeated_parameter`, `sort_not_supported`, `invalid_cursor` | `/v2` fetch only: see [Reading every record](#reading-every-record-v2-fetch) |
-| 405 | `method_not_allowed` | any method other than GET |
 | 429 | `rate_limited` | too many requests: wait for the `Retry-After` seconds |
 | 503 | `query_timeout` | the database stopped a query for taking too long: retry, with a narrower search if you can |
 
