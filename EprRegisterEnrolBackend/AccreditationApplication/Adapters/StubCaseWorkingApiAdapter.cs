@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.OrsIdAlignment;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
@@ -225,6 +226,23 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         }
 
         return Task.FromResult(WithdrawResult.Succeeded);
+    }
+
+    // RA-867: the stub holds no work items, so every correction is applied.
+    public Task<CaseManagementOrsIdResult> CorrectOrsIdsAsync(
+        CaseManagementOrsIdCorrection correction,
+        string userId,
+        string? userName,
+        CancellationToken cancellationToken = default
+    )
+    {
+        logger.LogInformation(
+            "Stub CaseWorkingApiAdapter: ORS IDs corrected on {Count} work items",
+            correction.WorkItems.Count
+        );
+        return Task.FromResult(
+            new CaseManagementOrsIdResult(true, [.. correction.WorkItems.Select(w => w.WorkItemId)], null)
+        );
     }
 
     public Task NotifySiteAddedAsync(
