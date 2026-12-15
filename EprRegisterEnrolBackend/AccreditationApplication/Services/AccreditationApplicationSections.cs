@@ -306,7 +306,7 @@ public static class AccreditationApplicationSections
             return false;
 
         var besEvidenceCurrent = SitesCopyHoldsSentBesEvidence(application, sent);
-        var live = LiveSitesById(overseasSites);
+        var live = SitesById(overseasSites.Sites);
         var restored = sent.Sites.Select(Copy).ToList();
         foreach (var site in restored)
         {
@@ -329,9 +329,7 @@ public static class AccreditationApplicationSections
         )
             return false;
 
-        var sentSites = sent
-            .Sites.GroupBy(s => s.SiteId)
-            .ToDictionary(g => g.Key, g => g.First());
+        var sentSites = SitesById(sent.Sites);
         foreach (var site in overseasSites.Sites)
         {
             if (sentSites.TryGetValue(site.SiteId, out var sentSite))
@@ -348,9 +346,9 @@ public static class AccreditationApplicationSections
         Newest(application.BesEvidence?.Versions ?? [], v => v.VersionedAt) is not { } bes
         || bes.VersionedAt <= sitesCopy.VersionedAt;
 
-    private static Dictionary<int, OverseasSiteModel> LiveSitesById(
-        AccreditationApplicationOverseasSites overseasSites
-    ) => overseasSites.Sites.GroupBy(s => s.SiteId).ToDictionary(g => g.Key, g => g.First());
+    // By SiteId, the first of any repeated id.
+    private static Dictionary<int, OverseasSiteModel> SitesById(IEnumerable<OverseasSiteModel> sites) =>
+        sites.GroupBy(s => s.SiteId).ToDictionary(g => g.Key, g => g.First());
 
     private static T? Newest<T>(IEnumerable<T> versions, Func<T, DateTime> versionedAt)
         where T : class => versions.MaxBy(versionedAt);
@@ -404,25 +402,30 @@ public static class AccreditationApplicationSections
     // mutating the in-memory list. Same null-subdocument fallback for OverseasSites/BesEvidence:
     // a dotted-path Push also requires the parent to already exist, so a still-null subdocument
     // gets Set wholesale with a single-entry Versions list instead.
+    // RA-884 D3: `sent`, when given, is the copy Case Management was actually sent - the snapshot
+    // holds its content, while `application` (the document as it stands now) still decides the
+    // null-subdocument fallback, so an edit made after sending is neither snapshotted nor overwritten.
     public static UpdateDefinition<AccreditationApplicationModel> BuildSnapshotUpdate(
         AccreditationApplicationModel application,
         OperatorSection section,
-        DateTime versionedAt
+        DateTime versionedAt,
+        AccreditationApplicationModel? sent = null
     )
     {
+        var content = sent ?? application;
         var update = Builders<AccreditationApplicationModel>.Update;
         switch (section)
         {
             case OperatorSection.Prns:
                 var prnsSnapshot = new PrnsSnapshot
                 {
-                    PlannedTonnageBand = application.Prns.PlannedTonnageBand,
-                    Authorisers = [.. application.Prns.Authorisers],
+                    PlannedTonnageBand = content.Prns.PlannedTonnageBand,
+                    Authorisers = [.. content.Prns.Authorisers],
                     VersionedAt = versionedAt,
                 };
                 return update.Push(a => a.Prns.Versions, prnsSnapshot);
             case OperatorSection.BusinessPlan:
-                var bp = application.BusinessPlan;
+                var bp = content.BusinessPlan;
                 var businessPlanSnapshot = new BusinessPlanSnapshot
                 {
                     NewInfrastructurePercent = bp.NewInfrastructurePercent,
@@ -445,14 +448,14 @@ public static class AccreditationApplicationSections
             case OperatorSection.SamplingPlan:
                 var samplingPlanSnapshot = new SamplingPlanSnapshot
                 {
-                    Files = [.. application.SamplingPlan.Files],
+                    Files = [.. content.SamplingPlan.Files],
                     VersionedAt = versionedAt,
                 };
                 return update.Push(a => a.SamplingPlan.Versions, samplingPlanSnapshot);
             case OperatorSection.OverseasSites:
                 var overseasSitesSnapshot = new OverseasSitesSnapshot
                 {
-                    Sites = [.. application.OverseasSites?.Sites ?? []],
+                    Sites = [.. content.OverseasSites?.Sites ?? []],
                     VersionedAt = versionedAt,
                 };
                 return application.OverseasSites is null

@@ -44,7 +44,7 @@ public static class ChangeRequestStatusEndpoints
     /// the admin API use), projected onto <see cref="ChangeItemStatus"/>. It is not a second table because the state
     /// ids and what they mean are the same; only the target type differs. An item has no AwaitingDecision, so
     /// awaiting-decision, like a state with no entry, leaves the status alone and only advances the item's ordering
-    /// watermark (RA-884: except on a Queried item, where it closes the query, see
+    /// watermark (RA-884: except Case Management's close action on a Queried item, which closes the query, see
     /// <see cref="QueryClosedByDeterminationStatus"/>). Awaiting-decision is a known state and is not logged; a state
     /// with no entry is logged at Error unless it is one of
     /// <see cref="CaseManagementStatusMapping.KnownIgnoredStateIds"/>. A status the table gains
@@ -145,7 +145,7 @@ public static class ChangeRequestStatusEndpoints
                 // payment, unless the item was already paid by card. No recorder where payments aren't set up.
                 // RA-884: a duly make whilst queried too, which leaves the item Queried.
                 if (
-                    (push.MappedStatus == ChangeItemStatus.DulyMade || IsDulyMakeWhilstQueried(request))
+                    (push.MappedStatus == ChangeItemStatus.DulyMade || CaseManagementStatusMapping.IsDulyMakeWhilstQueried(request))
                     && request.PaymentDate is { } paymentDate
                     && result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }
                     && httpContext.RequestServices.GetService<EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder>()
@@ -309,9 +309,9 @@ public static class ChangeRequestStatusEndpoints
         {
             // AC20: what the operator changed in response and never sent goes, so a grant applies only what the
             // regulator saw.
-            QueriedItemRules.DiscardUnsentResponse(item);
+            var notRestored = QueriedItemRules.DiscardUnsentResponse(item);
             item.Status = QueryClosedByDeterminationStatus;
-            LogQueryClosedByDetermination(logger, item, push);
+            LogQueryClosedByDetermination(logger, item, push, notRestored);
         }
         item.CaseManagementStatusUpdatedAt = push.Request.OccurredAt;
 
@@ -425,24 +425,30 @@ public static class ChangeRequestStatusEndpoints
     /// </summary>
     internal const ChangeItemStatus QueryClosedByDeterminationStatus = ChangeItemStatus.DulyMade;
 
-    // RA-884: Case Management closes an open query by pushing awaiting-decision, which otherwise has no item status.
-    // The query's note and earlier responses stay on the item as its record.
+    // RA-884: Case Management closes an open query with its close action, pushed as awaiting-decision, which otherwise
+    // has no item status. The query's note and earlier responses stay on the item as its record.
     private static bool ClosesQueryByDetermination(ChangeRequestSite item, Push push) =>
-        item.Status == ChangeItemStatus.Queried
-        && CaseManagementStatusMapping.ForStatusPush(push.Request.ToStateId) == ApplicationStatus.AwaitingDecision;
+        item.Status == ChangeItemStatus.Queried && CaseManagementStatusMapping.ClosesQueryForDetermination(push.Request);
 
-    /// <summary>
-    /// RA-884: Case Management's action id for duly making an item whilst its query is open: a queried → queried
-    /// self-loop, so its push (<c>toStateId</c> "queried") sets no status and the item stays Queried. It carries the
-    /// duly make's payment date, which is recorded as a duly-made push's is.
-    /// </summary>
-    internal const string DulyMakeWhilstQueriedActionId = "duly-make-during-query";
-
-    private static bool IsDulyMakeWhilstQueried(StatusChangedFromCaseManagementRequest request) =>
-        string.Equals(request.ActionId, DulyMakeWhilstQueriedActionId, StringComparison.Ordinal);
-
-    private static void LogQueryClosedByDetermination(ILogger logger, ChangeRequestSite item, Push push)
+    private static void LogQueryClosedByDetermination(
+        ILogger logger,
+        ChangeRequestSite item,
+        Push push,
+        QueriedItemRules.SentResponseNotRestored notRestored
+    )
     {
+        // AC20: what was sent and has gone from the item since has no copy to put back, so the item may not be what
+        // Case Management last received.
+        if (!notRestored.IsEmpty)
+            logger.LogWarning(
+                "Change request status push: query closed by determination, but what was sent and has since gone from item {ItemId} could not be put back: besFileIds={BesFileIds} interimChangeIds={InterimChangeIds} for workItemId={WorkItemId} correlationId={CorrelationId}",
+                item.ItemId,
+                string.Join(",", notRestored.BesFileIds),
+                string.Join(",", notRestored.InterimChangeIds),
+                push.WorkItemId,
+                push.CorrelationId
+            );
+
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(

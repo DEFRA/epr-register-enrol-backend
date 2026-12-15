@@ -206,9 +206,23 @@ public sealed record InterimSiteResponse(
 
 public sealed record NotificationStatusResult(string? NotificationStatus, DateTime? SlaDueDate);
 
-// RA-884: IsRefused means ManagementBe answered 409 (the item is no longer queried there, e.g. a determination is
-// closing the query), which the caller tells apart from an outage.
-public sealed record ResumeFromQueryResult(bool IsSuccess, bool IsRefused = false);
+public sealed record ResumeFromQueryResult(ResumeFromQueryOutcome Outcome)
+{
+    public static readonly ResumeFromQueryResult Resumed = new(ResumeFromQueryOutcome.Resumed);
+    public static readonly ResumeFromQueryResult Refused = new(ResumeFromQueryOutcome.Refused);
+    public static readonly ResumeFromQueryResult Failed = new(ResumeFromQueryOutcome.Failed);
+
+    public bool IsSuccess => Outcome == ResumeFromQueryOutcome.Resumed;
+}
+
+// RA-884: Refused means ManagementBe answered 409 (the item is no longer queried there, e.g. a determination is
+// closing the query), which the caller tells apart from an outage. Failed is every other problem.
+public enum ResumeFromQueryOutcome
+{
+    Resumed,
+    Refused,
+    Failed,
+}
 
 // Refused means ManagementBe answered 409: the application has already been decided.
 // Failed is every other problem, which the caller still reports as a service fault.

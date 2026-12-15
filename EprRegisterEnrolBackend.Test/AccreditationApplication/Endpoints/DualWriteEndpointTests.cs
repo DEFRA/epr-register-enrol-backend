@@ -1604,7 +1604,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(new ResumeFromQueryResult(true));
+            .Returns(ResumeFromQueryResult.Resumed);
         return (through ?? _client).PostAsJsonAsync(
             AppUrl(application, "resubmit"),
             new

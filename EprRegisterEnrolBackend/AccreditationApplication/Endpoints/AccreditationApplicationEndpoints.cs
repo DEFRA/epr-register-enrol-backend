@@ -3578,19 +3578,7 @@ public static class AccreditationApplicationEndpoints
             return Results.Conflict("Application must be in 'Queried' status to resubmit.");
 
         var sectionKeys = application.Query?.QueriedSectionKeys ?? [];
-        var queriedSections = sectionKeys
-            .Select(key =>
-                AccreditationApplicationSections.TryMapCaseManagementKeyToSection(
-                    key,
-                    out var section
-                )
-                    ? section
-                    : (OperatorSection?)null
-            )
-            .Where(section => section is not null)
-            .Select(section => section!.Value)
-            .Distinct()
-            .ToList();
+        var queriedSections = QueriedSections(sectionKeys).ToList();
 
         var contactDetails = new QuerySubmitterContactDetails
         {
@@ -3617,9 +3605,12 @@ public static class AccreditationApplicationEndpoints
         // and the queried sections stay editable (Patch* no longer clears QueriedSectionKeys as a
         // side effect) for the whole time that call is in flight — so a section PATCH landing
         // during the round trip is invisible to the pre-round-trip `application` copy above. The
-        // snapshot/status values below must be derived from this fresh read, not that stale copy,
-        // or they silently overwrite a concurrent edit with outdated content.
-        var resubmission = new Resubmission(queriedSections, sectionKeys, contactDetails);
+        // status values below are derived from this fresh read, not that stale copy, so they
+        // never overwrite a concurrent edit with outdated content.
+        // RA-884 D3: the snapshots, though, are taken from `application`, the very copy sent to
+        // Case Management - a determination's close restores them as what Case Management was last
+        // sent, and an edit landing during the round trip never reached it.
+        var resubmission = new Resubmission(queriedSections, sectionKeys, contactDetails, application);
         var recorded = await unitOfWork.RunAsync(
             nameof(Resubmit),
             applicationId,
@@ -3653,7 +3644,7 @@ public static class AccreditationApplicationEndpoints
         ResumeFromQueryResult result
     )
     {
-        if (result.IsRefused)
+        if (result.Outcome == ResumeFromQueryOutcome.Refused)
         {
             var current = await persistence.GetByIdAsync(organisationId, applicationId);
             if (current is not null && current.ApplicationStatus != ApplicationStatus.Queried)
@@ -3669,7 +3660,8 @@ public static class AccreditationApplicationEndpoints
     private sealed record Resubmission(
         List<OperatorSection> QueriedSections,
         List<string> SectionKeys,
-        QuerySubmitterContactDetails ContactDetails
+        QuerySubmitterContactDetails ContactDetails,
+        AccreditationApplicationModel Sent
     );
 
     // RA-644 B8g: Resubmit's targeted update, run in the unit of work with the session.
@@ -3681,7 +3673,7 @@ public static class AccreditationApplicationEndpoints
         CancellationToken cancellationToken
     )
     {
-        var (queriedSections, sectionKeys, contactDetails) = resubmission;
+        var (queriedSections, sectionKeys, contactDetails, sent) = resubmission;
 
         // RA-519: built as a targeted $set/$push UpdateDefinition and persisted via
         // UpdateFieldsAsync below, rather than mutated in-memory and persisted via UpdateAsync's
@@ -3700,7 +3692,8 @@ public static class AccreditationApplicationEndpoints
                 AccreditationApplicationSections.BuildSnapshotUpdate(
                     freshApplication,
                     section,
-                    versionedAt
+                    versionedAt,
+                    sent
                 )
             );
 
@@ -4535,11 +4528,13 @@ public static class AccreditationApplicationEndpoints
         }
 
         // RA-884: a determination made whilst a query is open closes the query. Case Management
-        // pushes awaiting-decision for it; landing on a Queried application, that push takes the
-        // query away from the operator as Withdraw does, so they can no longer change the queried
-        // sections or resubmit (409), and the approved/rejected push that follows is legal.
+        // pushes its close action (to awaiting-decision) for it; landing on a Queried application,
+        // that push takes the query away from the operator as Withdraw does, so they can no longer
+        // change the queried sections or resubmit (409), and the approved/rejected push that
+        // follows is legal. Only the close action: another awaiting-decision push landing here
+        // while still Queried (an earlier push lost) must not put back content Case Management has.
         if (
-            mappedStatus == ApplicationStatus.AwaitingDecision
+            CaseManagementStatusMapping.ClosesQueryForDetermination(request)
             && application.ApplicationStatus == ApplicationStatus.Queried
         )
             CloseQueryByDetermination(logger, application, push);
@@ -4592,18 +4587,8 @@ public static class AccreditationApplicationEndpoints
                 );
         }
 
-        foreach (var section in queriedSections)
-        {
-            if (
-                AccreditationApplicationSections.GetSectionStatus(application, section)
-                == SectionStatus.Queried
-            )
-                AccreditationApplicationSections.SetSectionStatus(
-                    application,
-                    section,
-                    AccreditationApplicationSections.ComputeCurrentStatus(application, section)
-                );
-        }
+        foreach (var (section, status) in ReleasedQueriedSections(application, queriedSections))
+            AccreditationApplicationSections.SetSectionStatus(application, section, status);
 
         application.Query ??= new AccreditationApplicationQuery();
         application.Query.QueriedSectionKeys = [];
@@ -4633,6 +4618,21 @@ public static class AccreditationApplicationEndpoints
             .Where(section => section is not null)
             .Select(section => section!.Value)
             .Distinct();
+
+    // The status each queried section still Queried goes back to, by its content, when the query is
+    // taken away from the operator (Withdraw, a determination's close).
+    private static IEnumerable<(OperatorSection Section, SectionStatus Status)> ReleasedQueriedSections(
+        AccreditationApplicationModel application,
+        IEnumerable<OperatorSection> queriedSections
+    ) =>
+        queriedSections
+            .Where(section =>
+                AccreditationApplicationSections.GetSectionStatus(application, section)
+                == SectionStatus.Queried
+            )
+            .Select(section =>
+                (section, AccreditationApplicationSections.ComputeCurrentStatus(application, section))
+            );
 
     private const string DecisionAlreadyMadeWithdrawMessage =
         "A decision has already been made on this application, so it can no longer be withdrawn.";
@@ -4799,36 +4799,17 @@ public static class AccreditationApplicationEndpoints
         var sectionUpdates = new List<UpdateDefinition<AccreditationApplicationModel>>();
         if (wasQueried)
         {
-            var queriedSections = (freshApplication.Query?.QueriedSectionKeys ?? [])
-                .Select(key =>
-                    AccreditationApplicationSections.TryMapCaseManagementKeyToSection(
-                        key,
-                        out var section
-                    )
-                        ? section
-                        : (OperatorSection?)null
-                )
-                .Where(section => section is not null)
-                .Select(section => section!.Value)
-                .Distinct();
-
-            foreach (var section in queriedSections)
-            {
-                if (
-                    AccreditationApplicationSections.GetSectionStatus(freshApplication, section)
-                    == SectionStatus.Queried
-                )
-                    sectionUpdates.Add(
+            var queriedSections = QueriedSections(freshApplication.Query?.QueriedSectionKeys ?? []);
+            sectionUpdates.AddRange(
+                ReleasedQueriedSections(freshApplication, queriedSections)
+                    .Select(released =>
                         AccreditationApplicationSections.BuildSectionStatusUpdate(
                             freshApplication,
-                            section,
-                            AccreditationApplicationSections.ComputeCurrentStatus(
-                                freshApplication,
-                                section
-                            )
+                            released.Section,
+                            released.Status
                         )
-                    );
-            }
+                    )
+            );
 
             sectionUpdates.Add(BuildClearQueriedSectionKeysUpdate(freshApplication));
         }

@@ -116,7 +116,8 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         string toStateId,
         DateTime occurredAt,
         DateOnly? effectiveDate,
-        Guid? workItemId = null
+        Guid? workItemId = null,
+        string actionId = "some-action"
     ) =>
         _client.PostAsJsonAsync(
             StatusUrl(workItemId ?? _workItemId),
@@ -124,7 +125,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             {
                 toStateId,
                 toStateDisplayName = toStateId,
-                actionId = "some-action",
+                actionId,
                 actionDisplayName = "Some action",
                 occurredAt,
                 effectiveDate,
@@ -347,7 +348,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         SeedSubmittedRequest(ChangeItemStatus.Queried, Watermark);
         var closedAt = Watermark.AddMinutes(5);
 
-        var closed = await Push("awaiting-decision", closedAt);
+        var closed = await Push("awaiting-decision", closedAt, null, actionId: "close-query-for-determination");
 
         closed.StatusCode.Should().Be(HttpStatusCode.OK);
         Item().Status.Should().Be(ChangeItemStatus.DulyMade);
@@ -359,6 +360,21 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         approved.StatusCode.Should().Be(HttpStatusCode.OK);
         Item().Status.Should().Be(ChangeItemStatus.Approved);
         Item().ValidFrom.Should().Be(AccreditedFrom);
+    }
+
+    // Review F11: only Case Management's close action closes the query; another awaiting-decision push landing on an
+    // item still Queried here (an earlier push lost) leaves it Queried.
+    [Fact]
+    public async Task AwaitingDecisionByAnotherAction_OnAQueriedItem_LeavesItQueried()
+    {
+        SeedSubmittedRequest(ChangeItemStatus.Queried, Watermark);
+        var occurredAt = Watermark.AddMinutes(5);
+
+        var response = await Push("awaiting-decision", occurredAt, null, actionId: "submit-for-decision");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Queried);
+        Item().CaseManagementStatusUpdatedAt.Should().Be(occurredAt);
     }
 
     // ---------------------------------------------------------------- grant (RA-495 task 007)

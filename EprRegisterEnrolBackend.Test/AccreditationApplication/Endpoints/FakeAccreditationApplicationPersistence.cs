@@ -843,7 +843,12 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
             // conflict against the (already-incremented) stored record.
             Version = src.Version,
             Prns = src.Prns,
-            BusinessPlan = src.BusinessPlan,
+            // RA-884: was aliasing the stored record's own BusinessPlan, so an edit saved through one
+            // read showed up in every other read already handed out - hiding which copy a racing
+            // endpoint actually worked from.
+            BusinessPlan = BsonSerializer.Deserialize<AccreditationApplicationBusinessPlan>(
+                src.BusinessPlan.ToBsonDocument()
+            ),
             SamplingPlan = src.SamplingPlan,
             // RA-482: was aliasing the stored record's own OverseasSites/Sites list, same
             // isolation gap PreviousRegistrationNumbers/PreviousAccreditationNumbers were already

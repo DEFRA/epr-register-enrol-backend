@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.ReEx;
 using FluentAssertions;
@@ -445,7 +446,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         // FullName/Email/Role all omitted -> null on the wire.
         var response = await _client.PostAsJsonAsync(
@@ -502,7 +503,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -557,7 +558,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -597,7 +598,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -679,7 +680,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                     TestContext.Current.CancellationToken
                 );
                 webhookResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-                return new ResumeFromQueryResult(true);
+                return ResumeFromQueryResult.Resumed;
             });
 
         var response = await _client.PostAsJsonAsync(
@@ -718,6 +719,87 @@ public class AccreditationApplicationEndpointsLifecycleTests
         stored!.ApplicationStatus.Should().Be(ApplicationStatus.Updated);
         stored.Query!.QuerySubmissions.Should().ContainSingle();
         stored.Query.QueriedSectionKeys.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resubmit_SectionPatchedDuringTheCaseManagementCall_SnapshotsOnlyWhatWasSent()
+    {
+        // RA-884 D3: a determination's close restores the queried sections from the newest snapshot as
+        // "what Case Management was last sent", so the snapshot must be the copy actually sent - an edit
+        // landing while the resume-from-query call is in flight never reached Case Management.
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = workItemId;
+                a.BusinessPlan.OtherPercent = 100;
+                a.BusinessPlan.OtherDetail = "as sent";
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = ["business-plan"],
+                };
+            }
+        );
+
+        int? sentOtherPercent = null;
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(async call =>
+            {
+                sentOtherPercent = call.Arg<AccreditationApplicationModel>().BusinessPlan.OtherPercent;
+                var patch = await _client.PatchAsJsonAsync(
+                    $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/business-plan",
+                    new PatchBusinessPlanRequest
+                    {
+                        NewMarketsPercent = 100,
+                        OtherPercent = 0,
+                        NewMarketsDetail = "edited after sending",
+                        OtherDetail = "edited after sending",
+                    },
+                    TestContext.Current.CancellationToken
+                );
+                patch.StatusCode.Should().Be(HttpStatusCode.OK);
+                return ResumeFromQueryResult.Resumed;
+            });
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest { FullName = "Jane", Email = "jane@example.com", Role = "Manager" },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        sentOtherPercent.Should().Be(100);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        var snapshot = stored!.BusinessPlan.Versions.Should().ContainSingle().Subject;
+        snapshot.OtherPercent.Should().Be(100);
+        snapshot.NewMarketsPercent.Should().BeNull();
+        snapshot.NewMarketsDetail.Should().BeNull();
+        snapshot.OtherDetail.Should().Be("as sent");
+        // The edit itself is kept on the live section; only the snapshot is what was sent.
+        stored.BusinessPlan.NewMarketsPercent.Should().Be(100);
+        stored.BusinessPlan.OtherDetail.Should().Be("edited after sending");
+
+        AccreditationApplicationSections
+            .RestoreLastSent(stored, OperatorSection.BusinessPlan)
+            .Should()
+            .BeTrue();
+        stored.BusinessPlan.OtherPercent.Should().Be(100);
+        stored.BusinessPlan.NewMarketsPercent.Should().BeNull();
+        stored.BusinessPlan.NewMarketsDetail.Should().BeNull();
+        stored.BusinessPlan.OtherDetail.Should().Be("as sent");
     }
 
     [Fact]
@@ -779,7 +861,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                             "the nested, genuinely-first-to-persist request must succeed"
                         );
                 }
-                return new ResumeFromQueryResult(true);
+                return ResumeFromQueryResult.Resumed;
             });
 
         var response = await _client.PostAsJsonAsync(
@@ -1315,7 +1397,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
         var response = await PushStatusAsync(
             workItemId,
             "awaiting-decision",
-            "close-query-by-determination",
+            "close-query-for-determination",
             DateTime.UtcNow
         );
 
@@ -1340,7 +1422,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
             await PushStatusAsync(
                 workItemId,
                 "awaiting-decision",
-                "close-query-by-determination",
+                "close-query-for-determination",
                 DateTime.UtcNow
             )
         ).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1367,7 +1449,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
             await PushStatusAsync(
                 workItemId,
                 "awaiting-decision",
-                "close-query-by-determination",
+                "close-query-for-determination",
                 DateTime.UtcNow
             )
         ).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1394,7 +1476,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
         var app = SeedQueriedApplication(workItemId);
         var closedAt = DateTime.UtcNow;
         (
-            await PushStatusAsync(workItemId, "awaiting-decision", "close-query-by-determination", closedAt)
+            await PushStatusAsync(workItemId, "awaiting-decision", "close-query-for-determination", closedAt)
         ).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var response = await PushStatusAsync(
@@ -1506,6 +1588,37 @@ public class AccreditationApplicationEndpointsLifecycleTests
             )
         ).StatusCode.Should().Be(HttpStatusCode.OK);
         return (await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString()))!;
+    }
+
+    // Review F11: only Case Management's close action closes the query. Another awaiting-decision push landing on an
+    // application still Queried here (an earlier push lost) must not put back content Case Management did receive.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_AwaitingDecisionByAnotherAction_DoesNotCloseTheQuery()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["business-plan"],
+            a =>
+            {
+                a.BusinessPlan.NewInfrastructurePercent = 90;
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                a.BusinessPlan.Versions =
+                [
+                    new BusinessPlanSnapshot { NewInfrastructurePercent = 10, VersionedAt = SubmittedAt },
+                ];
+            }
+        );
+
+        (
+            await PushStatusAsync(workItemId, "awaiting-decision", "submit-for-decision", DateTime.UtcNow)
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var stored = (await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString()))!;
+        stored.BusinessPlan.NewInfrastructurePercent.Should().Be(90);
+        stored.BusinessPlan.SectionStatus.Should().Be(SectionStatus.Queried);
+        stored.Query!.QueriedSectionKeys.Should().Equal("business-plan");
     }
 
     [Fact]

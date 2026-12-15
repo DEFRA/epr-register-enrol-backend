@@ -6831,7 +6831,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(false)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Failed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -6892,7 +6892,7 @@ public class AccreditationApplicationEndpointsTests
             .Returns(_ =>
             {
                 meanwhile?.Invoke();
-                return Task.FromResult(new ResumeFromQueryResult(false, IsRefused: true));
+                return Task.FromResult(ResumeFromQueryResult.Refused);
             });
 
     [Fact]
@@ -6949,7 +6949,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -7009,7 +7009,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -7088,7 +7088,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -7166,7 +7166,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var addSite = ValidAddOrsRequest();
         addSite.Country = "Vietnam";

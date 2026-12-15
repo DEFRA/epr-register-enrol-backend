@@ -735,7 +735,7 @@ public static class QueriedItemEndpoints
         {
             // RA-884: ManagementBe refuses the resume once the regulator's determination is closing the query, and that
             // close is pushed here first: an item no longer Queried here is the loader's not-queried 409.
-            if (result.IsRefused && (await load()).Error is { } closed)
+            if (result.Outcome == ResumeFromQueryOutcome.Refused && (await load()).Error is { } closed)
                 return closed;
             return Results.Problem(
                 detail: "Your response could not be sent to the regulator. Try again.",
@@ -763,6 +763,14 @@ public static class QueriedItemEndpoints
         // here with the rest of what was sent), so case management drops it too.
         var sentAnswers = QueriedItemRules.Clone(item.Answers);
         var sentFileIds = newFiles.ConvertAll(f => f.FileId);
+        List<Guid> sentInterimChangeIds =
+        [
+            .. QueriedItemRules
+                .ResponseAdditions(item)
+                .Concat(QueriedItemRules.ResponseRemovals(item))
+                .Concat(QueriedItemRules.ResponseRemovedAdditions(item))
+                .Select(c => c.ChangeId),
+        ];
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             queried.Item.Query!.QuerySubmissions.Add(submission);
@@ -778,7 +786,7 @@ public static class QueriedItemEndpoints
             ArgumentNullException.ThrowIfNull(queried);
             if (!MatchesSent(sent, now, queried.Item, queried.Site))
             {
-                await RecordSentAsync(load, queried, (sentAnswers, sentFileIds), services);
+                await RecordSentAsync(load, queried, (sentAnswers, sentFileIds, sentInterimChangeIds), services);
                 break;
             }
         }
@@ -794,7 +802,7 @@ public static class QueriedItemEndpoints
     private static async Task RecordSentAsync(
         QueriedLoader load,
         QueriedItem loaded,
-        (ChangeRequestSiteAnswers Answers, List<string> FileIds) sent,
+        (ChangeRequestSiteAnswers Answers, List<string> FileIds, List<Guid> InterimChangeIds) sent,
         AccreditationChangeEndpoints.ChangeServices services
     )
     {
@@ -803,6 +811,7 @@ public static class QueriedItemEndpoints
         {
             queried.Item.Query!.AnswersSent = sent.Answers;
             queried.Item.Query.BesFileIdsSent = sent.FileIds;
+            queried.Item.Query.InterimChangeIdsSent = sent.InterimChangeIds;
             if (await services.Requests.UpdateAsync(queried.Request, services.CancellationToken))
                 return;
             var (error, reloaded) = await load();

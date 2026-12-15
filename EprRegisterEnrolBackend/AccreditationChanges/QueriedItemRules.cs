@@ -560,28 +560,46 @@ public static class QueriedItemRules
     /// <summary>
     /// RA-884 AC20: the query was closed by a determination, so the response the operator was making to it was never
     /// sent and the regulator never saw it. The item goes back to what case management last received: the answers when
-    /// the query was raised (or, after a resubmit whose save was refused, the answers it sent), no interim site added
-    /// or removed in the response and no submitted addition removed, and no BES file added since the query that was
-    /// not sent. A BES file the operator could not remove (one held at the query) is kept; a sent one deleted since
-    /// (another tab, after a refused save) has no copy left to put back.
+    /// the query was raised (or, after a resubmit whose save was refused, the answers it sent), the interim sites added
+    /// and removed and the submitted additions removed in that send (none without one), and no BES file added since
+    /// the query that was not sent. A BES file the operator could not remove (one held at the query) is kept. What was
+    /// sent and has since gone from the item (another tab, after a refused save) has no copy left to put back, so it
+    /// is returned for the caller to report.
     /// </summary>
-    public static void DiscardUnsentResponse(ChangeRequestSite item)
+    public static SentResponseNotRestored DiscardUnsentResponse(ChangeRequestSite item)
     {
         if (item.Query is not { } query)
-            return;
+            return new([], []);
 
-        foreach (var change in item.InterimSiteChanges.Where(c => c.InQueryResponse).ToList())
+        var sentChangeIds = query.InterimChangeIdsSent.ToHashSet();
+        foreach (var change in item.InterimSiteChanges.Where(c => c.InQueryResponse && !sentChangeIds.Contains(c.ChangeId)).ToList())
             RemoveOrUndo(item, change.ChangeId);
-        foreach (var removed in query.RemovedAdditions.ToList())
+        foreach (var removed in query.RemovedAdditions.Where(c => !sentChangeIds.Contains(c.ChangeId)).ToList())
             RemoveOrUndo(item, removed.ChangeId);
+        // A submitted addition the send removed and that has been restored since is removed again.
+        foreach (var restored in item.InterimSiteChanges.Where(c => !c.InQueryResponse && sentChangeIds.Contains(c.ChangeId)).ToList())
+            RemoveOrUndo(item, restored.ChangeId);
+        var held = item.InterimSiteChanges.Concat(query.RemovedAdditions).Select(c => c.ChangeId).ToHashSet();
 
         item.Answers = Clone(query.AnswersSent ?? query.AnswersAtQuery);
         // RA-667: a new ORS is listed by the name its answers give it.
         if (item.IsNewSite && item.Answers.SiteName is { } siteName)
             item.SiteName = siteName;
 
+        var sentFilesGone = SentBesFilesRemoved(item);
         var sentFileIds = query.BesFileIdsAtQuery.Concat(query.BesFileIdsSent).ToHashSet(StringComparer.Ordinal);
         item.BesEvidence?.BesEvidenceUploads.RemoveAll(f => !sentFileIds.Contains(f.FileId));
+
+        return new(sentFilesGone, [.. query.InterimChangeIdsSent.Where(id => !held.Contains(id))]);
+    }
+
+    /// <summary>
+    /// RA-884 AC20: what case management received in a refused save's send that a discard could not put back on the
+    /// item, because it has gone from it since: BES files, and interim site changes by their change id.
+    /// </summary>
+    public sealed record SentResponseNotRestored(List<string> BesFileIds, List<Guid> InterimChangeIds)
+    {
+        public bool IsEmpty => BesFileIds.Count == 0 && InterimChangeIds.Count == 0;
     }
 
     /// <summary>Clears what the previous query's response did, when the item is queried again.</summary>

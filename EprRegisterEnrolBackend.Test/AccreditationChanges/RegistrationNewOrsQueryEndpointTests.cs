@@ -33,7 +33,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                 Arg.Any<ChangeRequestQueryResponse>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(new ResumeFromQueryResult(true));
+            .Returns(ResumeFromQueryResult.Resumed);
         return (tests.Factory(configureServices: services => services.AddSingleton(caseWorking)), caseWorking);
     }
 

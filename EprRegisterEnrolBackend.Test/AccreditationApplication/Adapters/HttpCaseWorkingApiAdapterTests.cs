@@ -3667,8 +3667,7 @@ public class HttpCaseWorkingApiAdapterTests
         var result = await AdapterAnswering(status)
             .ResumeFromQueryAsync(app, QueryContact(), ["business-plan"], TestContext.Current.CancellationToken);
 
-        result.IsSuccess.Should().BeFalse();
-        result.IsRefused.Should().Be(refused);
+        result.Should().Be(refused ? ResumeFromQueryResult.Refused : ResumeFromQueryResult.Failed);
     }
 
     [Theory]
@@ -3688,7 +3687,6 @@ public class HttpCaseWorkingApiAdapterTests
                 TestContext.Current.CancellationToken
             );
 
-        result.IsSuccess.Should().BeFalse();
-        result.IsRefused.Should().Be(refused);
+        result.Should().Be(refused ? ResumeFromQueryResult.Refused : ResumeFromQueryResult.Failed);
     }
 }
