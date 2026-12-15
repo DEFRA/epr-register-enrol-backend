@@ -221,7 +221,10 @@ public static class AccreditationApplicationEndpoints
         ?? (
             AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
                 ? null
                 : Results.Conflict(
@@ -1584,7 +1587,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
         )
             return Results.Conflict(
@@ -1768,7 +1774,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
         )
             return Results.Conflict(
@@ -2183,7 +2192,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
         )
             return (
@@ -2308,7 +2320,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
         )
             return Results.Conflict(
@@ -2377,7 +2392,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.OverseasSites?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.OverseasSites
+                )
             )
         )
             return Results.Conflict(
@@ -2940,7 +2958,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.BesEvidence?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.BesEvidence
+                )
             )
         )
             return Results.Conflict(
@@ -3027,7 +3048,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.BesEvidence?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.BesEvidence
+                )
             )
         )
             return Results.Conflict(
@@ -3075,7 +3099,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.BesEvidence?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.BesEvidence
+                )
             )
         )
             return (
@@ -3280,7 +3307,10 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                application.BesEvidence?.SectionStatus ?? SectionStatus.NotStarted
+                AccreditationApplicationSections.GetEditabilitySectionStatus(
+                    application,
+                    OperatorSection.BesEvidence
+                )
             )
         )
             return Results.Conflict(
@@ -3577,7 +3607,9 @@ public static class AccreditationApplicationEndpoints
         if (application.ApplicationStatus != ApplicationStatus.Queried)
             return Results.Conflict("Application must be in 'Queried' status to resubmit.");
 
-        var sectionKeys = application.Query?.QueriedSectionKeys ?? [];
+        var sectionKeys = AccreditationApplicationSections.WithOrsBesPair(
+            application.Query?.QueriedSectionKeys ?? []
+        );
         var queriedSections = sectionKeys
             .Select(key =>
                 AccreditationApplicationSections.TryMapCaseManagementKeyToSection(
@@ -3675,32 +3707,33 @@ public static class AccreditationApplicationEndpoints
         var sectionUpdates = new List<UpdateDefinition<AccreditationApplicationModel>>();
         foreach (var section in queriedSections)
         {
-            sectionUpdates.Add(
-                AccreditationApplicationSections.BuildSnapshotUpdate(
-                    freshApplication,
-                    section,
-                    versionedAt
-                )
-            );
-
             // Every queried section is still Queried here — the Patch* endpoints no longer clear
-            // it as a side effect of an in-progress edit — so this branch fires for all of them,
-            // touched or not, and ComputeCurrentStatus resolves each to its real value now that
-            // the operator is done.
-            if (
+            // it as a side effect of an in-progress edit — so ComputeCurrentStatus resolves each
+            // to its real value now that the operator is done. Overseas sites and BES evidence
+            // are answered as a pair (RA-903), so both are recomputed even when only one of them
+            // was saved as Queried, which also clears a BES InProgress left by a site edit.
+            var recomputeStatus =
                 AccreditationApplicationSections.GetSectionStatus(freshApplication, section)
-                == SectionStatus.Queried
-            )
-                sectionUpdates.Add(
-                    AccreditationApplicationSections.BuildSectionStatusUpdate(
+                    == SectionStatus.Queried
+                || section is OperatorSection.OverseasSites or OperatorSection.BesEvidence;
+
+            sectionUpdates.Add(
+                recomputeStatus
+                    ? AccreditationApplicationSections.BuildSnapshotAndStatusUpdate(
                         freshApplication,
                         section,
+                        versionedAt,
                         AccreditationApplicationSections.ComputeCurrentStatus(
                             freshApplication,
                             section
                         )
                     )
-                );
+                    : AccreditationApplicationSections.BuildSnapshotUpdate(
+                        freshApplication,
+                        section,
+                        versionedAt
+                    )
+            );
         }
 
         var querySubmission = new QuerySubmission
@@ -4857,7 +4890,7 @@ public static class AccreditationApplicationEndpoints
         if (
             !AccreditationApplicationSections.IsSectionEditable(
                 application.ApplicationStatus,
-                AccreditationApplicationSections.GetSectionStatus(application, section)
+                AccreditationApplicationSections.GetEditabilitySectionStatus(application, section)
             )
         )
             return Results.Conflict("Section is not editable in the application's current status.");
