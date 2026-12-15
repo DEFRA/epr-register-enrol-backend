@@ -39,6 +39,16 @@ public sealed record OrsIdRegistration(
     /// <summary>The applications an alignment checks, reports and sends to Case Management.</summary>
     public IEnumerable<AccreditationApplicationModel> LiveApplications =>
         Applications.Where(a => a.ApplicationStatus.IsLive());
+
+    /// <summary>
+    /// The application an alignment migrates and syncs the domain model from: the latest live one holding the
+    /// registration id, because the migration reaches the registration's other applications only by that id.
+    /// </summary>
+    public AccreditationApplicationModel ApplicationToSync =>
+        Applications
+            .OrderBy(a => !string.IsNullOrWhiteSpace(a.RegistrationId))
+            .ThenBy(a => a.ApplicationStatus.IsLive())
+            .Last();
 }
 
 public sealed record OrsIdRegistrationLookup(OrsIdRegistrationLookupOutcome Outcome, OrsIdRegistration? Registration);

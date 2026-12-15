@@ -103,6 +103,15 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
             );
     }
 
+    private DualWriteUnitOfWork DualWrites() =>
+        new(
+            _factory,
+            new ApplicationGroupMigrator(_applications, _stores, _clock),
+            new ApplicationModelSync(_applications, _stores, _clock, NullLogger<ApplicationModelSync>.Instance),
+            new DualWriteMetrics(new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>()),
+            NullLogger<DualWriteUnitOfWork>.Instance
+        );
+
     private OrsIdAlignmentService Service(
         bool dualWrite = true,
         bool legacyWrites = true,
@@ -110,16 +119,7 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         IChangeRequestPersistence? changeRequests = null
     )
     {
-        var meters = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
-        IDualWriteUnitOfWork unitOfWork = (dualWrite
-            ? new DualWriteUnitOfWork(
-                _factory,
-                new ApplicationGroupMigrator(_applications, _stores, _clock),
-                new ApplicationModelSync(_applications, _stores, _clock, NullLogger<ApplicationModelSync>.Instance),
-                new DualWriteMetrics(meters),
-                NullLogger<DualWriteUnitOfWork>.Instance
-            )
-            : new LegacyOnlyUnitOfWork());
+        IDualWriteUnitOfWork unitOfWork = dualWrite ? DualWrites() : new LegacyOnlyUnitOfWork();
         if (commitFails)
         {
             unitOfWork = new CommitFailsUnitOfWork(unitOfWork);
@@ -410,13 +410,28 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         );
     }
 
-    // The model holds one ORS per ID for the registration, and the sync creates one for an ID it does not find. Here it
-    // syncs the withdrawn application straight after the correction, because that is the registration's latest.
+    // The model holds one ORS per ID for the registration, and the sync creates one for an ID it does not find.
     [Fact]
     public async Task AlignAsync_KeepsAnEndedApplicationsCopyInStepWithTheModel_SoItsSyncCreatesNoOrs()
     {
         await SeedApplicationAsync(2026, ApplicationStatus.Approved, "AP2026", WorkItem2026, ReExRegistrationId, Site(7, "007"));
         await SeedEndedApplicationAsync(2027, ApplicationStatus.Withdrawn, Site(7, "007"));
+
+        var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "012")));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        (await LegacyOrsIdsAsync()).Should().Equal("012", "012");
+        var ended = (await _applications.GetByRegistrationReferenceAsync(Number, null, Ct)).Single(a => a.Year == 2027);
+        await DualWrites().RunAsync("AnyWrite", ended.Id.ToString()!, (_, _) => Task.FromResult(Results.Ok()), Ct);
+        (await ModelOrsIdsAsync()).Should().Equal("012");
+    }
+
+    // The model is migrated and synced from one application, and reaches the others by the registration id it holds.
+    [Fact]
+    public async Task AlignAsync_CorrectsTheModel_WhenTheLatestApplicationIsWithdrawnAndHoldsNoRegistrationId()
+    {
+        await SeedApplicationAsync(2026, ApplicationStatus.Approved, "AP2026", WorkItem2026, ReExRegistrationId, Site(7, "007"));
+        await SeedApplicationAsync(2027, ApplicationStatus.Withdrawn, "AP2027-ended", EndedWorkItem, null, Site(7, "007"));
 
         var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "012")));
 

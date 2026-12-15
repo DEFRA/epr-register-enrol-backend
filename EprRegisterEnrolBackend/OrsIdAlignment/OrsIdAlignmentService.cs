@@ -146,13 +146,12 @@ public sealed class OrsIdAlignmentService(
         // holding the ID it is asked for unchanged.
         var sentToCaseManagement = new List<CaseManagementOrsIdCorrection>();
         var committed = false;
-        var latest = readBefore.Applications[^1];
 
         try
         {
             var result = await unitOfWork.RunAsync(
                 Operation,
-                latest.Id.ToString()!,
+                readBefore.ApplicationToSync.Id.ToString()!,
                 (session, token) => ApplyInTransactionAsync(alignment, sentToCaseManagement, session, token),
                 cancellationToken
             );
