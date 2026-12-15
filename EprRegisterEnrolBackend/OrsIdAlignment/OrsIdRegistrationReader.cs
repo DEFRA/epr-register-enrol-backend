@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.Registrations;
+using EprRegisterEnrolBackend.Utils;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.OrsIdAlignment;
@@ -88,10 +89,28 @@ public sealed class OrsIdRegistrationReader(
         applicationsOfNumber
             .SelectMany(a =>
                 (a.OverseasSites?.Sites ?? []).Select(s =>
-                    new OrsSiteRecord(a.Id.ToString()!, a.Year, s.SiteId, s.OrsId, s.SiteName, s.Country)
+                    new OrsSiteRecord(a.Id.ToString()!, a.Year, s.SiteId, s.OrsId, s.SiteName, s.Country, AddressOf(s))
                 )
             )
             .ToList();
+
+    // Joined from its parts, because the stored one-line address holds the country after an operator's edit and not after
+    // a seed. A site seeded before RA-580-2 has only the one line. Parts with no first line do not say where a site is.
+    private static string? AddressOf(OverseasSiteModel site)
+    {
+        var parts = AddressFormatting.Join(
+            site.AddressLine1,
+            site.AddressLine2,
+            site.TownOrCity,
+            site.StateOrRegion,
+            site.Postcode
+        );
+        if (parts.Length == 0)
+        {
+            return site.SiteAddress;
+        }
+        return string.IsNullOrWhiteSpace(site.AddressLine1) ? null : parts;
+    }
 
     // With in-year changes off there is no change request persistence, and so no change request.
     private async Task<List<AccreditationChangeRequest>> ChangeRequestsAsync(

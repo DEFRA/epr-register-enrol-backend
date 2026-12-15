@@ -2,19 +2,22 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 
 /// <summary>
 /// RA-867: one year's record of an overseas reprocessing site (ORS) on a registration: a site on
-/// that year's legacy application. The same ORS appears once per year, under the same ORS ID.
+/// that year's legacy application. The same ORS appears under the same ORS ID in every year, and on every application
+/// of one year, such as a withdrawn application and the one started in its place.
 /// </summary>
 /// <param name="ApplicationId">The legacy application's id.</param>
 /// <param name="Year">The application's year.</param>
 /// <param name="SiteId">The site's number on that application.</param>
 /// <param name="OrsId">The ORS ID it holds, exactly as stored, or null when it has none.</param>
+/// <param name="Address">The site's address on one line, without its country, or null when it has none.</param>
 public sealed record OrsSiteRecord(
     string ApplicationId,
     int Year,
     int SiteId,
     string? OrsId,
     string? SiteName,
-    string? Country
+    string? Country,
+    string? Address
 );
 
 /// <summary>A new ORS on an open in-year change request: it holds an ID but cannot be changed here.</summary>

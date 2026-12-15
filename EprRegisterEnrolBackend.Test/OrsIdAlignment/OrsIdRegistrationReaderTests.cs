@@ -142,10 +142,38 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
         registration.Applications.Select(a => a.Id).Should().Equal(y2026.Id, y2027.Id);
         registration.Holdings.Sites.Should().BeEquivalentTo(
             [
-                new OrsSiteRecord(y2026.Id.ToString()!, 2026, 1, "001", "Site 1", "France"),
-                new OrsSiteRecord(y2027.Id.ToString()!, 2027, 1, "001", "Site 1", "France"),
-                new OrsSiteRecord(y2027.Id.ToString()!, 2027, 2, null, "Site 2", "France"),
+                new OrsSiteRecord(y2026.Id.ToString()!, 2026, 1, "001", "Site 1", "France", null),
+                new OrsSiteRecord(y2027.Id.ToString()!, 2027, 1, "001", "Site 1", "France", null),
+                new OrsSiteRecord(y2027.Id.ToString()!, 2027, 2, null, "Site 2", "France", null),
             ]
+        );
+    }
+
+    [Fact]
+    public async Task ReadAsync_ReadsASitesAddress_FromItsParts_OrAsOneLineWhenItHasNone()
+    {
+        var inParts = Site(1, "001");
+        inParts.AddressLine1 = "1 Havenweg";
+        inParts.AddressLine2 = "Unit 4";
+        inParts.TownOrCity = "Rotterdam";
+        inParts.StateOrRegion = "Zuid-Holland";
+        inParts.Postcode = "3011 AA";
+        // The operator's edit writes the one line with the country, and a seed writes it without.
+        inParts.SiteAddress = "1 Havenweg, Rotterdam, Netherlands";
+        // Seeded before the address parts were mapped (RA-580-2).
+        var oneLine = Site(2, "002");
+        oneLine.SiteAddress = "1 Havenweg, Unit 4, Rotterdam";
+        var noFirstLine = Site(3, "003");
+        noFirstLine.TownOrCity = "Rotterdam";
+        noFirstLine.SiteAddress = "Rotterdam";
+        await ApplicationAsync(2027, sites: [inParts, oneLine, noFirstLine]);
+
+        var registration = (await Reader().ReadAsync(Number, null, Ct)).Registration!;
+
+        registration.Holdings.Sites.Select(s => s.Address).Should().Equal(
+            "1 Havenweg, Unit 4, Rotterdam, Zuid-Holland, 3011 AA",
+            "1 Havenweg, Unit 4, Rotterdam",
+            null
         );
     }
 

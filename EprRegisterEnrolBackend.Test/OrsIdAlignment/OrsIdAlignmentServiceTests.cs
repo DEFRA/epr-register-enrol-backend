@@ -360,6 +360,99 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         ErrorCodes(body).Should().Equal("request_id_reused");
     }
 
+    // An operator withdraws a 2027 application and starts again: Re/Ex seeds the same site, with the same ID, on both.
+    private static readonly Guid WithdrawnWorkItem = Guid.Parse("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a28");
+
+    private static OverseasSiteModel Riverside(int siteId) =>
+        new()
+        {
+            SiteId = siteId,
+            OrsId = "007",
+            SiteName = "Riverside Glass",
+            AddressLine1 = "1 Havenweg",
+            TownOrCity = "Rotterdam",
+            Country = "Netherlands",
+        };
+
+    private async Task SeedWithdrawnAndRestartedAsync(OverseasSiteModel onWithdrawn, OverseasSiteModel onRestarted)
+    {
+        foreach (
+            var (reference, status, workItem, site) in new[]
+            {
+                ("AP2027-withdrawn", ApplicationStatus.Withdrawn, WithdrawnWorkItem, onWithdrawn),
+                ("AP2027", ApplicationStatus.Approved, WorkItem2027, onRestarted),
+            }
+        )
+        {
+            (await _applications.CreateAsync(
+                new AccreditationApplicationModel
+                {
+                    OrganisationId = "6512a0f0c0ffee0000000001",
+                    RegistrationId = ReExRegistrationId,
+                    OrgId = 999999,
+                    OrganisationName = "Test Exporter Ltd",
+                    Nation = Nation.England,
+                    Year = 2027,
+                    MaterialType = MaterialType.Plastic,
+                    ApplicationStatus = status,
+                    ApplicationReference = reference,
+                    RegistrationReference = Number,
+                    CaseManagementWorkItemId = workItem,
+                    OverseasSites = new AccreditationApplicationOverseasSites { Sites = [site] },
+                }
+            )).Should().NotBeNull();
+        }
+    }
+
+    [Fact]
+    public async Task AlignAsync_CorrectsOneSiteOnAWithdrawnAndARestartedApplication_EverywhereItIsHeld()
+    {
+        await SeedWithdrawnAndRestartedAsync(Riverside(siteId: 7), Riverside(siteId: 9));
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "012")));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        body.GetProperty("pairs").EnumerateArray().Single().GetProperty("years").EnumerateArray().Select(y => y.GetInt32()).Should().Equal(2027);
+        body.GetProperty("applications").EnumerateArray().Select(a => a.GetProperty("applicationReference").GetString())
+            .Should().Equal("AP2027-withdrawn", "AP2027");
+        (await LegacyOrsIdsAsync()).Should().Equal("012", "012");
+        (await ModelOrsIdsAsync()).Should().Equal("012");
+        var accreditation = (await _stores.Accreditations.Versions.FindAllCurrentAsync(
+            Builders<AccreditationEntity>.Filter.Empty,
+            cancellationToken: Ct
+        )).Should().ContainSingle().Subject;
+        accreditation.AccreditationOverseasSites.Select(s => s.OrsId).Should().Equal("012");
+        CaseManagementCalls().Should().ContainSingle().Which.WorkItems.Should().BeEquivalentTo(
+            [
+                new CaseManagementOrsIdWorkItem(WithdrawnWorkItem, [new CaseManagementOrsIdSite("7", "007", "012")]),
+                new CaseManagementOrsIdWorkItem(WorkItem2027, [new CaseManagementOrsIdSite("9", "007", "012")]),
+            ]
+        );
+    }
+
+    // The edit and promote routes keep a site's ORS ID whatever details the operator enters, so one seeded site can
+    // become another on one application only. Its undo stack still starts with the seeded site.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AlignAsync_RefusesAnId_WhenOneApplicationsSiteWasEditedIntoAnother(bool dryRun)
+    {
+        var edited = Riverside(siteId: 7);
+        edited.PreviousSites = [Riverside(siteId: 7)];
+        edited.SiteName = "Hillside Glass";
+        edited.AddressLine1 = "9 Kaai";
+        edited.TownOrCity = "Antwerp";
+        edited.Country = "Belgium";
+        await SeedWithdrawnAndRestartedAsync(edited, Riverside(siteId: 7));
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "012")), dryRun);
+
+        status.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(body).Should().Equal("ambiguous_ors_id");
+        (await LegacyOrsIdsAsync()).Should().Equal("007", "007");
+        CaseManagementCalls().Should().BeEmpty();
+    }
+
     // RA-867 review: Case Management only ever received an application's selected sites, so a deselected site's
     // correction is not sent to that application's work item. Legacy is still corrected.
     [Fact]

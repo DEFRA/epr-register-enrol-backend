@@ -15,7 +15,8 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 /// <list type="number">
 ///   <item><b>Each pair</b> must have a <c>from</c>, a <c>to</c> that is blank or <c>001</c> to
 ///   <c>999</c>, a <c>from</c> listed once, held by an ORS now (else <c>stale_ors_id</c>) and by
-///   only one site in any year (else <c>ambiguous_ors_id</c>).</item>
+///   only one site in any year (else <c>ambiguous_ors_id</c>). One site can be on several applications of a year, and
+///   then changes on each: see <see cref="AreOneSite"/>.</item>
 ///   <item><b>Clashes</b>, checked once every pair passes: two pairs may not end on the same ID
 ///   (<c>duplicate_ors_id</c>), and a <c>to</c> may not be held by an ORS outside the request or a
 ///   new ORS on an open change request (<c>ors_id_taken</c>).</item>
@@ -103,10 +104,10 @@ public static partial class OrsIdAlignmentPlanner
             {
                 errors.Add(new(OrsIdProblemKind.Conflict, "stale_ors_id", $"No ORS on this registration holds '{from}' now.", [from]));
             }
-            else if (records.GroupBy(r => r.Year).Any(year => year.Count() > 1))
+            else if (IsAmbiguous(records))
             {
                 errors.Add(
-                    new(OrsIdProblemKind.Conflict, "ambiguous_ors_id", $"More than one site holds '{from}' in the same year. Fix it by hand.", [from])
+                    new(OrsIdProblemKind.Conflict, "ambiguous_ors_id", $"More than one record in the same year holds '{from}', and they cannot be shown to be one site. Fix it by hand.", [from])
                 );
             }
         }
@@ -206,7 +207,7 @@ public static partial class OrsIdAlignmentPlanner
             var from = pair.From!;
             var to = newIds[from];
             var records = recordsById[from];
-            var latest = records.MaxBy(r => r.Year)!;
+            var latest = records.OrderBy(r => r.Year).Last();
             var outcome = OutcomeOf(pair, from, to);
 
             pairResults.Add(
@@ -252,13 +253,35 @@ public static partial class OrsIdAlignmentPlanner
             {
                 warnings.Add(new(OrsIdProblemKind.Unprocessable, "ors_id_malformed", $"'{id}' is not a valid ORS ID.", [id]));
             }
-            if (recordsById[id].GroupBy(r => r.Year).Any(year => year.Count() > 1))
+            if (IsAmbiguous(recordsById[id]))
             {
-                warnings.Add(new(OrsIdProblemKind.Conflict, "ambiguous_ors_id", $"More than one site holds '{id}' in the same year.", [id]));
+                warnings.Add(new(OrsIdProblemKind.Conflict, "ambiguous_ors_id", $"More than one record in the same year holds '{id}', and they cannot be shown to be one site.", [id]));
             }
         }
         return warnings;
     }
+
+    private static bool IsAmbiguous(List<OrsSiteRecord> recordsOfOneId) =>
+        recordsOfOneId.GroupBy(r => r.Year).Any(year => !AreOneSite([.. year]));
+
+    /// <summary>
+    /// Whether one year's records of an ORS ID are one site: each on its own application, as when an operator withdraws
+    /// an application and starts again, and all with the same name, address and country now. A record lacking any of
+    /// those is not shown to be the same site as another.
+    /// </summary>
+    /// <remarks>
+    /// The ORS ID is no proof by itself: Re/Ex and this service both give them out. Nor are the details a record was
+    /// seeded with, because an operator can edit a site into a different one and it keeps its ID.
+    /// </remarks>
+    private static bool AreOneSite(List<OrsSiteRecord> records) =>
+        records.Count == 1
+        || (
+            records.DistinctBy(r => r.ApplicationId).Count() == records.Count
+            && records.TrueForAll(r => !IsBlank(r.SiteName) && !IsBlank(r.Address) && !IsBlank(r.Country))
+            && records.DistinctBy(r => (Normalise(r.SiteName), Normalise(r.Address), Normalise(r.Country))).Count() == 1
+        );
+
+    private static string Normalise(string? value) => (value ?? "").Trim().ToUpperInvariant();
 
     private static OrsIdChangeOutcome OutcomeOf(OrsIdPair pair, string from, string to)
     {
