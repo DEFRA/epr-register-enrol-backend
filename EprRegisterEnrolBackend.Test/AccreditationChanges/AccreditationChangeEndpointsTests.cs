@@ -762,12 +762,13 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
     private static List<BesEvidenceFileModel> BesFiles(string prefix, int count) =>
         Enumerable.Range(1, count).Select(i => BesFile($"{prefix}-{i}", $"{prefix}-{i}.pdf")).ToList();
 
-    // France is in the EU and OECD; India stops needing evidence once its conditions of export are
-    // met, judged on the effective values (the ORS's own or the operator's answers).
+    // RA-902: France is in the EU and OECD; India stops needing evidence once its conditions of export are met, judged
+    // on the effective values (the ORS's own or the operator's answers). An add takes the files all the same, as
+    // optional ones: offered, not required, and not a missing field.
     [Theory]
     [InlineData(901910, false)]
     [InlineData(901911, true)]
-    public async Task BesEvidence_SiteThatDoesNotNeedIt_Returns422AndAttachesNothing(int siteId, bool conditionsMet)
+    public async Task BesEvidence_AnAddForASiteThatDoesNotNeedIt_TakesAnOptionalFile(int siteId, bool conditionsMet)
     {
         await AddSite(siteId);
         if (conditionsMet)
@@ -780,8 +781,27 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
             Ct
         );
 
-        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        _factory.FakeChangeRequests.All.Single().Sites.Single().BesEvidence.Should().BeNull();
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var site = SiteIn(await ReadJson(response), siteId);
+        site.GetProperty("besEvidenceOffered").GetBoolean().Should().BeTrue();
+        site.GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
+        Strings(site.GetProperty("missingFields")).Should().NotContain("besEvidence");
+        _factory.FakeChangeRequests.All.Single().Sites.Single().BesEvidence!.BesEvidenceUploads.Single().Filename
+            .Should().Be("bes.pdf");
+    }
+
+    [Fact]
+    public async Task BesEvidence_AnAddIsOfferedWhetherOrNotTheRuleRequiresIt()
+    {
+        await AddSite(901910);
+        await AddSite(901911);
+
+        var view = (await Get()).GetProperty("activeRequest");
+
+        SiteIn(view, 901910).GetProperty("besEvidenceOffered").GetBoolean().Should().BeTrue();
+        SiteIn(view, 901910).GetProperty("besEvidenceRequired").GetBoolean().Should().BeFalse();
+        SiteIn(view, 901911).GetProperty("besEvidenceOffered").GetBoolean().Should().BeTrue();
+        SiteIn(view, 901911).GetProperty("besEvidenceRequired").GetBoolean().Should().BeTrue();
     }
 
     [Fact]
