@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Config;
+using EprRegisterEnrolBackend.DomainModel.ReadModel;
 using EprRegisterEnrolBackend.Payments;
 using static EprRegisterEnrolBackend.AccreditationChanges.AccreditationChangeEndpoints;
 using static EprRegisterEnrolBackend.AccreditationChanges.ChangeRequestEndpointHelpers;
@@ -35,7 +36,15 @@ internal static class TonnageBandUpgradeEndpoints
         group.MapPost($"{Route}/requests/current/submit", Submit);
     }
 
-    internal sealed record YearServices(TimeProvider Clock, IConfiguration Configuration);
+    internal const string NotInModelMessage =
+        "This accreditation's tonnage band cannot be upgraded yet: its record in the domain model is missing.";
+
+    // The clock and configuration for the current year, and the domain model the grant writes the band to.
+    internal sealed record EligibilityServices(
+        TimeProvider Clock,
+        IConfiguration Configuration,
+        ModelAccreditations Model
+    );
 
     // The accreditation a tonnage band upgrade is asked for, its registration and its band now: the recorded one, or
     // "Up to 500 tonnes" when it has none (AC17, BandAssumed).
@@ -51,22 +60,32 @@ internal static class TonnageBandUpgradeEndpoints
 
     // A granted (Approved) accreditation of either type, for the current year. One with no band recorded is taken to
     // be on the lowest (TonnageUpgradeCharges.CurrentBand). Every accreditation has stored its registration id since
-    // RA-492; a legacy one without is refused, as the draft is the registration's.
+    // RA-492; a legacy one without is refused, as the draft is the registration's. With DomainModel:DualWrite on, the
+    // domain model must hold its Accreditation too: the grant writes the band to it (ChangeRequestTonnageGrant) and
+    // fails without it, so an upgrade that could never be granted is not taken (or paid for). requireModel is false
+    // only to cancel a draft, which can always be done.
     private static async Task<(IResult? Error, Eligible? Eligible)> LoadEligibleAsync(
         string organisationId,
         string applicationId,
         ChangeServices services,
-        YearServices year
+        EligibilityServices eligibility,
+        bool requireModel = true
     )
     {
         var (error, accreditation) = await LoadGrantedAsync(organisationId, applicationId, services);
         if (error is not null)
             return (error, null);
         if (
-            accreditation!.Year != CurrentYear.Now(year.Clock, year.Configuration)
+            accreditation!.Year != CurrentYear.Now(eligibility.Clock, eligibility.Configuration)
             || accreditation.RegistrationId is not { } registrationId
         )
             return (Results.Conflict(NotCurrentYearMessage), null);
+        if (
+            requireModel
+            && eligibility.Model.Enabled
+            && await eligibility.Model.FindCurrentAsync(accreditation.Id!.Value, services.CancellationToken) is null
+        )
+            return (Results.Conflict(NotInModelMessage), null);
         var (band, assumed) = TonnageUpgradeCharges.CurrentBand(accreditation);
         return (null, new Eligible(accreditation, registrationId, band, assumed));
     }
@@ -120,11 +139,11 @@ internal static class TonnageBandUpgradeEndpoints
         string organisationId,
         string applicationId,
         [AsParameters] ChangeServices services,
-        [AsParameters] YearServices year,
+        [AsParameters] EligibilityServices eligibility,
         IPaymentPersistence payments
     )
     {
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, eligibility);
         if (error is not null)
             return error;
         var requests = await TonnageRequestsAsync(organisationId, eligible!, services);
@@ -166,10 +185,10 @@ internal static class TonnageBandUpgradeEndpoints
         string organisationId,
         string applicationId,
         [AsParameters] ChangeServices services,
-        [AsParameters] YearServices year
+        [AsParameters] EligibilityServices eligibility
     )
     {
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, eligibility);
         if (error is not null)
             return error;
         var draft = DraftOf(await TonnageRequestsAsync(organisationId, eligible!, services), applicationId);
@@ -183,10 +202,10 @@ internal static class TonnageBandUpgradeEndpoints
         string applicationId,
         TonnageBandUpgradeBody body,
         [AsParameters] ChangeServices services,
-        [AsParameters] YearServices year
+        [AsParameters] EligibilityServices eligibility
     )
     {
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, eligibility);
         if (error is not null)
             return error;
         if (BandProblem(eligible!, body) is { } bandProblem)
@@ -238,10 +257,10 @@ internal static class TonnageBandUpgradeEndpoints
         string applicationId,
         TonnageBandUpgradeBody body,
         [AsParameters] ChangeServices services,
-        [AsParameters] YearServices year
+        [AsParameters] EligibilityServices eligibility
     )
     {
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, eligibility);
         if (error is not null)
             return error;
         var draft = DraftOf(await TonnageRequestsAsync(organisationId, eligible!, services), applicationId);
@@ -272,10 +291,16 @@ internal static class TonnageBandUpgradeEndpoints
         string organisationId,
         string applicationId,
         [AsParameters] ChangeServices services,
-        [AsParameters] YearServices year
+        [AsParameters] EligibilityServices eligibility
     )
     {
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(
+            organisationId,
+            applicationId,
+            services,
+            eligibility,
+            requireModel: false
+        );
         if (error is not null)
             return error;
         var draft = DraftOf(await TonnageRequestsAsync(organisationId, eligible!, services), applicationId);
@@ -296,14 +321,14 @@ internal static class TonnageBandUpgradeEndpoints
         SubmitRequest body,
         [AsParameters] ChangeServices services,
         [AsParameters] SubmitServices submit,
-        [AsParameters] YearServices year
+        [AsParameters] EligibilityServices eligibility
     )
     {
         var validation = await submit.Validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 
-        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, year);
+        var (error, eligible) = await LoadEligibleAsync(organisationId, applicationId, services, eligibility);
         if (error is not null)
             return error;
         var requests = await TonnageRequestsAsync(organisationId, eligible!, services);

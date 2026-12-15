@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.ReadModel;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Utils;
 using MongoDB.Bson;
@@ -503,22 +504,12 @@ internal static class ChangeRequestGrant
     }
 
     // The Accreditation the application points at, else the one it approved (unique on applicationId).
-    internal static async Task<AccreditationEntity?> FindAccreditationAsync(
+    internal static Task<AccreditationEntity?> FindAccreditationAsync(
         ApplicationGroupStores stores,
         ApplicationEntity entity,
         IClientSessionHandle session,
         CancellationToken cancellationToken
-    ) =>
-        (
-            entity.AsAccreditation().AccreditationId is { } accreditationId
-                ? await stores.Accreditations.Versions.GetCurrentAsync(accreditationId, session, cancellationToken)
-                : null
-        )
-        ?? await stores.Accreditations.Versions.FindCurrentAsync(
-            Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, entity.EntityId),
-            session,
-            cancellationToken
-        );
+    ) => ModelAccreditations.FindAsync(stores, entity, session, cancellationToken);
 }
 
 /// <summary>

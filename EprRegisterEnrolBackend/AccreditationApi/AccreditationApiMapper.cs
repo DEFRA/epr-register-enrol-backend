@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Status;
 using Microsoft.Extensions.Logging;
 
@@ -107,11 +108,17 @@ public static class AccreditationApiMapper
             .OrderBy(site => site.OrsId, StringComparer.Ordinal)
             .ThenBy(site => site.SiteId);
 
-    public static AccreditationDto ToAccreditation(AccreditationApplicationModel application)
+    /// <param name="modelVersions">
+    /// RA-497 G3: every version of the accreditation's domain-model Accreditation, when the model holds it, for the
+    /// tonnage band history; null otherwise.
+    /// </param>
+    public static AccreditationDto ToAccreditation(
+        AccreditationApplicationModel application,
+        IReadOnlyList<AccreditationEntity>? modelVersions = null
+    )
     {
         var history = StatusHistory(application);
         var summary = Summary(application, history);
-        var recordedAt = Approval(application);
 
         return new AccreditationDto
         {
@@ -134,17 +141,29 @@ public static class AccreditationApiMapper
             StatusHistory = history,
             StatusTimeline = StatusTimelineBuilder.Build(history),
             OverseasSites = OverseasSitesFor(application),
-            TonnageBandHistory = summary.TonnageBand is null
-                ? []
-                :
-                [
-                    new TonnageBandHistoryEntryDto
-                    {
-                        TonnageBand = summary.TonnageBand,
-                        RecordedAt = recordedAt,
-                    },
-                ],
+            TonnageBandHistory = TonnageBandHistory(application, summary.TonnageBand, modelVersions),
         };
+    }
+
+    // RA-497 G3: from the domain model's Accreditation versions when it holds the accreditation, so an in-year upgrade
+    // shows the band before it (from the approval) and after it (from the upgrade's approval date). Otherwise, or when
+    // no version has a band, the one entry the v2 mapping document prescribes: the legacy band since the approval.
+    private static IReadOnlyList<TonnageBandHistoryEntryDto> TonnageBandHistory(
+        AccreditationApplicationModel application,
+        string? legacyBand,
+        IReadOnlyList<AccreditationEntity>? modelVersions
+    )
+    {
+        var approvedAt = Approval(application);
+        if (
+            modelVersions is { Count: > 0 }
+            && TonnageBandHistoryProjection.ForAccreditation(modelVersions, approvedAt) is { Count: > 0 } fromModel
+        )
+            return fromModel;
+
+        return legacyBand is null
+            ? []
+            : [new TonnageBandHistoryEntryDto { TonnageBand = legacyBand, RecordedAt = approvedAt }];
     }
 
     public static AccreditedOverseasSiteDto ToOverseasSite(

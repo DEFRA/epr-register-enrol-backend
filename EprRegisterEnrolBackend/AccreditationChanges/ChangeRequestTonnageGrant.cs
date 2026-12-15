@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.ReadModel;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -87,15 +88,13 @@ internal static class ChangeRequestTonnageGrant
         CancellationToken cancellationToken
     )
     {
-        var entity =
-            await stores.Applications.Versions.FindCurrentAsync(
-                Builders<ApplicationEntity>.Filter.Eq(a => a.EntityId, applicationId),
-                session,
-                cancellationToken
-            ) ?? throw new InvalidOperationException($"Application {applicationId} is not in the domain model.");
+        // The lookup an upgrade's eligibility makes too (TonnageBandUpgradeEndpoints), so an upgrade the operator could
+        // ask for finds its Accreditation here.
+        var (entity, found) = await ModelAccreditations.FindAsync(stores, applicationId, session, cancellationToken);
+        if (entity is null)
+            throw new InvalidOperationException($"Application {applicationId} is not in the domain model.");
         var accreditation =
-            await ChangeRequestGrant.FindAccreditationAsync(stores, entity, session, cancellationToken)
-            ?? throw new InvalidOperationException($"Application {applicationId} has no Accreditation.");
+            found ?? throw new InvalidOperationException($"Application {applicationId} has no Accreditation.");
 
         var band = TonnageBandConversion.FromLegacy(requestedBand);
         if (accreditation.TonnageBand == band && accreditation.TonnageBandUpdatedAt == approvedOn)

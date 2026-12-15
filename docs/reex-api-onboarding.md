@@ -193,7 +193,7 @@ Search items also carry `statusHistory`, `statusTimeline` and, for an exporter, 
 
 | Field | Meaning |
 | --- | --- |
-| `tonnageBandHistory` | the band over time: `tonnageBand`, `recordedAt` |
+| `tonnageBandHistory` | the band over time, oldest first: `tonnageBand`, `recordedAt` (when the band took effect). The first entry is the band the accreditation was approved on, recorded at the approval; an in-year tonnage band upgrade adds the new band, recorded at the upgrade's approval date (00:00 UTC on that UK date). The last entry is the current `tonnageBand` |
 | `signatories` | the PRN signatories: `fullName`, `email` |
 | `overseasSites` | **exporters only**: the accredited overseas sites, ordered by `orsId` (see below) |
 

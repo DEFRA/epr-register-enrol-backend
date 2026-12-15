@@ -5,12 +5,17 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.Config;
+using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Test.TestSupport;
+using EprRegisterEnrolBackend.Utils.Mongo;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -37,6 +42,7 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
     private readonly Guid _workItemId = Guid.NewGuid();
+    private readonly Switches _switches = new();
 
     public ChangeRequestTonnageGrantDualWriteTests(MongoIntegrationFixture fixture)
     {
@@ -57,6 +63,12 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
                 {
                     services.AddSingleton(caseWorking);
                     services.AddSingleton(reEx);
+                    services.Replace(
+                        ServiceDescriptor.Singleton<IApplicationModelSync>(sp => new SwitchableSync(
+                            ActivatorUtilities.CreateInstance<ApplicationModelSync>(sp),
+                            _switches
+                        ))
+                    );
                 })
         );
         _client = _factory.CreateClient();
@@ -75,8 +87,11 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
 
     private ApplicationGroupStores Stores => _factory.Services.GetRequiredService<ApplicationGroupStores>();
 
-    // A granted reprocessor accreditation on "Up to 500 tonnes", with a submitted upgrade to "Up to 5,000 tonnes".
-    private async Task<AccreditationApplicationModel> SubmittedAsync()
+    // A granted reprocessor accreditation on "Up to 500 tonnes" (or with no band recorded, which is taken to be on it,
+    // AC17), with a submitted upgrade to "Up to 5,000 tonnes".
+    private async Task<AccreditationApplicationModel> SubmittedAsync(
+        PlannedTonnageBand? legacyBand = PlannedTonnageBand.UpTo500
+    )
     {
         var application = (
             await Applications.CreateAsync(
@@ -93,7 +108,7 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
                     ApplicationStatus = ApplicationStatus.Approved,
                     RegistrationReference = "R26ER5000270011ST",
                     AccreditationReference = "A26ER5000270011ST",
-                    Prns = new AccreditationApplicationPrns { PlannedTonnageBand = PlannedTonnageBand.UpTo500 },
+                    Prns = new AccreditationApplicationPrns { PlannedTonnageBand = legacyBand },
                 }
             )
         )!;
@@ -121,6 +136,38 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
         );
         Assert.True(inserted);
         return application;
+    }
+
+    // Migrates the application's group as any earlier write would, so a test can change the model before the grant.
+    private async Task MigrateAsync(AccreditationApplicationModel application)
+    {
+        var result = await _factory
+            .Services.GetRequiredService<IDualWriteUnitOfWork>()
+            .RunAsync("Test", application.Id.ToString()!, (_, _) => Task.FromResult(Results.Ok()), Ct);
+        Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+    }
+
+    private IMongoCollection<BsonDocument> AccreditationVersions =>
+        _factory
+            .Services.GetRequiredService<IMongoDbClientFactory>()
+            .GetCollection<BsonDocument>(DomainModelCollections.AccreditationVersions);
+
+    private async Task<ApplicationEntity> ApplicationEntityAsync(AccreditationApplicationModel application) =>
+        (
+            await Stores.Applications.Versions.FindCurrentAsync(
+                Builders<ApplicationEntity>.Filter.Eq(a => a.EntityId, application.Id!.Value),
+                cancellationToken: Ct
+            )
+        )!;
+
+    // Nothing of the grant is anywhere: the item is still being assessed and the legacy band unchanged.
+    private async Task AssertNotGrantedAsync(AccreditationApplicationModel application)
+    {
+        var item = await ItemAsync();
+        Assert.Equal(ChangeItemStatus.DulyMade, item.Status);
+        Assert.Null(item.ValidFrom);
+        Assert.Equal(Watermark, item.CaseManagementStatusUpdatedAt);
+        Assert.Equal(PlannedTonnageBand.UpTo500, await LegacyBandAsync(application));
     }
 
     private Task<HttpResponseMessage> PushAsync(string toStateId, DateTime occurredAt) =>
@@ -201,5 +248,121 @@ public sealed class ChangeRequestTonnageGrantDualWriteTests : IAsyncDisposable
         var accreditation = await AccreditationEntityAsync(application);
         Assert.Equal(TonnageBand.UpTo500, accreditation.TonnageBand);
         Assert.Null(accreditation.TonnageBandUpdatedAt);
+    }
+
+    // The grant's writes are one transaction: when a model write after them (the unit of work's sync of the
+    // Application version) fails, the legacy band, the Accreditation and the item all roll back, and the push is a 500
+    // that Case Management retries.
+    [Fact]
+    public async Task Approved_ModelWriteFails_RollsEverythingBackAndARetryGrants()
+    {
+        var application = await SubmittedAsync();
+        await MigrateAsync(application);
+        var versionBefore = (await AccreditationEntityAsync(application)).Version;
+        _switches.FailSync = true;
+
+        var failed = await PushAsync("approved", Watermark.AddDays(8));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        await AssertNotGrantedAsync(application);
+        var accreditation = await AccreditationEntityAsync(application);
+        Assert.Equal(versionBefore, accreditation.Version);
+        Assert.Equal(TonnageBand.UpTo500, accreditation.TonnageBand);
+        Assert.Null(accreditation.TonnageBandUpdatedAt);
+
+        _switches.FailSync = false;
+        var retried = await PushAsync("approved", Watermark.AddDays(8).AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.Equal(ChangeItemStatus.Approved, (await ItemAsync()).Status);
+        Assert.Equal(PlannedTonnageBand.UpTo5000, await LegacyBandAsync(application));
+        Assert.Equal(TonnageBand.UpTo5000, (await AccreditationEntityAsync(application)).TonnageBand);
+    }
+
+    // The model holds the application but not its Accreditation: the grant fails (500) with nothing written, the
+    // legacy band included, and once the Accreditation is there Case Management's retry grants it.
+    [Fact]
+    public async Task Approved_ModelLacksTheAccreditation_Is500WithNothingWrittenAndARetryLaterGrants()
+    {
+        var application = await SubmittedAsync();
+        await MigrateAsync(application);
+        var filter = new BsonDocument("applicationId", application.Id!.Value);
+        var saved = await AccreditationVersions.Find(filter).ToListAsync(Ct);
+        Assert.NotEmpty(saved);
+        await AccreditationVersions.DeleteManyAsync(filter, Ct);
+
+        var failed = await PushAsync("approved", Watermark.AddDays(8));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        await AssertNotGrantedAsync(application);
+        Assert.Equal(0, await AccreditationVersions.CountDocumentsAsync(filter, cancellationToken: Ct));
+
+        await AccreditationVersions.InsertManyAsync(saved, cancellationToken: Ct);
+        var retried = await PushAsync("approved", Watermark.AddDays(8).AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.Equal(ChangeItemStatus.Approved, (await ItemAsync()).Status);
+        Assert.Equal(PlannedTonnageBand.UpTo5000, await LegacyBandAsync(application));
+        var accreditation = await AccreditationEntityAsync(application);
+        Assert.Equal(TonnageBand.UpTo5000, accreditation.TonnageBand);
+        Assert.Equal(ApprovedOn, accreditation.TonnageBandUpdatedAt);
+    }
+
+    // The unit of work's sync brings the Application version's PRNs section in line with the granted band.
+    [Fact]
+    public async Task Approved_SyncsTheApplicationsPrnsSection()
+    {
+        var application = await SubmittedAsync();
+        await MigrateAsync(application);
+        Assert.Equal(
+            TonnageBand.UpTo500,
+            (await ApplicationEntityAsync(application)).AsAccreditation().Prns.PlannedTonnageBand
+        );
+
+        Assert.Equal(HttpStatusCode.OK, (await PushAsync("approved", Watermark.AddDays(8))).StatusCode);
+
+        Assert.Equal(
+            TonnageBand.UpTo5000,
+            (await ApplicationEntityAsync(application)).AsAccreditation().Prns.PlannedTonnageBand
+        );
+    }
+
+    // AC17: an accreditation with no band recorded is on "Up to 500 tonnes"; the grant gives it the requested band in
+    // legacy and in the model, with the date it was set.
+    [Fact]
+    public async Task Approved_NoLegacyBand_GivesTheRequestedBandEverywhere()
+    {
+        var application = await SubmittedAsync(legacyBand: null);
+
+        var response = await PushAsync("approved", Watermark.AddDays(8));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ChangeItemStatus.Approved, (await ItemAsync()).Status);
+        Assert.Equal(PlannedTonnageBand.UpTo5000, await LegacyBandAsync(application));
+        var accreditation = await AccreditationEntityAsync(application);
+        Assert.Equal(TonnageBand.UpTo5000, accreditation.TonnageBand);
+        Assert.Equal(ApprovedOn, accreditation.TonnageBandUpdatedAt);
+        Assert.Equal(ChangeReason.TonnageBandChanged, accreditation.LastChange.Reason);
+        Assert.Equal(
+            TonnageBand.UpTo5000,
+            (await ApplicationEntityAsync(application)).AsAccreditation().Prns.PlannedTonnageBand
+        );
+    }
+
+    private sealed class Switches
+    {
+        public volatile bool FailSync;
+    }
+
+    private sealed class SwitchableSync(IApplicationModelSync inner, Switches switches) : IApplicationModelSync
+    {
+        public Task SyncAsync(
+            ObjectId applicationId,
+            IClientSessionHandle session,
+            CancellationToken cancellationToken = default
+        ) =>
+            switches.FailSync
+                ? throw new InvalidOperationException("model write failed")
+                : inner.SyncAsync(applicationId, session, cancellationToken);
     }
 }
