@@ -557,6 +557,33 @@ public static class QueriedItemRules
         return true;
     }
 
+    /// <summary>
+    /// RA-884 AC20: the query was closed by a determination, so the response the operator was making to it was never
+    /// sent and the regulator never saw it. The item goes back to what case management last received: the answers when
+    /// the query was raised (or, after a resubmit whose save was refused, the answers it sent), no interim site added
+    /// or removed in the response and no submitted addition removed, and no BES file added since the query that was
+    /// not sent. A BES file the operator could not remove (one held at the query) is kept; a sent one deleted since
+    /// (another tab, after a refused save) has no copy left to put back.
+    /// </summary>
+    public static void DiscardUnsentResponse(ChangeRequestSite item)
+    {
+        if (item.Query is not { } query)
+            return;
+
+        foreach (var change in item.InterimSiteChanges.Where(c => c.InQueryResponse).ToList())
+            RemoveOrUndo(item, change.ChangeId);
+        foreach (var removed in query.RemovedAdditions.ToList())
+            RemoveOrUndo(item, removed.ChangeId);
+
+        item.Answers = Clone(query.AnswersSent ?? query.AnswersAtQuery);
+        // RA-667: a new ORS is listed by the name its answers give it.
+        if (item.IsNewSite && item.Answers.SiteName is { } siteName)
+            item.SiteName = siteName;
+
+        var sentFileIds = query.BesFileIdsAtQuery.Concat(query.BesFileIdsSent).ToHashSet(StringComparer.Ordinal);
+        item.BesEvidence?.BesEvidenceUploads.RemoveAll(f => !sentFileIds.Contains(f.FileId));
+    }
+
     /// <summary>Clears what the previous query's response did, when the item is queried again.</summary>
     public static void StartNewRound(ChangeRequestSite item)
     {

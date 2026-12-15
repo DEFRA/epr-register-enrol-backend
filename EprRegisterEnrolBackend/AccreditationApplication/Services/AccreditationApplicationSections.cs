@@ -1,4 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Services;
@@ -235,6 +237,127 @@ public static class AccreditationApplicationSections
                 break;
         }
     }
+
+    // RA-884 AC20: puts a queried section's content back to what was last sent to the Case Management
+    // service, its newest snapshot (Submit and each resubmit snapshot exactly what they send), dropping
+    // the operator's unsent changes when a determination closes the query. False, with nothing changed,
+    // when there is no copy to go back to:
+    // - an application submitted before snapshots were kept;
+    // - BES evidence resubmitted on its own after the newest copy of the sites. BES evidence is sent as
+    //   the sites' evidence, but BesEvidenceSnapshot holds no content, so what was sent then is not known.
+    // The overseas sites' copy also holds their BES evidence; while that is out of date (as above) each
+    // site keeps the evidence it has. A site's domain model FK is server-owned and kept from the live site.
+    public static bool RestoreLastSent(AccreditationApplicationModel application, OperatorSection section)
+    {
+        switch (section)
+        {
+            case OperatorSection.Prns:
+                if (Newest(application.Prns.Versions, v => v.VersionedAt) is not { } prns)
+                    return false;
+                application.Prns.PlannedTonnageBand = prns.PlannedTonnageBand;
+                application.Prns.Authorisers = [.. prns.Authorisers.Select(Copy)];
+                return true;
+            case OperatorSection.BusinessPlan:
+                if (Newest(application.BusinessPlan.Versions, v => v.VersionedAt) is not { } plan)
+                    return false;
+                RestoreBusinessPlan(application.BusinessPlan, plan);
+                return true;
+            case OperatorSection.SamplingPlan:
+                if (Newest(application.SamplingPlan.Versions, v => v.VersionedAt) is not { } sampling)
+                    return false;
+                application.SamplingPlan.Files = [.. sampling.Files.Select(Copy)];
+                return true;
+            case OperatorSection.OverseasSites:
+                return RestoreOverseasSites(application);
+            case OperatorSection.BesEvidence:
+                return RestoreBesEvidence(application);
+            default:
+                return false;
+        }
+    }
+
+    private static void RestoreBusinessPlan(
+        AccreditationApplicationBusinessPlan bp,
+        BusinessPlanSnapshot sent
+    )
+    {
+        bp.NewInfrastructurePercent = sent.NewInfrastructurePercent;
+        bp.PriceSupportPercent = sent.PriceSupportPercent;
+        bp.BusinessCollectionsPercent = sent.BusinessCollectionsPercent;
+        bp.CommunicationsPercent = sent.CommunicationsPercent;
+        bp.NewMarketsPercent = sent.NewMarketsPercent;
+        bp.NewUsesPercent = sent.NewUsesPercent;
+        bp.OtherPercent = sent.OtherPercent;
+        bp.NewInfrastructureDetail = sent.NewInfrastructureDetail;
+        bp.PriceSupportDetail = sent.PriceSupportDetail;
+        bp.BusinessCollectionsDetail = sent.BusinessCollectionsDetail;
+        bp.CommunicationsDetail = sent.CommunicationsDetail;
+        bp.NewMarketsDetail = sent.NewMarketsDetail;
+        bp.NewUsesDetail = sent.NewUsesDetail;
+        bp.OtherDetail = sent.OtherDetail;
+    }
+
+    private static bool RestoreOverseasSites(AccreditationApplicationModel application)
+    {
+        if (
+            application.OverseasSites is not { } overseasSites
+            || Newest(overseasSites.Versions, v => v.VersionedAt) is not { } sent
+        )
+            return false;
+
+        var besEvidenceCurrent = SitesCopyHoldsSentBesEvidence(application, sent);
+        var live = LiveSitesById(overseasSites);
+        var restored = sent.Sites.Select(Copy).ToList();
+        foreach (var site in restored)
+        {
+            if (!live.TryGetValue(site.SiteId, out var liveSite))
+                continue;
+            site.OverseasSiteEntityId = liveSite.OverseasSiteEntityId ?? site.OverseasSiteEntityId;
+            if (!besEvidenceCurrent)
+                site.BesEvidence = liveSite.BesEvidence;
+        }
+        overseasSites.Sites = restored;
+        return true;
+    }
+
+    private static bool RestoreBesEvidence(AccreditationApplicationModel application)
+    {
+        if (
+            application.OverseasSites is not { } overseasSites
+            || Newest(overseasSites.Versions, v => v.VersionedAt) is not { } sent
+            || !SitesCopyHoldsSentBesEvidence(application, sent)
+        )
+            return false;
+
+        var sentSites = sent
+            .Sites.GroupBy(s => s.SiteId)
+            .ToDictionary(g => g.Key, g => g.First());
+        foreach (var site in overseasSites.Sites)
+        {
+            if (sentSites.TryGetValue(site.SiteId, out var sentSite))
+                site.BesEvidence = sentSite.BesEvidence is null ? null : Copy(sentSite.BesEvidence);
+        }
+        return true;
+    }
+
+    // The sites' copy holds the BES evidence last sent unless BES evidence was resubmitted after it.
+    private static bool SitesCopyHoldsSentBesEvidence(
+        AccreditationApplicationModel application,
+        OverseasSitesSnapshot sitesCopy
+    ) =>
+        Newest(application.BesEvidence?.Versions ?? [], v => v.VersionedAt) is not { } bes
+        || bes.VersionedAt <= sitesCopy.VersionedAt;
+
+    private static Dictionary<int, OverseasSiteModel> LiveSitesById(
+        AccreditationApplicationOverseasSites overseasSites
+    ) => overseasSites.Sites.GroupBy(s => s.SiteId).ToDictionary(g => g.Key, g => g.First());
+
+    private static T? Newest<T>(IEnumerable<T> versions, Func<T, DateTime> versionedAt)
+        where T : class => versions.MaxBy(versionedAt);
+
+    // A deep copy, so the restored content never shares an instance with the snapshot it came from.
+    private static T Copy<T>(T value) =>
+        BsonSerializer.Deserialize<T>(value.ToBsonDocument());
 
     // RA-519: UpdateDefinition-returning counterpart to SetSectionStatus, for callers migrating
     // off the whole-document-replace UpdateAsync onto the targeted UpdateFieldsAsync (Resubmit,

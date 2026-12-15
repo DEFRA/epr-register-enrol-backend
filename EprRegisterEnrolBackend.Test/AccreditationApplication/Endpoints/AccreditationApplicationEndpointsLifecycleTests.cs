@@ -1434,4 +1434,288 @@ public class AccreditationApplicationEndpointsLifecycleTests
         stored.Query!.QueriedSectionKeys.Should().Equal("business-plan");
         stored.BusinessPlan.SectionStatus.Should().Be(SectionStatus.Queried);
     }
+
+    // --- RA-884 AC20: the operator's unsent query changes are discarded when a determination closes the query ---
+
+    private static readonly DateTime SubmittedAt = new(2026, 3, 1, 9, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime ResubmittedAt = new(2026, 4, 1, 9, 0, 0, DateTimeKind.Utc);
+
+    private static AccreditationApplicationFile SamplingFile(string fileId) =>
+        new()
+        {
+            FileId = fileId,
+            Filename = $"{fileId}.pdf",
+            ContentType = "application/pdf",
+            UploadedByUserId = "user-1",
+            ScanStatus = FileScanStatus.Clean,
+            S3Key = $"sampling/{fileId}",
+        };
+
+    private static OverseasSiteModel Site(int siteId, string name, params string[] besFileIds) =>
+        new()
+        {
+            SiteId = siteId,
+            OrsId = $"00{siteId}",
+            SiteName = name,
+            Selected = true,
+            BesEvidence = new BesEvidenceModel
+            {
+                BesEvidenceUploads =
+                [
+                    .. besFileIds.Select(id => new BesEvidenceFileModel
+                    {
+                        FileId = id,
+                        Filename = $"{id}.pdf",
+                        S3Key = $"bes/{id}",
+                    }),
+                ],
+            },
+        };
+
+    private AccreditationApplicationModel SeedQueriedOn(
+        Guid workItemId,
+        string[] sectionKeys,
+        Action<AccreditationApplicationModel> configure
+    ) =>
+        SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = workItemId;
+                a.CaseManagementStatusUpdatedAt = DateTime.UtcNow.AddMinutes(-10);
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = [.. sectionKeys],
+                };
+                configure(a);
+            }
+        );
+
+    private async Task<AccreditationApplicationModel> CloseQueryByDeterminationAsync(
+        Guid workItemId,
+        AccreditationApplicationModel app
+    )
+    {
+        (
+            await PushStatusAsync(
+                workItemId,
+                "awaiting-decision",
+                "close-query-for-determination",
+                DateTime.UtcNow
+            )
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString()))!;
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_PutsTheQueriedSectionsBackAsLastSent()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["business-plan", "authority-to-issue", "sampling-and-inspection-plan"],
+            a =>
+            {
+                a.BusinessPlan.NewInfrastructurePercent = 90;
+                a.BusinessPlan.NewInfrastructureDetail = "unsent";
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                a.BusinessPlan.Versions =
+                [
+                    new BusinessPlanSnapshot { NewInfrastructurePercent = 10, VersionedAt = SubmittedAt },
+                    new BusinessPlanSnapshot
+                    {
+                        NewInfrastructurePercent = 60,
+                        NewInfrastructureDetail = "sent on resubmit",
+                        VersionedAt = ResubmittedAt,
+                    },
+                ];
+                a.Prns.PlannedTonnageBand = PlannedTonnageBand.Over10000;
+                a.Prns.Authorisers = [new PrnsAuthoriser { FullName = "Unsent", Email = "unsent@example.com" }];
+                a.Prns.SectionStatus = SectionStatus.Queried;
+                a.Prns.Versions =
+                [
+                    new PrnsSnapshot
+                    {
+                        PlannedTonnageBand = PlannedTonnageBand.UpTo500,
+                        Authorisers = [new PrnsAuthoriser { FullName = "Sent", Email = "sent@example.com" }],
+                        VersionedAt = SubmittedAt,
+                    },
+                ];
+                a.SamplingPlan.Files = [SamplingFile("sent"), SamplingFile("unsent")];
+                a.SamplingPlan.SectionStatus = SectionStatus.Queried;
+                a.SamplingPlan.Versions =
+                [
+                    new SamplingPlanSnapshot { Files = [SamplingFile("sent")], VersionedAt = SubmittedAt },
+                ];
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        stored.BusinessPlan.NewInfrastructurePercent.Should().Be(60);
+        stored.BusinessPlan.NewInfrastructureDetail.Should().Be("sent on resubmit");
+        stored.Prns.PlannedTonnageBand.Should().Be(PlannedTonnageBand.UpTo500);
+        stored.Prns.Authorisers.Select(x => x.FullName).Should().Equal("Sent");
+        stored.SamplingPlan.Files.Select(f => f.FileId).Should().Equal("sent");
+        stored.BusinessPlan.SectionStatus.Should().NotBe(SectionStatus.Queried);
+        stored.Prns.SectionStatus.Should().NotBe(SectionStatus.Queried);
+        stored.SamplingPlan.SectionStatus.Should().NotBe(SectionStatus.Queried);
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_PutsTheOverseasSitesBackAsLastSent()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var entityId = ObjectId.GenerateNewId();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["overseas-reprocessing-sites"],
+            a =>
+            {
+                a.IsExporter = true;
+                var edited = Site(1, "Unsent Name", "bes-1");
+                edited.OverseasSiteEntityId = entityId;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [edited, Site(2, "Added in the response")],
+                    SectionStatus = SectionStatus.Queried,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Sent Name", "bes-1")], VersionedAt = SubmittedAt },
+                    ],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        var site = stored.OverseasSites!.Sites.Should().ContainSingle().Subject;
+        site.SiteName.Should().Be("Sent Name");
+        site.OverseasSiteEntityId.Should().Be(entityId);
+        stored.OverseasSites.SectionStatus.Should().Be(SectionStatus.Completed);
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_PutsTheBesEvidenceBackAsLastSent()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["broadly-equivalent-standards"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Site", "bes-sent", "bes-unsent")],
+                    SectionStatus = SectionStatus.Completed,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Site", "bes-sent")], VersionedAt = SubmittedAt },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                    Versions = [new BesEvidenceSnapshot { VersionedAt = SubmittedAt }],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        stored
+            .OverseasSites!.Sites.Single()
+            .BesEvidence!.BesEvidenceUploads.Select(f => f.FileId)
+            .Should()
+            .Equal("bes-sent");
+    }
+
+    // BES evidence is sent as the sites' evidence, but its own snapshot holds no content: once BES evidence has been
+    // resubmitted on its own, after the last copy of the sites, what was sent is not known, so it is left as it is.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_LeavesBesEvidenceResubmittedSinceTheLastCopyOfTheSites()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["broadly-equivalent-standards"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Site", "bes-sent", "bes-later")],
+                    SectionStatus = SectionStatus.Completed,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Site", "bes-sent")], VersionedAt = SubmittedAt },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                    Versions =
+                    [
+                        new BesEvidenceSnapshot { VersionedAt = SubmittedAt },
+                        new BesEvidenceSnapshot { VersionedAt = ResubmittedAt },
+                    ],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        stored
+            .OverseasSites!.Sites.Single()
+            .BesEvidence!.BesEvidenceUploads.Select(f => f.FileId)
+            .Should()
+            .Equal("bes-sent", "bes-later");
+        stored.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+    }
+
+    // An application with no copy of what it sent (submitted before snapshots were kept) is left as it is.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_LeavesASectionWithNoCopyOfWhatWasSent()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["business-plan"],
+            a =>
+            {
+                a.BusinessPlan.NewInfrastructurePercent = 90;
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        stored.BusinessPlan.NewInfrastructurePercent.Should().Be(90);
+        stored.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+    }
+
+    // RA-884: duly made whilst queried is pushed as a queried -> queried self-loop. An application records nothing
+    // from a duly-made push but its status, so it stays Queried with its query open.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_DulyMakeWhilstQueried_KeepsTheApplicationQueried()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+
+        var response = await PushStatusAsync(workItemId, "queried", "duly-make-during-query", DateTime.UtcNow);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString());
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.Queried);
+        stored.Query!.QueriedSectionKeys.Should().Equal("business-plan");
+        stored.BusinessPlan.SectionStatus.Should().Be(SectionStatus.Queried);
+    }
 }

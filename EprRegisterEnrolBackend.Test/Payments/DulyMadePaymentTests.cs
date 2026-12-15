@@ -25,12 +25,13 @@ public sealed class DulyMadePaymentTests : IDisposable
     private readonly WebApplicationFactory<Program> _host;
     private readonly HttpClient _client;
     private readonly Guid _workItemId = Guid.NewGuid();
+    private readonly AccreditationChangeRequest _request;
 
     public DulyMadePaymentTests()
     {
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         _factory.FakePersistence.Seed(accreditation);
-        var request = new AccreditationChangeRequest
+        var request = _request = new AccreditationChangeRequest
         {
             OrganisationId = accreditation.OrganisationId,
             ApplicationId = accreditation.ApplicationId,
@@ -97,6 +98,41 @@ public sealed class DulyMadePaymentTests : IDisposable
         payment.Offline!.RecordedBy.Should().Be("caseworker-1");
         payment.Offline.RecordedByName.Should().Be("Casey Worker");
         payment.Applications.Single().ApplicationReference.Should().Be("IYC-ORS-2026-00001");
+    }
+
+    // RA-884: duly made whilst a query is open. Case Management pushes it as a queried -> queried self-loop
+    // (duly-make-during-query), carrying the payment date as a duly make does. The bank transfer is recorded the same
+    // way, and the item stays Queried: the query is still open.
+    [Fact]
+    public async Task A_duly_make_whilst_queried_push_records_the_bank_transfer_and_keeps_the_item_queried()
+    {
+        _request.Sites.Single().Status = ChangeItemStatus.Queried;
+        _factory.FakeChangeRequests.Clear();
+        _factory.FakeChangeRequests.Seed(_request);
+
+        var response = await _client.PostAsJsonAsync(
+            "/" + ChangeRequestStatusEndpoints.Route.Replace("{workItemId}", _workItemId.ToString()),
+            new
+            {
+                fromStateId = "queried",
+                toStateId = "queried",
+                toStateDisplayName = "Queried",
+                actionId = "duly-make-during-query",
+                actionDisplayName = "Duly make",
+                occurredAt = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc),
+                paymentDate = new DateOnly(2026, 11, 28),
+                paymentRecordedById = "caseworker-1",
+                paymentRecordedByName = "Casey Worker",
+            },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payment = _payments.All.Single();
+        payment.Method.Should().Be(PaymentMethod.Offline);
+        payment.PaidAt.Should().Be(new DateTime(2026, 11, 28, 0, 0, 0, DateTimeKind.Utc));
+        payment.Offline!.RecordedBy.Should().Be("caseworker-1");
+        _factory.FakeChangeRequests.All.Single().Sites.Single().Status.Should().Be(ChangeItemStatus.Queried);
     }
 
     [Fact]

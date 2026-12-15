@@ -143,8 +143,9 @@ public static class ChangeRequestStatusEndpoints
                 );
                 // RA-723: after the item is saved, a duly make that recorded a payment date records the offline
                 // payment, unless the item was already paid by card. No recorder where payments aren't set up.
+                // RA-884: a duly make whilst queried too, which leaves the item Queried.
                 if (
-                    push.MappedStatus == ChangeItemStatus.DulyMade
+                    (push.MappedStatus == ChangeItemStatus.DulyMade || IsDulyMakeWhilstQueried(request))
                     && request.PaymentDate is { } paymentDate
                     && result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }
                     && httpContext.RequestServices.GetService<EprRegisterEnrolBackend.Payments.OfflinePaymentRecorder>()
@@ -306,6 +307,9 @@ public static class ChangeRequestStatusEndpoints
             item.Status = status;
         else if (ClosesQueryByDetermination(item, push))
         {
+            // AC20: what the operator changed in response and never sent goes, so a grant applies only what the
+            // regulator saw.
+            QueriedItemRules.DiscardUnsentResponse(item);
             item.Status = QueryClosedByDeterminationStatus;
             LogQueryClosedByDetermination(logger, item, push);
         }
@@ -426,6 +430,16 @@ public static class ChangeRequestStatusEndpoints
     private static bool ClosesQueryByDetermination(ChangeRequestSite item, Push push) =>
         item.Status == ChangeItemStatus.Queried
         && CaseManagementStatusMapping.ForStatusPush(push.Request.ToStateId) == ApplicationStatus.AwaitingDecision;
+
+    /// <summary>
+    /// RA-884: Case Management's action id for duly making an item whilst its query is open: a queried → queried
+    /// self-loop, so its push (<c>toStateId</c> "queried") sets no status and the item stays Queried. It carries the
+    /// duly make's payment date, which is recorded as a duly-made push's is.
+    /// </summary>
+    internal const string DulyMakeWhilstQueriedActionId = "duly-make-during-query";
+
+    private static bool IsDulyMakeWhilstQueried(StatusChangedFromCaseManagementRequest request) =>
+        string.Equals(request.ActionId, DulyMakeWhilstQueriedActionId, StringComparison.Ordinal);
 
     private static void LogQueryClosedByDetermination(ILogger logger, ChangeRequestSite item, Push push)
     {

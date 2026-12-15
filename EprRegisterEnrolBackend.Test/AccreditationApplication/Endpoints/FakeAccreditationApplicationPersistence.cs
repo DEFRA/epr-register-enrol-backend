@@ -751,6 +751,8 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
         {
             SiteId = src.SiteId,
             OrsId = src.OrsId,
+            // RA-884: the same latent-drop class as ShallowCopy's fields: the domain model FK a restore keeps.
+            OverseasSiteEntityId = src.OverseasSiteEntityId,
             SiteName = src.SiteName,
             SiteAddress = src.SiteAddress,
             AddressLine1 = src.AddressLine1,

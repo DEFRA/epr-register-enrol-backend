@@ -1511,4 +1511,129 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         Item().Status.Should().Be(ChangeItemStatus.Rejected);
     }
+
+    // ---------------------------------------------------------------- RA-884 AC20: unsent changes discarded on close
+
+    private Task<HttpResponseMessage> CloseQueryByDetermination() =>
+        PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1));
+
+    // A first round answered and sent, then a second query: what Case Management last received is the first answer.
+    private async Task SeedQueriedAgainAfterSendingContactName(string sent)
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { contactName = sent }, Ct);
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await RaiseQuery("And the address, please.")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsAnswersNotSent_AndKeepsTheAnswersCaseManagementLastReceived()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        await _client.PatchAsJsonAsync(
+            ItemUrl("answers"),
+            new { contactName = "Unsent Contact", siteName = "Unsent Name BV" },
+            Ct
+        );
+        await _client.PatchAsJsonAsync(
+            ItemUrl($"interim-sites/{InterimSite.SiteId}/answers"),
+            new { contactName = "Unsent Interim Contact" },
+            Ct
+        );
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().Answers.ContactName.Should().Be("Sent Contact");
+        Item().Answers.SiteName.Should().BeNull();
+        Item().Answers.InterimSites.Should().BeEmpty();
+        Item().SiteName.Should().Be("Rotterdam");
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsInterimSitesAddedAndRemovedInTheResponse()
+    {
+        await SeedQueriedWithAnAddedInterimSite();
+        (await _client.PostAsJsonAsync(
+            ItemUrl("interim-sites"),
+            new
+            {
+                country = "Spain",
+                siteName = "Valencia Interim",
+                addressLine1 = "1 Calle Mayor",
+                townOrCity = "Valencia",
+                contactName = "Ana Lopez",
+                contactEmail = "ana@example.com",
+                contactPhone = "+34 600 000 000",
+                operationCodes = new[] { "R12" },
+            },
+            Ct
+        )).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{InterimSite.SiteId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{AddedChangeId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var change = Item().InterimSiteChanges.Should().ContainSingle().Subject;
+        change.ChangeId.Should().Be(AddedChangeId);
+        change.Action.Should().Be(InterimSiteChangeAction.Add);
+        change.Proposed.Should().Be(AddedDetails);
+        Item().Query!.RemovedAdditions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsBesFilesAddedInTheResponse_AndKeepsTheOnesSent()
+    {
+        SeedRequest(
+            bes: new BesEvidenceModel
+            {
+                BesEvidenceUploads = [new BesEvidenceFileModel { FileId = "old-file", Filename = "old.pdf", S3Key = "k" }],
+            }
+        );
+        await RaiseQuery();
+        (await AddFile("new-file", "new.pdf")).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("old-file");
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_WithNothingChangedInTheResponse_LeavesTheItemAsItWas()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        var before = Item();
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().Should().BeEquivalentTo(
+            before,
+            o => o.Excluding(i => i.Status).Excluding(i => i.CaseManagementStatusUpdatedAt)
+        );
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ThenApproved_GrantsOnlyTheAnswersCaseManagementSaw()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { contactName = "Unsent Contact" }, Ct);
+        var closedAt = DateTime.UtcNow.AddMinutes(1);
+        (await PushStatus("awaiting-decision", closedAt)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var approved = await _client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new
+            {
+                toStateId = "approved",
+                actionId = "confirm-contact-approved",
+                occurredAt = closedAt.AddMinutes(1),
+                effectiveDate = "2026-12-01",
+            },
+            Ct
+        );
+
+        approved.StatusCode.Should().Be(HttpStatusCode.OK);
+        var granted = (await _factory.FakePersistence.GetByIdAsync(Org, AppId))!
+            .OverseasSites!.Sites.Single(s => s.SiteId == QueriedSiteId);
+        granted.ContactName.Should().Be("Sent Contact");
+    }
 }

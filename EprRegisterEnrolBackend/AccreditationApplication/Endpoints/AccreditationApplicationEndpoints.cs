@@ -4549,14 +4549,29 @@ public static class AccreditationApplicationEndpoints
 
     // RA-884: each queried section goes back to the status its content gives it (Withdraw's rule),
     // and the outstanding section keys are cleared. The query note and earlier submissions stay as
-    // the record of the query.
+    // the record of the query. AC20: first, the operator's unsent changes to the queried sections are
+    // discarded (the regulator never saw them): each goes back to what was last sent, where a copy of
+    // that is kept (see AccreditationApplicationSections.RestoreLastSent).
     private static void CloseQueryByDetermination(
         ILogger logger,
         AccreditationApplicationModel application,
         CaseManagementStatusPush push
     )
     {
-        foreach (var section in QueriedSections(application.Query?.QueriedSectionKeys ?? []))
+        var queriedSections = QueriedSections(application.Query?.QueriedSectionKeys ?? []).ToList();
+        foreach (var section in queriedSections)
+        {
+            if (!AccreditationApplicationSections.RestoreLastSent(application, section))
+                logger.LogWarning(
+                    "StatusChangedFromCaseManagement: query closed by determination, but no copy of what was last sent for section {Section}, so it is left as it is, for applicationId={ApplicationId} workItemId={WorkItemId} correlationId={CorrelationId}",
+                    section,
+                    application.Id,
+                    push.WorkItemId,
+                    push.CorrelationId ?? "(absent)"
+                );
+        }
+
+        foreach (var section in queriedSections)
         {
             if (
                 AccreditationApplicationSections.GetSectionStatus(application, section)
