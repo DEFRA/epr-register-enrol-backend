@@ -233,6 +233,27 @@ public sealed class TonnageBandUpgradeStatusEndpointTests : IDisposable
         (await AccreditationBand()).Should().Be(PlannedTonnageBand.Over10000);
     }
 
+    // AC17: an accreditation with no band recorded is on "Up to 500 tonnes", so an upgrade from it is granted.
+    [Fact]
+    public async Task Approved_WithNoBandRecorded_MovesTheAccreditationToTheRequestedBand()
+    {
+        SeedSubmitted(ChangeItemStatus.DulyMade);
+        var accreditation = (
+            await _factory.FakePersistence.GetByIdAsync(
+                TonnageBandUpgradeEndpointTests.Org,
+                TonnageBandUpgradeEndpointTests.AppId
+            )
+        )!;
+        accreditation.Prns.PlannedTonnageBand = null;
+        await _factory.FakePersistence.UpdateAsync(accreditation);
+
+        var response = await Push("approved", Watermark.AddDays(8), ApprovalDate);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Approved);
+        (await AccreditationBand()).Should().Be(PlannedTonnageBand.UpTo5000);
+    }
+
     // ---------------------------------------------------------------- refusal
 
     // RA-838 AC13: a refusal changes nothing, and the operator can ask again.

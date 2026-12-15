@@ -153,6 +153,23 @@ public sealed class TonnageBandUpgradeEndpointTests : IDisposable
         status.GetProperty("state").GetString().Should().Be("None");
         status.GetProperty("requestId").ValueKind.Should().Be(JsonValueKind.Null);
         status.GetProperty("currentBand").GetString().Should().Be("UpTo500");
+        status.GetProperty("currentBandAssumed").GetBoolean().Should().BeFalse();
+        status.GetProperty("higherBands").EnumerateArray().Select(b => b.GetString())
+            .Should().Equal("UpTo5000", "UpTo10000", "Over10000");
+    }
+
+    // AC17: an accreditation with no band recorded (seed data or a hand edit) is taken to be on "Up to 500 tonnes",
+    // and the response says the band was assumed so the pages can warn the operator.
+    [Fact]
+    public async Task Status_WithNoBandRecorded_AssumesUpTo500()
+    {
+        Given(Accreditation(band: null));
+
+        var status = await Status();
+
+        status.GetProperty("state").GetString().Should().Be("None");
+        status.GetProperty("currentBand").GetString().Should().Be("UpTo500");
+        status.GetProperty("currentBandAssumed").GetBoolean().Should().BeTrue();
         status.GetProperty("higherBands").EnumerateArray().Select(b => b.GetString())
             .Should().Equal("UpTo5000", "UpTo10000", "Over10000");
     }
@@ -283,12 +300,42 @@ public sealed class TonnageBandUpgradeEndpointTests : IDisposable
         _factory.FakeChangeRequests.All.Should().BeEmpty();
     }
 
+    // A legacy accreditation without its registration id is refused, as the draft is the registration's.
     [Fact]
-    public async Task Start_WithNoBandRecorded_Is409()
+    public async Task Start_OnAnAccreditationWithNoRegistration_Is409()
+    {
+        var accreditation = Accreditation();
+        accreditation.RegistrationId = null;
+        Given(accreditation);
+
+        (await Start()).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Client.GetAsync(Base, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _factory.FakeChangeRequests.All.Should().BeEmpty();
+    }
+
+    // AC17: no band recorded is "Up to 500 tonnes": the draft moves from it and is charged from it.
+    [Fact]
+    public async Task Start_WithNoBandRecorded_ChargesFromUpTo500()
     {
         Given(Accreditation(band: null));
 
-        (await Start()).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var response = await Start("UpTo10000");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var upgrade = (await Json(response)).GetProperty("tonnageBandUpgrade");
+        upgrade.GetProperty("fromBand").GetString().Should().Be("UpTo500");
+        upgrade.GetProperty("charge").GetProperty("bandDifferencePence").GetInt32().Should().Be(273_000);
+        upgrade.GetProperty("charge").GetProperty("totalPence").GetInt32().Should().Be(283_000);
+        StoredTonnage().TonnageBandUpgrade!.FromBand.Should().Be(PlannedTonnageBand.UpTo500);
+    }
+
+    // AC17: only a band higher than the assumed one.
+    [Fact]
+    public async Task Start_WithNoBandRecordedAndUpTo500Asked_Is400()
+    {
+        Given(Accreditation(band: null));
+
+        (await Start("UpTo500")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -573,6 +620,27 @@ public sealed class TonnageBandUpgradeEndpointTests : IDisposable
         (await SubmitDraft()).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // AC17: with no band recorded the upgrade is sent, and charged, from "Up to 500 tonnes".
+    [Fact]
+    public async Task Submit_WithNoBandRecorded_IsSentFromUpTo500()
+    {
+        Given(Accreditation(band: null));
+        CaseManagementAnswers();
+        await Start("UpTo5000");
+
+        (await SubmitDraft()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var stored = StoredTonnage();
+        stored.Status.Should().Be(ChangeRequestStatus.Submitted);
+        stored.TonnageBandUpgrade!.FromBand.Should().Be(PlannedTonnageBand.UpTo500);
+        stored.TonnageBandUpgrade.ChargePence.Should().Be(173_800);
+        await _factory.MockCaseWorkingAdapter.Received(1).SubmitChangeRequestAsync(
+            Arg.Is<AccreditationChangeRequest>(r => r.TonnageBandUpgrade!.FromBand == PlannedTonnageBand.UpTo500),
+            Arg.Any<ChangeRequestApplicant>(),
+            Arg.Any<CancellationToken>()
+        );
+    }
+
     // AC4: the charge is always above 0, so the payment reference the operator was given is required.
     [Fact]
     public async Task Submit_WithoutAPaymentReference_Is400()
@@ -799,6 +867,28 @@ public sealed class TonnageBandUpgradeCaseManagementHttpTests : IDisposable
         stored.SubmissionReference.Should().Be("SUB-2026-0042");
         stored.TonnageBandUpgrade!.CaseManagementReference.Should().Be("IYC-TON-2026-0007");
         stored.TonnageBandUpgrade.CaseManagementWorkItemId.Should().Be(id);
+    }
+
+    // AC17: Case Management is sent "Up to 500 tonnes" as the band moved from when none is recorded.
+    [Fact]
+    public async Task Submit_WithNoBandRecorded_SendsUpTo500AsTheFromBand()
+    {
+        var accreditation = (
+            await _factory.FakePersistence.GetByIdAsync(
+                TonnageBandUpgradeEndpointTests.Org,
+                TonnageBandUpgradeEndpointTests.AppId
+            )
+        )!;
+        accreditation.Prns.PlannedTonnageBand = null;
+        await _factory.FakePersistence.UpdateAsync(accreditation);
+        _managementBe.Respond = _ => Created(Guid.NewGuid());
+
+        (await StartAndSubmit("UpTo10000")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var payload = _managementBe.Requests.Single()["payload"]!;
+        payload["tonnageBand"]!["fromBand"]!.GetValue<string>().Should().Be("UpTo500");
+        payload["tonnageBand"]!["toBand"]!.GetValue<string>().Should().Be("UpTo10000");
+        payload["chargePence"]!.GetValue<int>().Should().Be(283_000);
     }
 
     // AC9: a failed submit reopens the draft; the retry is sent with the same operatorRequestId, which ManagementBe

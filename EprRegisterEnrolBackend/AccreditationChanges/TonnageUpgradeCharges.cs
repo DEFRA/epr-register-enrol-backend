@@ -22,6 +22,19 @@ public static class TonnageUpgradeCharges
     /// <summary>The admin fee, from <see cref="InYearChargesConfig"/> at startup; its default until then (and in tests).</summary>
     public static int AdminFeePence { get; set; } = InYearChargesConfig.DefaultTonnageUpgradeAdminFeePence;
 
+    /// <summary>
+    /// RA-497 AC17: the band an accreditation with none recorded is taken to be on, the lowest. Only seed data or a
+    /// hand edit lacks one: a real application cannot be submitted without it.
+    /// </summary>
+    public const PlannedTonnageBand AssumedBand = PlannedTonnageBand.UpTo500;
+
+    /// <summary>
+    /// The band an upgrade moves from: the accreditation's recorded band, or <see cref="AssumedBand"/> when it has
+    /// none. The one place that rule lives: the upgrade's state, draft, charge, submission and grant all use it.
+    /// </summary>
+    public static (PlannedTonnageBand Band, bool Assumed) CurrentBand(AccreditationApplicationModel accreditation) =>
+        accreditation.Prns?.PlannedTonnageBand is { } band ? (band, false) : (AssumedBand, true);
+
     /// <summary>Whether <paramref name="to"/> is a higher band than <paramref name="from"/>: the only move charged.</summary>
     public static bool IsUpgrade(PlannedTonnageBand from, PlannedTonnageBand to) => FeePence(to) > FeePence(from);
 

@@ -25,7 +25,8 @@ internal static class ChangeRequestTonnageGrant
 
     /// <summary>
     /// Applies the grant to everything but the item, which the caller writes last. Returns a 409 before any write when
-    /// there is nothing to grant: no accreditation, or one already on a higher band than the one asked for.
+    /// there is nothing to grant: no accreditation, or one already on a higher band than the one asked for. One with no
+    /// band recorded is on "Up to 500 tonnes" (<see cref="TonnageUpgradeCharges.CurrentBand"/>, RA-497 AC17).
     /// </summary>
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     public static async Task<IResult?> ApplyAsync(
@@ -44,10 +45,9 @@ internal static class ChangeRequestTonnageGrant
         if (application is null)
             return Results.Conflict("The accreditation is no longer there, so the tonnage band cannot be granted.");
 
-        var current = application.Prns.PlannedTonnageBand;
-        if (current != item.RequestedBand)
+        if (application.Prns.PlannedTonnageBand != item.RequestedBand)
         {
-            if (current is { } band && !TonnageUpgradeCharges.IsUpgrade(band, item.RequestedBand))
+            if (!TonnageUpgradeCharges.IsUpgrade(TonnageUpgradeCharges.CurrentBand(application).Band, item.RequestedBand))
                 return Results.Conflict(
                     "The accreditation is already on a higher tonnage band, so the upgrade cannot be granted."
                 );

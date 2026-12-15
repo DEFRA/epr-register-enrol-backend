@@ -95,6 +95,8 @@ public class DevAccreditationHistorySeedService(
             CreatedAt = approvedAt,
             UpdatedAt = approvedAt,
             DateLastEdited = approvedAt,
+            // RA-497 AC18: a band, as every real accreditation has, so its tonnage band can be upgraded.
+            Prns = new AccreditationApplicationPrns { PlannedTonnageBand = PlannedTonnageBand.UpTo10000 },
         };
     }
 }

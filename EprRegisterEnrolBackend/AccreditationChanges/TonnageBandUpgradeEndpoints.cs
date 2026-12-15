@@ -18,7 +18,6 @@ internal static class TonnageBandUpgradeEndpoints
 
     internal const string NotCurrentYearMessage =
         "A tonnage band upgrade can only be asked for on the current year's granted accreditation.";
-    internal const string NoBandMessage = "The accreditation has no tonnage band to upgrade from.";
     internal const string TopBandMessage = "The accreditation is already on the highest tonnage band.";
     internal const string AwaitingDecisionMessage =
         "This accreditation already has a tonnage band upgrade waiting for a regulator decision.";
@@ -38,18 +37,21 @@ internal static class TonnageBandUpgradeEndpoints
 
     internal sealed record YearServices(TimeProvider Clock, IConfiguration Configuration);
 
-    // The accreditation a tonnage band upgrade is asked for, its registration and its band now.
+    // The accreditation a tonnage band upgrade is asked for, its registration and its band now: the recorded one, or
+    // "Up to 500 tonnes" when it has none (AC17, BandAssumed).
     private sealed record Eligible(
         AccreditationApplicationModel Accreditation,
         string RegistrationId,
-        PlannedTonnageBand CurrentBand
+        PlannedTonnageBand CurrentBand,
+        bool BandAssumed
     )
     {
         public bool OnTopBand => HigherBands(CurrentBand).Count == 0;
     }
 
-    // A granted (Approved) accreditation of either type, for the current year, with a band. Every accreditation has
-    // stored its registration id since RA-492; a legacy one without is refused, as the draft is the registration's.
+    // A granted (Approved) accreditation of either type, for the current year. One with no band recorded is taken to
+    // be on the lowest (TonnageUpgradeCharges.CurrentBand). Every accreditation has stored its registration id since
+    // RA-492; a legacy one without is refused, as the draft is the registration's.
     private static async Task<(IResult? Error, Eligible? Eligible)> LoadEligibleAsync(
         string organisationId,
         string applicationId,
@@ -65,9 +67,8 @@ internal static class TonnageBandUpgradeEndpoints
             || accreditation.RegistrationId is not { } registrationId
         )
             return (Results.Conflict(NotCurrentYearMessage), null);
-        if (accreditation.Prns?.PlannedTonnageBand is not { } band)
-            return (Results.Conflict(NoBandMessage), null);
-        return (null, new Eligible(accreditation, registrationId, band));
+        var (band, assumed) = TonnageUpgradeCharges.CurrentBand(accreditation);
+        return (null, new Eligible(accreditation, registrationId, band, assumed));
     }
 
     internal static List<PlannedTonnageBand> HigherBands(PlannedTonnageBand current) =>
@@ -141,6 +142,7 @@ internal static class TonnageBandUpgradeEndpoints
                 state,
                 request?.RequestId,
                 eligible!.CurrentBand,
+                eligible.BandAssumed,
                 HigherBands(eligible.CurrentBand)
             )
         );
@@ -361,11 +363,13 @@ public enum TonnageBandUpgradeState
 
 /// <summary>
 /// RA-497: the accreditation's tonnage band upgrade state for the landing link, with the request it is about (null for
-/// None and TopBand), the current band and every band higher than it (empty on the top band).
+/// None and TopBand), the current band, whether it was assumed (AC17: none is recorded, so it is "Up to 500 tonnes")
+/// and every band higher than it (empty on the top band).
 /// </summary>
 public sealed record TonnageBandUpgradeStatusView(
     TonnageBandUpgradeState State,
     string? RequestId,
     PlannedTonnageBand CurrentBand,
+    bool CurrentBandAssumed,
     List<PlannedTonnageBand> HigherBands
 );
