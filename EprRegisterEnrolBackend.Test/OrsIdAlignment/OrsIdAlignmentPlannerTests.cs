@@ -119,6 +119,42 @@ public class OrsIdAlignmentPlannerTests
             new { Kind = OrsIdProblemKind.Unprocessable, Code = "ors_id_capacity_exceeded" });
     }
 
+    // ---------------- withdrawn and rejected applications ----------------
+
+    [Fact]
+    public void Plan_RejectsAFromHeldOnlyByWithdrawnOrRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["007"] }, Pair("007", "012"));
+
+        result.Errors.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Kind = OrsIdProblemKind.Conflict, Code = "stale_ors_id", OrsIds = new[] { "007" } });
+    }
+
+    [Fact]
+    public void Plan_RejectsAToHeldOnlyByWithdrawnOrRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "007")) with { NotLiveIds = ["007", "012"] }, Pair("007", "012"));
+
+        result.Errors.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Kind = OrsIdProblemKind.Conflict, Code = "ors_id_taken", OrsIds = new[] { "012" } });
+    }
+
+    [Fact]
+    public void Plan_GeneratesAboveTheIdsOfWithdrawnAndRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["001", "008"] }, Pair("001", null));
+
+        result.Plan!.Pairs.Single().To.Should().Be("009");
+    }
+
+    [Fact]
+    public void Plan_DoesNotWarnAboutWithdrawnAndRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["ORS-9"] }, Pair("001", "002"));
+
+        result.Plan!.Warnings.Should().BeEmpty();
+    }
+
     // ---------------- discarded ORSs ----------------
 
     [Fact]

@@ -19,7 +19,10 @@ public enum OrsIdRegistrationLookupOutcome
 
 /// <summary>A registration as an ORS ID alignment reads it.</summary>
 /// <param name="RegistrationId">ReEx's registration id, shared by the applications; null if none holds one.</param>
-/// <param name="Applications">Every year's legacy application, earliest year first.</param>
+/// <param name="Applications">
+/// Every year's legacy application, earliest year first, withdrawn and rejected ones included: see
+/// <see cref="OrsIdLegacyWriter"/>.
+/// </param>
 /// <param name="ChangeRequests">
 /// Every change request, closed ones included: they are history in Reg-Accred, but their Case Management work items
 /// still hold the IDs. Empty with in-year changes off.
@@ -31,7 +34,22 @@ public sealed record OrsIdRegistration(
     IReadOnlyList<AccreditationApplicationModel> Applications,
     IReadOnlyList<AccreditationChangeRequest> ChangeRequests,
     OrsIdHoldings Holdings
-);
+)
+{
+    /// <summary>The applications an alignment checks, reports and sends to Case Management.</summary>
+    public IEnumerable<AccreditationApplicationModel> LiveApplications =>
+        Applications.Where(a => a.ApplicationStatus.IsLive());
+
+    /// <summary>
+    /// The application an alignment migrates and syncs the domain model from: the latest live one holding the
+    /// registration id, because the migration reaches the registration's other applications only by that id.
+    /// </summary>
+    public AccreditationApplicationModel ApplicationToSync =>
+        Applications
+            .OrderBy(a => !string.IsNullOrWhiteSpace(a.RegistrationId))
+            .ThenBy(a => a.ApplicationStatus.IsLive())
+            .Last();
+}
 
 public sealed record OrsIdRegistrationLookup(OrsIdRegistrationLookupOutcome Outcome, OrsIdRegistration? Registration);
 
@@ -74,10 +92,17 @@ public sealed class OrsIdRegistrationReader(
 
         var changeRequests = await ChangeRequestsAsync(applicationsOfNumber[0], registrationId, cancellationToken);
         var holdings = new OrsIdHoldings(
-            SiteRecords(applicationsOfNumber),
+            SiteRecords(applicationsOfNumber.Where(a => a.ApplicationStatus.IsLive())),
             Pending(changeRequests),
             await DiscardedAsync(registrationId, session, cancellationToken)
-        );
+        )
+        {
+            NotLiveIds = SiteRecords(applicationsOfNumber.Where(a => !a.ApplicationStatus.IsLive()))
+                .Where(s => !string.IsNullOrWhiteSpace(s.OrsId))
+                .Select(s => s.OrsId!)
+                .Distinct(StringComparer.Ordinal)
+                .ToList(),
+        };
         return new(
             OrsIdRegistrationLookupOutcome.Found,
             new OrsIdRegistration(registrationNumber, registrationId, applicationsOfNumber, changeRequests, holdings)
