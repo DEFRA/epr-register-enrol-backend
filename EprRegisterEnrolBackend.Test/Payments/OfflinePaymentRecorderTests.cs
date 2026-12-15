@@ -130,6 +130,6 @@ public class OfflinePaymentRecorderTests
         var application = payment.Applications.Single();
         application.Legacy.ItemId.Should().Be(request.TonnageBandUpgrade.ItemId);
         application.ApplicationReference.Should().Be("IYC-TON-2026-0001");
-        application.Label.Should().Be("Tonnage band upgrade (More than 10,000 tonnes)");
+        application.Label.Should().Be("Upgrade tonnage (More than 10,000 tonnes)");
     }
 }

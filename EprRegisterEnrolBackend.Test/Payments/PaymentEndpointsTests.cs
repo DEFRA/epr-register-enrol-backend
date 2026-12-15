@@ -1069,14 +1069,14 @@ public sealed class PaymentEndpointsTests : IDisposable
         var (amount, reference, description, _) = _govPay.Created.Single();
         amount.Should().Be(173800);
         reference.Should().Be("PR/PK/REP/50019");
-        description.Should().Be($"Upgrade tonnage band to up to 5,000 tonnes for accreditation {AccreditationReference}");
+        description.Should().Be($"Upgrade tonnage to up to 5,000 tonnes for accreditation {AccreditationReference}");
         var payment = _payments.All.Single();
         payment.Purpose.Should().Be("TonnageChange");
         var application = payment.Applications.Single();
         application.Legacy.ItemId.Should().Be(request.TonnageBandUpgrade!.ItemId);
         application.ApplicationReference.Should().Be("IYC-TON-2026-0001");
         application.ChargePence.Should().Be(173800);
-        application.Label.Should().Be("Tonnage band upgrade (Up to 5,000 tonnes)");
+        application.Label.Should().Be("Upgrade tonnage (Up to 5,000 tonnes)");
     }
 
     [Fact]

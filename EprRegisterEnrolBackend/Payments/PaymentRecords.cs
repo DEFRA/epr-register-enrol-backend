@@ -18,7 +18,7 @@ internal static class PaymentRecords
         {
             ChangeRequestSite site => site.OrsId is null ? site.SiteName : $"{site.SiteName} ({site.OrsId})",
             TonnageBandUpgradeItem upgrade =>
-                $"Tonnage band upgrade ({TonnageUpgradeCharges.Label(upgrade.RequestedBand)})",
+                $"Upgrade tonnage ({TonnageUpgradeCharges.Label(upgrade.RequestedBand)})",
             _ => null,
         };
 

@@ -303,11 +303,11 @@ public static class PaymentEndpoints
             + $"{request.MaterialType.ToString().ToLowerInvariant()} ({accreditation.AccreditationReference}), charged at £{perSite:0.##} each.";
     }
 
-    // RA-497: e.g. "Upgrade tonnage band to up to 5,000 tonnes for accreditation R26ENG...".
+    // RA-497: e.g. "Upgrade tonnage to up to 5,000 tonnes for accreditation R26ENG...".
     private static string TonnageDescription(TonnageBandUpgradeItem upgrade, AccreditationApplicationModel accreditation)
     {
         var band = TonnageUpgradeCharges.Label(upgrade.RequestedBand);
-        return $"Upgrade tonnage band to {char.ToLowerInvariant(band[0])}{band[1..]} for accreditation {accreditation.AccreditationReference}";
+        return $"Upgrade tonnage to {char.ToLowerInvariant(band[0])}{band[1..]} for accreditation {accreditation.AccreditationReference}";
     }
 
     // RA-777 AC07: verify=true asks GOV.UK Pay about any open attempt first (the pay page); the dashboard leaves it
