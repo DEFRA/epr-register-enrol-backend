@@ -587,7 +587,7 @@ public static class RegistrationChangeEndpoints
 
     internal sealed record NewSiteBesServices(IValidator<AddBesEvidenceFileRequest> Validator);
 
-    // RA-667: attaches a scanned file to a new approved ORS whose site needs BES evidence, by the same rules as an add
+    // RA-667: attaches a scanned file to a new approved ORS (RA-902: whether or not its site needs BES evidence), by the same rules as an add
     // to the accreditation: the file cap, and no filename shared with the accreditation it joins or the draft.
     private static async Task<IResult> AddNewSiteBesFile(
         [AsParameters] RegistrationRouteKeys route,
@@ -616,7 +616,11 @@ public static class RegistrationChangeEndpoints
         var draft = loaded!.Draft;
         if (draft.IsFixed(item!))
             return Results.Conflict(ItemFixedMessage);
-        if (!NewOverseasSiteRules.IsBesEvidenceRequired(item!, draft.MaterialType))
+        // RA-902: a new ORS answered Yes takes BES evidence whether or not the rule requires it.
+        if (
+            !ChangeRequestRules.BesEvidenceOffered(item!)
+            && !NewOverseasSiteRules.IsBesEvidenceRequired(item!, draft.MaterialType)
+        )
             return Results.UnprocessableEntity(
                 "This overseas site does not need evidence of broadly equivalent standards."
             );

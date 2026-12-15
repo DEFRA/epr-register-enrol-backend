@@ -240,6 +240,27 @@ public class ChangeRequestRulesTests
             .Be(required);
     }
 
+    // RA-902: BES evidence is offered on an add to the accreditation and a new ORS answered Yes, never on an update, a
+    // withdrawal or a new ORS not added to the accreditation.
+    [Theory]
+    [InlineData(Add, null, true)]
+    [InlineData(NewSite, true, true)]
+    [InlineData(NewSite, false, false)]
+    [InlineData(NewSite, null, false)]
+    [InlineData(Update, null, false)]
+    [InlineData(Withdraw, null, false)]
+    public void BesEvidenceOffered_OnlyForAnAddOrANewOrsAddedToTheAccreditation(
+        string changeType,
+        bool? selected,
+        bool offered
+    )
+    {
+        var item = Item(changeType);
+        item.Selected = selected;
+
+        ChangeRequestRules.BesEvidenceOffered(item).Should().Be(offered);
+    }
+
     // RA-697: granted, refused and withdrawn are final; every other item status is still in flight.
     [Theory]
     [InlineData(ChangeItemStatus.InProgress, true)]

@@ -48,10 +48,18 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
         int year,
         string? registrationId = RegistrationId,
         params OverseasSiteModel[] sites
+    ) => await ApplicationAsync(year, ApplicationStatus.Saved, registrationId, sites);
+
+    private async Task<AccreditationApplicationModel> ApplicationAsync(
+        int year,
+        ApplicationStatus status,
+        string? registrationId,
+        params OverseasSiteModel[] sites
     )
     {
         var application = new AccreditationApplicationModel
         {
+            ApplicationStatus = status,
             OrganisationId = "org-1",
             RegistrationId = registrationId,
             RegistrationReference = Number,
@@ -147,6 +155,23 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
                 new OrsSiteRecord(y2027.Id.ToString()!, 2027, 2, null, "Site 2", "France"),
             ]
         );
+    }
+
+    [Fact]
+    public async Task ReadAsync_ReadsOnlyTheIds_OfWithdrawnAndRejectedApplications()
+    {
+        await ApplicationAsync(2027, ApplicationStatus.Withdrawn, RegistrationId, Site(1, "001"), Site(2, null));
+        await ApplicationAsync(2027, ApplicationStatus.Rejected, RegistrationId, Site(1, "008"));
+        var live = await ApplicationAsync(2027, ApplicationStatus.Approved, RegistrationId, Site(1, "001"));
+
+        var registration = (await Reader().ReadAsync(Number, null, Ct)).Registration!;
+
+        registration.Holdings.Sites.Should().Equal(
+            new OrsSiteRecord(live.Id.ToString()!, 2027, 1, "001", "Site 1", "France")
+        );
+        registration.Holdings.NotLiveIds.Should().BeEquivalentTo("001", "008");
+        registration.Applications.Should().HaveCount(3);
+        registration.LiveApplications.Select(a => a.Id).Should().Equal(live.Id);
     }
 
     [Fact]
