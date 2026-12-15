@@ -153,8 +153,8 @@ public sealed class OrsIdRegistrationReaderTests : IDisposable
     public async Task ReadAsync_ReadsASitesAddress_FromItsParts_OrAsOneLineWhenItHasNone()
     {
         var inParts = Site(1, "001");
-        inParts.AddressLine1 = "1 Havenweg";
-        inParts.AddressLine2 = "Unit 4";
+        inParts.AddressLine1 = "1 Havenweg ";
+        inParts.AddressLine2 = " Unit 4";
         inParts.TownOrCity = "Rotterdam";
         inParts.StateOrRegion = "Zuid-Holland";
         inParts.Postcode = "3011 AA";

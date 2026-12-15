@@ -99,11 +99,11 @@ public sealed class OrsIdRegistrationReader(
     private static string? AddressOf(OverseasSiteModel site)
     {
         var parts = AddressFormatting.Join(
-            site.AddressLine1,
-            site.AddressLine2,
-            site.TownOrCity,
-            site.StateOrRegion,
-            site.Postcode
+            site.AddressLine1?.Trim(),
+            site.AddressLine2?.Trim(),
+            site.TownOrCity?.Trim(),
+            site.StateOrRegion?.Trim(),
+            site.Postcode?.Trim()
         );
         if (parts.Length == 0)
         {

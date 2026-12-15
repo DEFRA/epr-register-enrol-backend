@@ -7,8 +7,8 @@
 // per registration number:
 //   A. sites with no ORS ID;
 //   B. sites with a malformed ORS ID;
-//   C. ORS IDs held by more than one site in the same year: twice on one application, or on two of a registration's
-//      applications with a different or missing name, address or country. One site on both is not listed;
+//   C. ORS IDs on records of one year that are not shown to be one site: twice on one application, or on two of a
+//      registration's applications with a different or missing name, address or country. One site on both is not listed;
 //   D. ORS IDs that a registration's sites hold under different site names in different years (worth a look: one ID
 //      should be one physical site).
 //
@@ -30,7 +30,9 @@ const addressOf = (site) => {
         site.townOrCity,
         site.stateOrRegion,
         site.postcode,
-    ].filter((part) => normalise(part) !== "");
+    ]
+        .map(normalise)
+        .filter((part) => part !== "");
     if (parts.length === 0) {
         return site.siteAddress;
     }
@@ -142,7 +144,7 @@ print(
 );
 printjson(malformed.slice(0, SHOWN));
 print(
-    `C. ORS IDs held by more than one site in a year (ambiguous_ors_id; fix by hand): ${sharedInAYear.length}`,
+    `C. ORS IDs on records of one year not shown to be one site (ambiguous_ors_id; fix by hand): ${sharedInAYear.length}`,
 );
 printjson(sharedInAYear.slice(0, SHOWN));
 print(
