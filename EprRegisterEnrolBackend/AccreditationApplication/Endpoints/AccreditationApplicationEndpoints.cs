@@ -4513,6 +4513,16 @@ public static class AccreditationApplicationEndpoints
             );
         }
 
+        // RA-884: a determination made whilst a query is open closes the query. Case Management
+        // pushes awaiting-decision for it; landing on a Queried application, that push takes the
+        // query away from the operator as Withdraw does, so they can no longer change the queried
+        // sections or resubmit (409), and the approved/rejected push that follows is legal.
+        if (
+            mappedStatus == ApplicationStatus.AwaitingDecision
+            && application.ApplicationStatus == ApplicationStatus.Queried
+        )
+            CloseQueryByDetermination(logger, application, push);
+
         if (mappedStatus is { } newStatus)
             application.ApplicationStatus = newStatus;
 
@@ -4536,6 +4546,57 @@ public static class AccreditationApplicationEndpoints
 
         return (Results.Ok(updated), true);
     }
+
+    // RA-884: each queried section goes back to the status its content gives it (Withdraw's rule),
+    // and the outstanding section keys are cleared. The query note and earlier submissions stay as
+    // the record of the query.
+    private static void CloseQueryByDetermination(
+        ILogger logger,
+        AccreditationApplicationModel application,
+        CaseManagementStatusPush push
+    )
+    {
+        foreach (var section in QueriedSections(application.Query?.QueriedSectionKeys ?? []))
+        {
+            if (
+                AccreditationApplicationSections.GetSectionStatus(application, section)
+                == SectionStatus.Queried
+            )
+                AccreditationApplicationSections.SetSectionStatus(
+                    application,
+                    section,
+                    AccreditationApplicationSections.ComputeCurrentStatus(application, section)
+                );
+        }
+
+        application.Query ??= new AccreditationApplicationQuery();
+        application.Query.QueriedSectionKeys = [];
+
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "StatusChangedFromCaseManagement: query closed by determination for applicationId={ApplicationId} workItemId={WorkItemId} actionId={ActionId} correlationId={CorrelationId}",
+                application.Id,
+                push.WorkItemId,
+                push.Request.ActionId,
+                push.CorrelationId ?? "(absent)"
+            );
+        }
+    }
+
+    private static IEnumerable<OperatorSection> QueriedSections(IEnumerable<string> sectionKeys) =>
+        sectionKeys
+            .Select(key =>
+                AccreditationApplicationSections.TryMapCaseManagementKeyToSection(
+                    key,
+                    out var section
+                )
+                    ? section
+                    : (OperatorSection?)null
+            )
+            .Where(section => section is not null)
+            .Select(section => section!.Value)
+            .Distinct();
 
     private const string DecisionAlreadyMadeWithdrawMessage =
         "A decision has already been made on this application, so it can no longer be withdrawn.";

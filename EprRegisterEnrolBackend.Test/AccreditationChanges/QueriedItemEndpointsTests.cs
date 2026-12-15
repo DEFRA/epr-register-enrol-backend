@@ -1444,4 +1444,71 @@ public sealed class QueriedItemEndpointsTests : IDisposable
 
     private static List<string> Strings(JsonElement array) =>
         array.EnumerateArray().Select(e => e.GetString()!).ToList();
+
+    // ---------------------------------------------------------------- RA-884: query closed by determination
+
+    private static string StatusUrl(Guid workItemId) =>
+        "/" + ChangeRequestStatusEndpoints.Route.Replace("{workItemId}", workItemId.ToString());
+
+    // Case Management closes an open query when the regulator makes a determination: it pushes awaiting-decision.
+    private Task<HttpResponseMessage> PushStatus(string toStateId, DateTime occurredAt) =>
+        _client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new { toStateId, actionId = "close-query-by-determination", occurredAt },
+            Ct
+        );
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ItemIsBackUnderAssessmentAndNoLongerQueried()
+    {
+        await SeedQueried();
+
+        var response = await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().Query!.QueryNote.Should().Be("Please confirm the contact details.");
+        Item(_siblingWorkItemId).Status.Should().Be(ChangeItemStatus.Submitted);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ResubmitIs409AndTellsNobody()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Rotterdam Renamed BV" }, Ct);
+        (await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        await _factory
+            .MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
+            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_AnswersCanNoLongerBeChanged()
+    {
+        await SeedQueried();
+        (await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "X" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Answers.SiteName.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_TheRefusalThatFollowsIsApplied()
+    {
+        await SeedQueried();
+        var closedAt = DateTime.UtcNow.AddMinutes(1);
+        (await PushStatus("awaiting-decision", closedAt)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await PushStatus("rejected", closedAt.AddMinutes(1));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Rejected);
+    }
 }

@@ -1269,4 +1269,169 @@ public class AccreditationApplicationEndpointsLifecycleTests
         );
         body!.ApplicationStatus.Should().Be(ApplicationStatus.DulyMade);
     }
+
+    // --- RA-884: a determination made whilst a query is open closes the query ---
+
+    private AccreditationApplicationModel SeedQueriedApplication(Guid workItemId) =>
+        SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = workItemId;
+                a.CaseManagementStatusUpdatedAt = DateTime.UtcNow.AddMinutes(-10);
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = ["business-plan"],
+                };
+            }
+        );
+
+    private Task<HttpResponseMessage> PushStatusAsync(
+        Guid workItemId,
+        string toStateId,
+        string actionId,
+        DateTime occurredAt
+    ) =>
+        _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/case-management/{workItemId}/status",
+            new StatusChangedFromCaseManagementRequest
+            {
+                ToStateId = toStateId,
+                ActionId = actionId,
+                OccurredAt = occurredAt,
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_AwaitingDecisionFromQueried_ClosesTheQuery()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+
+        var response = await PushStatusAsync(
+            workItemId,
+            "awaiting-decision",
+            "close-query-by-determination",
+            DateTime.UtcNow
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+        stored.Query!.QueriedSectionKeys.Should().BeEmpty();
+        stored.Query.QueryNote.Should().Be("clarify");
+        stored.BusinessPlan.SectionStatus.Should().NotBe(SectionStatus.Queried);
+    }
+
+    [Fact]
+    public async Task Resubmit_AfterTheQueryWasClosedByDetermination_Returns409WithoutCallingCaseManagement()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+        (
+            await PushStatusAsync(
+                workItemId,
+                "awaiting-decision",
+                "close-query-by-determination",
+                DateTime.UtcNow
+            )
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest { FullName = "Jane", Email = "jane@example.com", Role = "Manager" },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        await _factory
+            .MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
+            .ResumeFromQueryAsync(default!, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task PatchSection_AfterTheQueryWasClosedByDetermination_Returns409()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+        (
+            await PushStatusAsync(
+                workItemId,
+                "awaiting-decision",
+                "close-query-by-determination",
+                DateTime.UtcNow
+            )
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PatchAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/business-plan",
+            new { },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("approved", ApplicationStatus.Approved)]
+    [InlineData("rejected", ApplicationStatus.Rejected)]
+    public async Task StatusChangedFromCaseManagement_DecisionAfterTheQueryWasClosedByDetermination_Succeeds(
+        string toStateId,
+        ApplicationStatus expected
+    )
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+        var closedAt = DateTime.UtcNow;
+        (
+            await PushStatusAsync(workItemId, "awaiting-decision", "close-query-by-determination", closedAt)
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await PushStatusAsync(
+            workItemId,
+            toStateId,
+            "confirm-contact",
+            closedAt.AddMinutes(1)
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.ApplicationStatus.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("approved")]
+    [InlineData("rejected")]
+    public async Task StatusChangedFromCaseManagement_DecisionWhileStillQueried_Returns409AndKeepsTheQueryOpen(
+        string toStateId
+    )
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedApplication(workItemId);
+
+        var response = await PushStatusAsync(workItemId, toStateId, "confirm-contact", DateTime.UtcNow);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.Queried);
+        stored.Query!.QueriedSectionKeys.Should().Equal("business-plan");
+        stored.BusinessPlan.SectionStatus.Should().Be(SectionStatus.Queried);
+    }
 }

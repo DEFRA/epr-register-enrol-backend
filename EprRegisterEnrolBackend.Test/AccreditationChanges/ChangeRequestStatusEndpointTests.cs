@@ -337,6 +337,30 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         Item().Status.Should().Be(ChangeItemStatus.Rejected);
     }
 
+    // RA-884: a determination made whilst the item is queried closes the query. Case Management pushes
+    // awaiting-decision, which takes a Queried item back to DulyMade (a determination needs it duly made), so the
+    // approval that follows is granted. On an item that isn't Queried, awaiting-decision still changes no status
+    // (UnmappedState_LeavesTheStatusButAdvancesTheWatermark).
+    [Fact]
+    public async Task AwaitingDecision_OnAQueriedItem_ClosesTheQueryAndTheApprovalThatFollowsIsGranted()
+    {
+        SeedSubmittedRequest(ChangeItemStatus.Queried, Watermark);
+        var closedAt = Watermark.AddMinutes(5);
+
+        var closed = await Push("awaiting-decision", closedAt);
+
+        closed.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().CaseManagementStatusUpdatedAt.Should().Be(closedAt);
+        Item(_siblingWorkItemId).Status.Should().Be(ChangeItemStatus.Submitted);
+
+        var approved = await Push("approved", closedAt.AddMinutes(1));
+
+        approved.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Approved);
+        Item().ValidFrom.Should().Be(AccreditedFrom);
+    }
+
     // ---------------------------------------------------------------- grant (RA-495 task 007)
 
     private AccreditationApplicationModel Legacy() => _factory.FakePersistence.GetByIdAsync(Org, AppId).Result!;

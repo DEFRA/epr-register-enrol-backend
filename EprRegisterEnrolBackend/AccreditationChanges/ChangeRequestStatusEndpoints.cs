@@ -44,8 +44,10 @@ public static class ChangeRequestStatusEndpoints
     /// the admin API use), projected onto <see cref="ChangeItemStatus"/>. It is not a second table because the state
     /// ids and what they mean are the same; only the target type differs. An item has no AwaitingDecision, so
     /// awaiting-decision, like a state with no entry, leaves the status alone and only advances the item's ordering
-    /// watermark. Awaiting-decision is a known state and is not logged; a state with no entry is logged at Error
-    /// unless it is one of <see cref="CaseManagementStatusMapping.KnownIgnoredStateIds"/>. A status the table gains
+    /// watermark (RA-884: except on a Queried item, where it closes the query, see
+    /// <see cref="QueryClosedByDeterminationStatus"/>). Awaiting-decision is a known state and is not logged; a state
+    /// with no entry is logged at Error unless it is one of
+    /// <see cref="CaseManagementStatusMapping.KnownIgnoredStateIds"/>. A status the table gains
     /// that this projection does not name throws, so adding a state id to the table can't silently skip items
     /// (ChangeRequestStatusEndpointTests pins every entry).
     /// </summary>
@@ -302,6 +304,11 @@ public static class ChangeRequestStatusEndpoints
 
         if (push.MappedStatus is { } status)
             item.Status = status;
+        else if (ClosesQueryByDetermination(item, push))
+        {
+            item.Status = QueryClosedByDeterminationStatus;
+            LogQueryClosedByDetermination(logger, item, push);
+        }
         item.CaseManagementStatusUpdatedAt = push.Request.OccurredAt;
 
         if (!await stores.Requests.UpdateAsync(changeRequest, cancellationToken, session))
@@ -405,6 +412,34 @@ public static class ChangeRequestStatusEndpoints
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// RA-884: the status a queried item goes back to when the regulator makes a determination whilst its query is
+    /// open. Case Management only decides a duly made item, so it is DulyMade: under assessment again (an approval or
+    /// refusal can follow), and no longer Queried, so the operator can't change it or resubmit (409).
+    /// </summary>
+    internal const ChangeItemStatus QueryClosedByDeterminationStatus = ChangeItemStatus.DulyMade;
+
+    // RA-884: Case Management closes an open query by pushing awaiting-decision, which otherwise has no item status.
+    // The query's note and earlier responses stay on the item as its record.
+    private static bool ClosesQueryByDetermination(ChangeRequestSite item, Push push) =>
+        item.Status == ChangeItemStatus.Queried
+        && CaseManagementStatusMapping.ForStatusPush(push.Request.ToStateId) == ApplicationStatus.AwaitingDecision;
+
+    private static void LogQueryClosedByDetermination(ILogger logger, ChangeRequestSite item, Push push)
+    {
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Change request status push: query closed by determination, item {ItemId} is {Status} for workItemId={WorkItemId} actionId={ActionId} correlationId={CorrelationId}",
+                item.ItemId,
+                QueryClosedByDeterminationStatus,
+                push.WorkItemId,
+                push.Request.ActionId,
+                push.CorrelationId
+            );
+        }
     }
 
     private static void LogIgnored(ILogger logger, string reason, ChangeRequestSite item, Push push)
