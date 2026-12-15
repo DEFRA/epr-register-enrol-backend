@@ -60,10 +60,11 @@ internal static class TonnageBandUpgradeEndpoints
 
     // A granted (Approved) accreditation of either type, for the current year. One with no band recorded is taken to
     // be on the lowest (TonnageUpgradeCharges.CurrentBand). Every accreditation has stored its registration id since
-    // RA-492; a legacy one without is refused, as the draft is the registration's. With DomainModel:DualWrite on, the
-    // domain model must hold its Accreditation too: the grant writes the band to it (ChangeRequestTonnageGrant) and
-    // fails without it, so an upgrade that could never be granted is not taken (or paid for). requireModel is false
-    // only to cancel a draft, which can always be done.
+    // RA-492; a legacy one without is refused, as the draft is the registration's. With DomainModel:DualWrite on, one
+    // whose group the model holds (migrated) without an Accreditation for it is refused too: the grant writes the band
+    // to it (ChangeRequestTonnageGrant) and fails without it, so an upgrade that could never be granted is not taken
+    // (or paid for). A group not yet migrated is eligible: the grant's unit of work migrates it first, which builds the
+    // Accreditation. requireModel is false only to cancel a draft, which can always be done.
     private static async Task<(IResult? Error, Eligible? Eligible)> LoadEligibleAsync(
         string organisationId,
         string applicationId,
@@ -82,8 +83,7 @@ internal static class TonnageBandUpgradeEndpoints
             return (Results.Conflict(NotCurrentYearMessage), null);
         if (
             requireModel
-            && eligibility.Model.Enabled
-            && await eligibility.Model.FindCurrentAsync(accreditation.Id!.Value, services.CancellationToken) is null
+            && await eligibility.Model.LacksAccreditationAsync(accreditation.Id!.Value, services.CancellationToken)
         )
             return (Results.Conflict(NotInModelMessage), null);
         var (band, assumed) = TonnageUpgradeCharges.CurrentBand(accreditation);

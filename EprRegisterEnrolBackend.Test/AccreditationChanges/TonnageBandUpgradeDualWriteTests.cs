@@ -20,10 +20,11 @@ using NSubstitute;
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
 /// <summary>
-/// RA-497: with DomainModel:DualWrite on, a tonnage band upgrade can be asked for only on an accreditation the domain
-/// model holds an Accreditation for, as the grant writes the band to it (ChangeRequestTonnageGrant). Without one every
-/// route that would start, show, change or submit the upgrade is a 409, which the frontend shows as "You cannot
-/// upgrade your tonnage band". Against a real replica set; the flag-off behaviour is TonnageBandUpgradeEndpointTests'.
+/// RA-497: with DomainModel:DualWrite on, a tonnage band upgrade cannot be asked for on an accreditation whose group the
+/// model holds (migrated) without an Accreditation for it, as the grant writes the band to it (ChangeRequestTonnageGrant)
+/// and would fail. Then every route that would start, show, change or submit the upgrade is a 409, which the frontend
+/// shows as "You cannot upgrade your tonnage band". A group not yet migrated stays eligible: the grant migrates it first.
+/// Against a real replica set; the flag-off behaviour is TonnageBandUpgradeEndpointTests'.
 /// </summary>
 public sealed class TonnageBandUpgradeDualWriteTests : IAsyncDisposable
 {
@@ -165,13 +166,18 @@ public sealed class TonnageBandUpgradeDualWriteTests : IAsyncDisposable
         Assert.Empty(await Requests.ListAsync(OrganisationId, application.Id.ToString()!, Ct));
     }
 
-    // Not yet migrated: the model holds neither the application nor its Accreditation.
+    // Not yet migrated (the model holds neither the application nor its Accreditation): still eligible, as the grant's
+    // unit of work migrates the group first, which builds the Accreditation of an approved application.
     [Fact]
-    public async Task ModelLacksTheApplication_StatusIs409()
+    public async Task NotYetMigrated_TheUpgradeCanBeAskedFor()
     {
         var application = await GrantedAsync();
 
-        await AssertNotInModelAsync(await _client.GetAsync(Base(application), Ct));
+        var status = await _client.GetAsync(Base(application), Ct);
+        var started = await _client.PostAsJsonAsync(Current(application), new { requestedBand = "UpTo5000" }, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, started.StatusCode);
     }
 
     // A draft started while the Accreditation was there can't be shown, changed or submitted once it is gone, but it

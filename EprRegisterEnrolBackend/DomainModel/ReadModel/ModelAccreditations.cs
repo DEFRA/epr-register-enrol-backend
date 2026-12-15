@@ -37,6 +37,23 @@ public sealed class ModelAccreditations(IOptions<DomainModelConfig> config, ISer
             ? await Stores.Accreditations.Versions.GetVersionsAsync(current.EntityId, null, cancellationToken)
             : null;
 
+    /// <summary>
+    /// Whether the model holds the application (its group is migrated) but no Accreditation for it, as after a
+    /// recorded migration conflict: a write that needs the Accreditation would fail. False when the application is not
+    /// in the model yet, as the unit of work migrates its group first, which builds an approved application's
+    /// Accreditation; and false when <see cref="Enabled"/> is false.
+    /// </summary>
+    public async Task<bool> LacksAccreditationAsync(
+        ObjectId applicationId,
+        CancellationToken cancellationToken = default
+    ) =>
+        Enabled
+        && await FindAsync(Stores, applicationId, null, cancellationToken) is
+        {
+            Application: not null,
+            Accreditation: null,
+        };
+
     private ApplicationGroupStores Stores => services.GetRequiredService<ApplicationGroupStores>();
 
     /// <summary>
