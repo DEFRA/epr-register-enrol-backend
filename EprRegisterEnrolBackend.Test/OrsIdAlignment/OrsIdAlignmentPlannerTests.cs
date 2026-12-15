@@ -8,7 +8,7 @@ namespace EprRegisterEnrolBackend.Test.OrsIdAlignment;
 public class OrsIdAlignmentPlannerTests
 {
     private static OrsSiteRecord Site(int year, string? orsId, int siteId = 1, string application = "") =>
-        new(application == "" ? $"app-{year}" : application, year, siteId, orsId, $"Site {orsId}", "France", $"{orsId} Rue du Port, Calais");
+        new(application == "" ? $"app-{year}" : application, year, siteId, orsId, $"Site {orsId}", "France");
 
     private static OrsIdHoldings Holdings(params OrsSiteRecord[] sites) => new(sites, [], []);
 
@@ -119,6 +119,42 @@ public class OrsIdAlignmentPlannerTests
             new { Kind = OrsIdProblemKind.Unprocessable, Code = "ors_id_capacity_exceeded" });
     }
 
+    // ---------------- withdrawn and rejected applications ----------------
+
+    [Fact]
+    public void Plan_RejectsAFromHeldOnlyByWithdrawnOrRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["007"] }, Pair("007", "012"));
+
+        result.Errors.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Kind = OrsIdProblemKind.Conflict, Code = "stale_ors_id", OrsIds = new[] { "007" } });
+    }
+
+    [Fact]
+    public void Plan_RejectsAToHeldOnlyByWithdrawnOrRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "007")) with { NotLiveIds = ["007", "012"] }, Pair("007", "012"));
+
+        result.Errors.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Kind = OrsIdProblemKind.Conflict, Code = "ors_id_taken", OrsIds = new[] { "012" } });
+    }
+
+    [Fact]
+    public void Plan_GeneratesAboveTheIdsOfWithdrawnAndRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["001", "008"] }, Pair("001", null));
+
+        result.Plan!.Pairs.Single().To.Should().Be("009");
+    }
+
+    [Fact]
+    public void Plan_DoesNotWarnAboutWithdrawnAndRejectedApplications()
+    {
+        var result = Plan(Holdings(Site(2027, "001")) with { NotLiveIds = ["ORS-9"] }, Pair("001", "002"));
+
+        result.Plan!.Warnings.Should().BeEmpty();
+    }
+
     // ---------------- discarded ORSs ----------------
 
     [Fact]
@@ -207,87 +243,6 @@ public class OrsIdAlignmentPlannerTests
 
         result.Errors.Should().ContainSingle().Which.Should().BeEquivalentTo(
             new { Kind = OrsIdProblemKind.Conflict, Code = "ambiguous_ors_id", OrsIds = new[] { "007" } });
-    }
-
-    // ---------------- one site on several applications in a year ----------------
-
-    private static OrsSiteRecord Riverside(string application, int siteId = 7) =>
-        new(application, 2027, siteId, "007", "Riverside Glass", "Netherlands", "1 Havenweg, Rotterdam");
-
-    [Fact]
-    public void Plan_RenumbersASiteOnEveryApplicationOfTheYear_WhenAnOperatorWithdrewAndStartedAgain()
-    {
-        var withdrawn = Riverside("app-withdrawn");
-        var current = Riverside("app-current", siteId: 3);
-
-        var result = Plan(Holdings(withdrawn, current), Pair("007", "012"));
-
-        result.IsValid.Should().BeTrue();
-        result.Plan!.SiteChanges.Should().Equal(new OrsSiteRecordChange(withdrawn, "012"), new OrsSiteRecordChange(current, "012"));
-        result.Plan.Pairs.Should().ContainSingle().Which.Years.Should().Equal(2027);
-        result.Plan.Warnings.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Plan_MatchesASiteAcrossApplications_WhateverTheCaseAndSurroundingSpaces()
-    {
-        var retyped = Riverside("app-current") with { SiteName = " RIVERSIDE glass ", Country = "netherlands", Address = "1 HAVENWEG, Rotterdam " };
-
-        var result = Plan(Holdings(Riverside("app-withdrawn"), retyped), Pair("007", "012"));
-
-        result.IsValid.Should().BeTrue();
-        result.Plan!.Pairs.Single().SiteName.Should().Be(" RIVERSIDE glass ", "the newest application names the site");
-    }
-
-    public static TheoryData<string, OrsSiteRecord> RecordsNotShownToBeRiverside() =>
-        new()
-        {
-            { "another site", Riverside("app-current") with { SiteName = "Hillside Glass", Address = "9 Kaai, Antwerp", Country = "Belgium" } },
-            { "another name", Riverside("app-current") with { SiteName = "Hillside Glass" } },
-            { "another address", Riverside("app-current") with { Address = "40 Dorpsstraat, Utrecht" } },
-            { "another country", Riverside("app-current") with { Country = "Belgium" } },
-            { "the same application", Riverside("app-withdrawn", siteId: 8) },
-        };
-
-    [Theory]
-    [MemberData(nameof(RecordsNotShownToBeRiverside))]
-    public void Plan_RejectsAFromHeldInOneYearByRecordsNotShownToBeOneSite(string difference, OrsSiteRecord other)
-    {
-        var result = Plan(Holdings(Riverside("app-withdrawn"), other), Pair("007", "012"));
-
-        result.Errors.Should().ContainSingle(difference).Which.Should().BeEquivalentTo(
-            new { Kind = OrsIdProblemKind.Conflict, Code = "ambiguous_ors_id", OrsIds = new[] { "007" } });
-    }
-
-    [Theory]
-    [InlineData("", "1 Havenweg, Rotterdam", "Netherlands")]
-    [InlineData("Riverside Glass", null, "Netherlands")]
-    [InlineData("Riverside Glass", "1 Havenweg, Rotterdam", " ")]
-    public void Plan_RejectsAFromHeldOnTwoApplications_WhenBothRecordsLackADetail(string? name, string? address, string? country)
-    {
-        var withdrawn = Riverside("app-withdrawn") with { SiteName = name, Address = address, Country = country };
-
-        var result = Plan(Holdings(withdrawn, withdrawn with { ApplicationId = "app-current" }), Pair("007", "012"));
-
-        result.Errors.Should().ContainSingle().Which.Code.Should().Be("ambiguous_ors_id");
-    }
-
-    [Fact]
-    public void Plan_RejectsAFrom_WhenOnlySomeOfTheYearsApplicationsHoldTheSameSite()
-    {
-        var other = Riverside("app-third") with { SiteName = "Hillside Glass" };
-
-        var result = Plan(Holdings(Riverside("app-first"), Riverside("app-second"), other), Pair("007", "012"));
-
-        result.Errors.Should().ContainSingle().Which.Code.Should().Be("ambiguous_ors_id");
-    }
-
-    [Fact]
-    public void Plan_DoesNotWarnAboutOneSiteOnSeveralApplications_WhenTheRequestDoesNotTouchIt()
-    {
-        var result = Plan(Holdings(Riverside("app-withdrawn"), Riverside("app-current"), Site(2027, "001", application: "app-current")), Pair("001", "002"));
-
-        result.Plan!.Warnings.Should().BeEmpty();
     }
 
     [Fact]

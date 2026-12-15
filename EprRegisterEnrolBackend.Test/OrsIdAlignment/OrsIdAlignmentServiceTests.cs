@@ -152,25 +152,35 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
     {
         foreach (var (year, workItem) in new[] { (2026, WorkItem2026), (2027, WorkItem2027) })
         {
-            (await _applications.CreateAsync(
-                new AccreditationApplicationModel
-                {
-                    OrganisationId = "6512a0f0c0ffee0000000001",
-                    RegistrationId = registrationId,
-                    OrgId = 999999,
-                    OrganisationName = "Test Exporter Ltd",
-                    Nation = Nation.England,
-                    Year = year,
-                    MaterialType = MaterialType.Plastic,
-                    ApplicationStatus = ApplicationStatus.Approved,
-                    ApplicationReference = $"AP{year}",
-                    RegistrationReference = Number,
-                    CaseManagementWorkItemId = workItem,
-                    OverseasSites = new AccreditationApplicationOverseasSites { Sites = [Site(7, "007"), Site(2, "002")] },
-                }
-            )).Should().NotBeNull();
+            await SeedApplicationAsync(year, ApplicationStatus.Approved, $"AP{year}", workItem, registrationId, Site(7, "007"), Site(2, "002"));
         }
     }
+
+    private async Task SeedApplicationAsync(
+        int year,
+        ApplicationStatus status,
+        string reference,
+        Guid workItem,
+        string? registrationId,
+        params OverseasSiteModel[] sites
+    ) =>
+        (await _applications.CreateAsync(
+            new AccreditationApplicationModel
+            {
+                OrganisationId = "6512a0f0c0ffee0000000001",
+                RegistrationId = registrationId,
+                OrgId = 999999,
+                OrganisationName = "Test Exporter Ltd",
+                Nation = Nation.England,
+                Year = year,
+                MaterialType = MaterialType.Plastic,
+                ApplicationStatus = status,
+                ApplicationReference = reference,
+                RegistrationReference = Number,
+                CaseManagementWorkItemId = workItem,
+                OverseasSites = new AccreditationApplicationOverseasSites { Sites = [.. sites] },
+            }
+        )).Should().NotBeNull();
 
     private static OrsIdAlignmentRequest Request(string requestId, params (string From, string? To)[] pairs) =>
         new(requestId, [.. pairs.Select(p => new OrsIdPair(p.From, p.To))], "Admin data correction");
@@ -360,90 +370,83 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
         ErrorCodes(body).Should().Equal("request_id_reused");
     }
 
-    // An operator withdraws a 2027 application and starts again: Re/Ex seeds the same site, with the same ID, on both.
-    private static readonly Guid WithdrawnWorkItem = Guid.Parse("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a28");
+    private static readonly Guid EndedWorkItem = Guid.Parse("6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a28");
 
-    private static OverseasSiteModel Riverside(int siteId) =>
-        new()
-        {
-            SiteId = siteId,
-            OrsId = "007",
-            SiteName = "Riverside Glass",
-            AddressLine1 = "1 Havenweg",
-            TownOrCity = "Rotterdam",
-            Country = "Netherlands",
-        };
+    private Task SeedEndedApplicationAsync(int year, ApplicationStatus status, params OverseasSiteModel[] sites) =>
+        SeedApplicationAsync(year, status, $"AP{year}-ended", EndedWorkItem, ReExRegistrationId, sites);
 
-    private async Task SeedWithdrawnAndRestartedAsync(OverseasSiteModel onWithdrawn, OverseasSiteModel onRestarted)
+    private Task SeedLive2027Async(params OverseasSiteModel[] sites) =>
+        SeedApplicationAsync(2027, ApplicationStatus.Approved, "AP2027", WorkItem2027, ReExRegistrationId, sites);
+
+    [Theory]
+    [InlineData(ApplicationStatus.Withdrawn, "Site 007")]
+    [InlineData(ApplicationStatus.Withdrawn, "Another site")]
+    [InlineData(ApplicationStatus.Rejected, "Site 007")]
+    [InlineData(ApplicationStatus.Rejected, "Another site")]
+    public async Task AlignAsync_CorrectsTheLiveApplication_WhateverAnEndedOneOfTheYearHoldsUnderTheId(
+        ApplicationStatus ended,
+        string siteOnEnded
+    )
     {
-        foreach (
-            var (reference, status, workItem, site) in new[]
-            {
-                ("AP2027-withdrawn", ApplicationStatus.Withdrawn, WithdrawnWorkItem, onWithdrawn),
-                ("AP2027", ApplicationStatus.Approved, WorkItem2027, onRestarted),
-            }
-        )
-        {
-            (await _applications.CreateAsync(
-                new AccreditationApplicationModel
-                {
-                    OrganisationId = "6512a0f0c0ffee0000000001",
-                    RegistrationId = ReExRegistrationId,
-                    OrgId = 999999,
-                    OrganisationName = "Test Exporter Ltd",
-                    Nation = Nation.England,
-                    Year = 2027,
-                    MaterialType = MaterialType.Plastic,
-                    ApplicationStatus = status,
-                    ApplicationReference = reference,
-                    RegistrationReference = Number,
-                    CaseManagementWorkItemId = workItem,
-                    OverseasSites = new AccreditationApplicationOverseasSites { Sites = [site] },
-                }
-            )).Should().NotBeNull();
-        }
-    }
+        var onEnded = Site(7, "007");
+        onEnded.SiteName = siteOnEnded;
+        await SeedEndedApplicationAsync(2027, ended, onEnded);
+        await SeedLive2027Async(Site(9, "007"));
+        var request = Request(NewRequestId(), ("007", "012"));
 
-    [Fact]
-    public async Task AlignAsync_CorrectsOneSiteOnAWithdrawnAndARestartedApplication_EverywhereItIsHeld()
-    {
-        await SeedWithdrawnAndRestartedAsync(Riverside(siteId: 7), Riverside(siteId: 9));
+        var (dryRunStatus, _) = await AlignAsync(request, dryRun: true);
+        var (status, body) = await AlignAsync(request);
 
-        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "012")));
-
+        dryRunStatus.Should().Be(StatusCodes.Status200OK);
         status.Should().Be(StatusCodes.Status200OK);
-        body.GetProperty("pairs").EnumerateArray().Single().GetProperty("years").EnumerateArray().Select(y => y.GetInt32()).Should().Equal(2027);
-        body.GetProperty("applications").EnumerateArray().Select(a => a.GetProperty("applicationReference").GetString())
-            .Should().Equal("AP2027-withdrawn", "AP2027");
-        (await LegacyOrsIdsAsync()).Should().Equal("012", "012");
+        var pair = body.GetProperty("pairs").EnumerateArray().Single();
+        pair.GetProperty("siteName").GetString().Should().Be("Site 007");
+        pair.GetProperty("years").EnumerateArray().Select(y => y.GetInt32()).Should().Equal(2027);
+        body.GetProperty("warnings").GetArrayLength().Should().Be(0);
+        body.GetProperty("applications").EnumerateArray().Select(a => a.GetProperty("applicationReference").GetString()).Should().Equal("AP2027");
         (await ModelOrsIdsAsync()).Should().Equal("012");
-        var accreditation = (await _stores.Accreditations.Versions.FindAllCurrentAsync(
-            Builders<AccreditationEntity>.Filter.Empty,
-            cancellationToken: Ct
-        )).Should().ContainSingle().Subject;
-        accreditation.AccreditationOverseasSites.Select(s => s.OrsId).Should().Equal("012");
         CaseManagementCalls().Should().ContainSingle().Which.WorkItems.Should().BeEquivalentTo(
-            [
-                new CaseManagementOrsIdWorkItem(WithdrawnWorkItem, [new CaseManagementOrsIdSite("7", "007", "012")]),
-                new CaseManagementOrsIdWorkItem(WorkItem2027, [new CaseManagementOrsIdSite("9", "007", "012")]),
-            ]
+            [new CaseManagementOrsIdWorkItem(WorkItem2027, [new CaseManagementOrsIdSite("9", "007", "012")])]
         );
     }
 
-    // The edit and promote routes keep a site's ORS ID whatever details the operator enters, so one seeded site can
-    // become another on one application only. Its undo stack still starts with the seeded site.
+    // The model holds one ORS per ID for the registration, and the sync creates one for an ID it does not find. Here it
+    // syncs the withdrawn application straight after the correction, because that is the registration's latest.
+    [Fact]
+    public async Task AlignAsync_KeepsAnEndedApplicationsCopyInStepWithTheModel_SoItsSyncCreatesNoOrs()
+    {
+        await SeedApplicationAsync(2026, ApplicationStatus.Approved, "AP2026", WorkItem2026, ReExRegistrationId, Site(7, "007"));
+        await SeedEndedApplicationAsync(2027, ApplicationStatus.Withdrawn, Site(7, "007"));
+
+        var (status, _) = await AlignAsync(Request(NewRequestId(), ("007", "012")));
+
+        status.Should().Be(StatusCodes.Status200OK);
+        (await LegacyOrsIdsAsync()).Should().Equal("012", "012");
+        (await ModelOrsIdsAsync()).Should().Equal("012");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AlignAsync_RefusesAnId_WhenOneApplicationsSiteWasEditedIntoAnother(bool dryRun)
+    public async Task AlignAsync_FindsNoOrs_WhenEveryApplicationHasEnded(bool dryRun)
     {
-        var edited = Riverside(siteId: 7);
-        edited.PreviousSites = [Riverside(siteId: 7)];
-        edited.SiteName = "Hillside Glass";
-        edited.AddressLine1 = "9 Kaai";
-        edited.TownOrCity = "Antwerp";
-        edited.Country = "Belgium";
-        await SeedWithdrawnAndRestartedAsync(edited, Riverside(siteId: 7));
+        await SeedEndedApplicationAsync(2027, ApplicationStatus.Withdrawn, Site(7, "007"));
+
+        var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "012")), dryRun);
+
+        status.Should().Be(StatusCodes.Status409Conflict);
+        ErrorCodes(body).Should().Equal("stale_ors_id");
+        (await LegacyOrsIdsAsync()).Should().Equal("007");
+        CaseManagementCalls().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AlignAsync_RefusesAnIdOnTwoLiveApplicationsOfOneYear(bool dryRun)
+    {
+        await SeedLive2027Async(Site(7, "007"));
+        await SeedApplicationAsync(2027, ApplicationStatus.Submitted, "AP2027-second", WorkItem2026, ReExRegistrationId, Site(7, "007"));
 
         var (status, body) = await AlignAsync(Request(NewRequestId(), ("007", "012")), dryRun);
 

@@ -156,11 +156,10 @@ PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids[?dryRun=tru
   `user_required`.
 - **A pair names an ORS by the ID it holds now** and applies to every year. A blank `to` gives it a
   new ID. Use `dryRun=true` first to see the result; nothing is written or sent.
-- **One site can be on several applications in a year**, such as a withdrawn application and the one
-  started in its place. Its ID changes on all of them when each has the same name, address and
-  country, ignoring case and surrounding spaces. If they differ, one is missing, or one application
-  holds the ID twice, the answer is `409` `ambiguous_ors_id`: the request names only the ID, so it
-  cannot say which site it means.
+- **Withdrawn and rejected applications do not count.** They cannot make an ID `ambiguous_ors_id`, and
+  the answer leaves them out. A pair cannot name an ORS that only they hold: the answer is `409`
+  `stale_ors_id`. An ID that only they hold is still taken, so giving it to another ORS is `409`
+  `ors_id_taken`.
 - **All or nothing.** Every problem comes back in one `errors` array and nothing changes. A `502`
   `case_management_update_failed` also changed nothing.
 - **Closed change requests follow their ORS.** A granted, refused or withdrawn in-year change request

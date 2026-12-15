@@ -378,7 +378,7 @@ public sealed class OrsIdAlignmentService(
         plan.Pairs.Where(p => p.To != p.From).ToDictionary(p => p.From, p => p.To, StringComparer.Ordinal);
 
     /// <summary>
-    /// Every Case Management work item holding a corrected ORS, as Case Management holds its sites: an application's
+    /// Every Case Management work item holding a corrected ORS, as Case Management holds its sites: a live application's
     /// work item under its legacy site ids, and every change request item's own work item (closed ones included) under
     /// the item's site id. A new ORS's item still in flight is left out: it is pending and not rewritten here.
     /// </summary>
@@ -390,7 +390,7 @@ public sealed class OrsIdAlignmentService(
     )
     {
         var workItems = new List<CaseManagementOrsIdWorkItem>();
-        foreach (var application in registration.Applications)
+        foreach (var application in registration.LiveApplications)
         {
             if (application.CaseManagementWorkItemId is not { } workItemId)
             {
@@ -456,7 +456,7 @@ public sealed class OrsIdAlignmentService(
             released = plan.Released.Select(d => d.OrsId),
             warnings = plan.Warnings.Select(OrsIdAlignmentProblems.Item),
             applications = registration
-                .Applications.Where(a => (a.OverseasSites?.Sites ?? []).Any(s => changedOldIds.Contains(s.OrsId)))
+                .LiveApplications.Where(a => (a.OverseasSites?.Sites ?? []).Any(s => changedOldIds.Contains(s.OrsId)))
                 .Select(a => new
                 {
                     applicationReference = a.ApplicationReference,

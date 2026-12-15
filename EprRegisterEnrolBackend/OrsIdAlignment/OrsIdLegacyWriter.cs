@@ -16,6 +16,12 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 /// </para>
 ///
 /// <para>
+/// Withdrawn and rejected applications are written too, though nothing else in an alignment counts them. The domain
+/// model holds one ORS per ID for the registration, and the sync creates one for an ID it does not find, so a copy left
+/// on its old ID would put the two stores out of step.
+/// </para>
+///
+/// <para>
 /// One update per application, guarded on the version the alignment read, so a concurrent change refuses the write
 /// (<see cref="OrsIdAlignmentRefusedException.ConcurrentChange"/>) instead of overwriting it. The caller's
 /// transaction then rolls back the applications already written.

@@ -2,7 +2,6 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.Registrations;
-using EprRegisterEnrolBackend.Utils;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.OrsIdAlignment;
@@ -20,7 +19,10 @@ public enum OrsIdRegistrationLookupOutcome
 
 /// <summary>A registration as an ORS ID alignment reads it.</summary>
 /// <param name="RegistrationId">ReEx's registration id, shared by the applications; null if none holds one.</param>
-/// <param name="Applications">Every year's legacy application, earliest year first.</param>
+/// <param name="Applications">
+/// Every year's legacy application, earliest year first, withdrawn and rejected ones included: see
+/// <see cref="OrsIdLegacyWriter"/>.
+/// </param>
 /// <param name="ChangeRequests">
 /// Every change request, closed ones included: they are history in Reg-Accred, but their Case Management work items
 /// still hold the IDs. Empty with in-year changes off.
@@ -32,7 +34,12 @@ public sealed record OrsIdRegistration(
     IReadOnlyList<AccreditationApplicationModel> Applications,
     IReadOnlyList<AccreditationChangeRequest> ChangeRequests,
     OrsIdHoldings Holdings
-);
+)
+{
+    /// <summary>The applications an alignment checks, reports and sends to Case Management.</summary>
+    public IEnumerable<AccreditationApplicationModel> LiveApplications =>
+        Applications.Where(a => a.ApplicationStatus.IsLive());
+}
 
 public sealed record OrsIdRegistrationLookup(OrsIdRegistrationLookupOutcome Outcome, OrsIdRegistration? Registration);
 
@@ -75,10 +82,17 @@ public sealed class OrsIdRegistrationReader(
 
         var changeRequests = await ChangeRequestsAsync(applicationsOfNumber[0], registrationId, cancellationToken);
         var holdings = new OrsIdHoldings(
-            SiteRecords(applicationsOfNumber),
+            SiteRecords(applicationsOfNumber.Where(a => a.ApplicationStatus.IsLive())),
             Pending(changeRequests),
             await DiscardedAsync(registrationId, session, cancellationToken)
-        );
+        )
+        {
+            NotLiveIds = SiteRecords(applicationsOfNumber.Where(a => !a.ApplicationStatus.IsLive()))
+                .Where(s => !string.IsNullOrWhiteSpace(s.OrsId))
+                .Select(s => s.OrsId!)
+                .Distinct(StringComparer.Ordinal)
+                .ToList(),
+        };
         return new(
             OrsIdRegistrationLookupOutcome.Found,
             new OrsIdRegistration(registrationNumber, registrationId, applicationsOfNumber, changeRequests, holdings)
@@ -89,28 +103,10 @@ public sealed class OrsIdRegistrationReader(
         applicationsOfNumber
             .SelectMany(a =>
                 (a.OverseasSites?.Sites ?? []).Select(s =>
-                    new OrsSiteRecord(a.Id.ToString()!, a.Year, s.SiteId, s.OrsId, s.SiteName, s.Country, AddressOf(s))
+                    new OrsSiteRecord(a.Id.ToString()!, a.Year, s.SiteId, s.OrsId, s.SiteName, s.Country)
                 )
             )
             .ToList();
-
-    // Joined from its parts, because the stored one-line address holds the country after an operator's edit and not after
-    // a seed. A site seeded before RA-580-2 has only the one line. Parts with no first line do not say where a site is.
-    private static string? AddressOf(OverseasSiteModel site)
-    {
-        var parts = AddressFormatting.Join(
-            site.AddressLine1?.Trim(),
-            site.AddressLine2?.Trim(),
-            site.TownOrCity?.Trim(),
-            site.StateOrRegion?.Trim(),
-            site.Postcode?.Trim()
-        );
-        if (parts.Length == 0)
-        {
-            return site.SiteAddress;
-        }
-        return string.IsNullOrWhiteSpace(site.AddressLine1) ? null : parts;
-    }
 
     // With in-year changes off there is no change request persistence, and so no change request.
     private async Task<List<AccreditationChangeRequest>> ChangeRequestsAsync(
