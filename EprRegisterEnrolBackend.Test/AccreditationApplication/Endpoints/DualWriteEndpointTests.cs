@@ -462,23 +462,32 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         Assert.Equal(InterimSiteStatus.Proposed, interim.Status);
     }
 
-    // RA-667: removing an interim site this application added hard-deletes it, so the model discards the
-    // proposal and the application's entry drops it.
+    // RA-897: removing an interim site this application added withdraws it rather than deleting it, and
+    // adding it back makes the model's proposal live again.
     [Fact]
-    public async Task RemoveInterimSite_OwnProposal_IsDiscarded()
+    public async Task WithdrawThenRestoreInterimSite_OwnProposal_IsWithdrawnThenProposedAgain()
     {
         var application = await ApplicationAsync(null, ReExSite());
         var added = await AddInterimSiteAsync(application);
 
-        var removed = await _client.DeleteAsync(InterimUrl(application, $"/{added.SiteId}"), Ct);
+        var withdrawn = await _client.DeleteAsync(InterimUrl(application, $"/{added.SiteId}"), Ct);
 
-        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, withdrawn.StatusCode);
         Assert.Equal(
-            InterimSiteStatus.Discarded,
+            InterimSiteStatus.Withdrawn,
             (await ModelInterimAsync(added.SiteNumber)).Status
         );
-        Assert.Empty(Assert.Single(await ApplicationSitesAsync(application)).InterimSites);
-        Assert.Empty((await LegacyAsync(application))!.OverseasSites!.Sites[0].InterimSites);
+
+        var restored = await _client.PostAsync(
+            InterimUrl(application, $"/{added.SiteId}/restore"),
+            null,
+            Ct
+        );
+
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        var interim = await ModelInterimAsync(added.SiteNumber);
+        Assert.Equal(InterimSiteStatus.Proposed, interim.Status);
+        Assert.Null(interim.RemovedAt);
     }
 
     [Fact]

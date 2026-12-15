@@ -51,6 +51,12 @@ public class ServiceClientAuthenticationHandler(
     public const string ScopeClaimType = "scope";
     public const string ClientNameClaimType = "client_name";
 
+    /// <summary>RA-867: the signed <c>x-cdp-user-id</c>, when the client sends one.</summary>
+    public const string UserIdClaimType = "cdp_user_id";
+
+    /// <summary>RA-867: the signed <c>x-cdp-user-name</c>, when the client sends one.</summary>
+    public const string UserNameClaimType = "cdp_user_name";
+
     internal const string FailureItemKey = "ServiceClientAuth.Failure";
 
     private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
@@ -201,6 +207,12 @@ public class ServiceClientAuthenticationHandler(
             new(ClientNameClaimType, client.Name),
             new(ScopeClaimType, ReadScope),
         };
+        // RA-867: the user a request is made for, when the client names one. Both headers are part of the signature
+        // checked above, so they are as trustworthy as the client id. Same claim types as the Case Management scheme.
+        if (!string.IsNullOrEmpty(userId))
+            claims.Add(new Claim(UserIdClaimType, userId));
+        if (!string.IsNullOrEmpty(userName))
+            claims.Add(new Claim(UserNameClaimType, userName));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
 
         Logger.LogInformation(

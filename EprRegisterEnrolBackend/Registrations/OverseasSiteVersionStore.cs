@@ -61,6 +61,22 @@ public sealed class OverseasSiteVersionStore(
                 )
             ).Select(ors => ors.OrsId),
         ];
+
+    /// <summary>
+    /// RA-867: the registration's Discarded ORSs (current versions). A discarded ORS keeps its id, so an ORS ID
+    /// alignment that needs the id releases it.
+    /// </summary>
+    public Task<List<OverseasSiteEntity>> FindDiscardedByRegistrationAsync(
+        ObjectId registrationEntityId,
+        IClientSessionHandle? session,
+        CancellationToken cancellationToken
+    ) =>
+        Versions.FindAllCurrentAsync(
+            Builders<OverseasSiteEntity>.Filter.Eq(x => x.RegistrationId, registrationEntityId)
+                & Builders<OverseasSiteEntity>.Filter.Eq(x => x.Status, OverseasSiteStatus.Discarded),
+            session,
+            cancellationToken
+        );
 }
 
 public static class OverseasSiteVersionStoreServiceCollectionExtensions

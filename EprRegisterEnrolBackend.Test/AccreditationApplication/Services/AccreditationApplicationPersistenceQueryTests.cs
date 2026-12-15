@@ -199,6 +199,52 @@ public sealed class AccreditationApplicationPersistenceQueryTests : IDisposable
         result.Should().BeEquivalentTo(["001", "002"]);
     }
 
+    // ---------------- RA-867: GetByRegistrationReferenceAsync ----------------
+
+    private static AccreditationApplicationModel WithNumber(
+        string? registrationNumber,
+        int year,
+        ApplicationStatus status = ApplicationStatus.Saved,
+        params string[] previousNumbers
+    )
+    {
+        var application = BuildApplication(year: year, status: status);
+        application.RegistrationReference = registrationNumber;
+        application.PreviousRegistrationNumbers = [.. previousNumbers];
+        return application;
+    }
+
+    [Fact]
+    public async Task GetByRegistrationReferenceAsync_ReturnsEveryYearsApplicationInAnyStatus_EarliestYearFirst()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var y2027 = WithNumber("R27ER5000270036PL", 2027, ApplicationStatus.Approved);
+        var y2026 = WithNumber("R27ER5000270036PL", 2026, ApplicationStatus.Withdrawn);
+        var y2028 = WithNumber("R27ER5000270036PL", 2028);
+        await _sut.CreateAsync(y2027);
+        await _sut.CreateAsync(y2026);
+        await _sut.CreateAsync(y2028);
+
+        var result = await _sut.GetByRegistrationReferenceAsync("R27ER5000270036PL", null, ct);
+
+        result.Select(a => a.Id).Should().Equal(y2026.Id, y2027.Id, y2028.Id);
+    }
+
+    [Fact]
+    public async Task GetByRegistrationReferenceAsync_MatchesTheCurrentNumberOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var current = WithNumber("R27ER5000270036PL", 2028);
+        await _sut.CreateAsync(current);
+        await _sut.CreateAsync(WithNumber("R27ER5000270099PL", 2027, previousNumbers: "R27ER5000270036PL"));
+        await _sut.CreateAsync(WithNumber("R27ER5000270099PL", 2026));
+        await _sut.CreateAsync(WithNumber(null, 2027));
+
+        var result = await _sut.GetByRegistrationReferenceAsync("R27ER5000270036PL", null, ct);
+
+        result.Should().ContainSingle().Which.Id.Should().Be(current.Id);
+    }
+
     [Fact]
     public async Task GetOrsIdsByRegistrationAsync_NoApplicationsForRegistration_ReturnsEmpty()
     {

@@ -48,7 +48,7 @@ public static class ServiceApiProblems
                             context,
                             StatusCodes.Status405MethodNotAllowed,
                             "method_not_allowed",
-                            $"{context.Request.Method} is not allowed on this route. The API is read-only: use GET."
+                            $"{context.Request.Method} is not allowed on this route."
                         );
                         break;
                 }
