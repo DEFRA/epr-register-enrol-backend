@@ -635,6 +635,9 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         var view = await Json(await _client.GetAsync(Base, Ct));
         SiteIn(view.GetProperty("activeRequest"), 902501)
             .GetProperty("besEvidenceUploadAllowed").GetBoolean().Should().BeFalse();
+        // RA-902: only an add (not an update) is offered BES evidence whether or not the rule requires it.
+        SiteIn(view.GetProperty("activeRequest"), 902501)
+            .GetProperty("besEvidenceOffered").GetBoolean().Should().BeFalse();
         (await UploadBes(902501, "new-1", "new.pdf")).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
     }
 
