@@ -2,7 +2,7 @@ namespace EprRegisterEnrolBackend.OrsIdAlignment;
 
 /// <summary>
 /// RA-867: one year's record of an overseas reprocessing site (ORS) on a registration: a site on
-/// that year's legacy application. The same ORS appears once per year, under the same ORS ID.
+/// that year's live legacy application. The same ORS appears once per year, under the same ORS ID.
 /// </summary>
 /// <param name="ApplicationId">The legacy application's id.</param>
 /// <param name="Year">The application's year.</param>
@@ -24,11 +24,19 @@ public sealed record PendingOrs(string ChangeRequestReference, string OrsId);
 public sealed record DiscardedOrs(string EntityId, string OrsId);
 
 /// <summary>Every ORS ID a registration holds, as the checker needs them.</summary>
+/// <param name="Sites">The sites of the live applications: not withdrawn or rejected.</param>
 public sealed record OrsIdHoldings(
     IReadOnlyList<OrsSiteRecord> Sites,
     IReadOnlyList<PendingOrs> Pending,
     IReadOnlyList<DiscardedOrs> Discarded
-);
+)
+{
+    /// <summary>
+    /// The IDs on withdrawn and rejected applications. They are not checked or reported, but each still belongs to an
+    /// ORS in the domain model, so no other ORS can take one.
+    /// </summary>
+    public IReadOnlyList<string> NotLiveIds { get; init; } = [];
+}
 
 /// <summary>One requested change: the ORS holding <paramref name="From"/> gets <paramref name="To"/>, or a new ID when it is blank.</summary>
 public sealed record OrsIdPair(string? From, string? To);

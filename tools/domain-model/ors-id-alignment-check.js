@@ -4,7 +4,7 @@
 // The ORS ID alignment (PUT /admin/registrations/{registrationNumber}/overseas-sites/ors-ids) names an ORS by the ID
 // it holds now. It cannot reach a site with no ID, and refuses a "from" held by two different sites in one year
 // (ambiguous_ors_id): both are fixed by hand. A malformed ID (not 001 to 999) can be corrected through it. This lists,
-// per registration number:
+// per registration number, leaving out withdrawn and rejected applications, as the alignment does:
 //   A. sites with no ORS ID;
 //   B. sites with a malformed ORS ID;
 //   C. ORS IDs held by more than one site in the same year (the same application or two of one registration's);
@@ -25,6 +25,7 @@ legacy
         {
             registrationReference: { $type: "string" },
             "overseasSites.sites.0": { $exists: true },
+            applicationStatus: { $nin: ["Withdrawn", "Rejected"] },
         },
         {
             _id: 0,

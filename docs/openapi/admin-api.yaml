@@ -1121,6 +1121,11 @@ paths:
         change, in the order the pairs are sent. IDs are registration-wide: two different ORSs may not
         share one, whatever the years.
 
+        **Withdrawn and rejected applications do not count.** A pair cannot name an ORS that only they hold
+        (`stale_ors_id`), they make no ID ambiguous, and the answer and Case Management leave them out. Their
+        copies of a corrected ORS still get the new ID, to stay in step with the domain model. An ID that only
+        they hold stays taken (`ors_id_taken`), because the domain model still has an ORS under it.
+
         **All or nothing.** The IDs change in the legacy applications (and their undo copies), the domain
         model and in-year change requests, in one transaction, and Case Management is asked to
         correct its copies last, before the commit. Closed change requests (granted, refused, withdrawn)
@@ -1193,8 +1198,8 @@ paths:
               schema: { $ref: '#/components/schemas/OrsIdAlignmentProblem' }
         '409':
           description: >-
-            Nothing changed. `stale_ors_id` (no ORS holds a `from` any more), `ambiguous_ors_id` (one year
-            holds two sites with a `from`), `duplicate_ors_id` (two pairs end on one ID), `ors_id_taken` (a
+            Nothing changed. `stale_ors_id` (no ORS holds a `from` any more, or only withdrawn or rejected
+            applications do), `ambiguous_ors_id` (one year's other applications hold two sites with a `from`), `duplicate_ors_id` (two pairs end on one ID), `ors_id_taken` (a
             `to` is held by an ORS outside the request, or a new ORS on an open change request, named by its
             IYC-ORS reference), `concurrent_change` (send again), `registration_ambiguous`, `registration_id_missing` (the applications hold
             no Re/Ex registration id, so the domain model cannot be matched), `model_out_of_step` (the domain
@@ -2556,7 +2561,7 @@ components:
           items: { $ref: '#/components/schemas/OrsIdAlignmentProblemItem' }
         applications:
           type: array
-          description: The applications holding a changed ORS.
+          description: The applications holding a changed ORS, leaving out withdrawn and rejected ones.
           items:
             type: object
             properties:
