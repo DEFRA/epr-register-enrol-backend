@@ -805,6 +805,52 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         Item().Query!.QuerySubmissions.Should().BeEmpty();
     }
 
+    // RA-884: a resubmit racing the regulator's determination. ManagementBe refuses the resume (409) because the
+    // determination is closing the query, whose close push has already moved the item on here.
+    private void ManagementBeRefusesTheResume(Func<Task>? meanwhile = null) =>
+        _factory.MockCaseWorkingAdapter
+            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct)
+            .ReturnsForAnyArgs(async _ =>
+            {
+                if (meanwhile is not null)
+                    await meanwhile();
+                return new ResumeFromQueryResult(false, IsRefused: true);
+            });
+
+    private async Task CloseTheQueryByDetermination()
+    {
+        var request = await _factory.FakeChangeRequests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct);
+        request!.Sites.Single(s => s.CaseManagementWorkItemId == _workItemId).Status = ChangeItemStatus.DulyMade;
+        (await _factory.FakeChangeRequests.UpdateAsync(request, Ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Resubmit_RefusedBecauseADeterminationClosedTheQuery_Is409AndTheItemStaysClosed()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Changed" }, Ct);
+        ManagementBeRefusesTheResume(CloseTheQueryByDetermination);
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().Query!.QuerySubmissions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resubmit_RefusedWhileStillQueriedHere_Is503SoTheOperatorCanTryAgain()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Changed" }, Ct);
+        ManagementBeRefusesTheResume();
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        Item().Status.Should().Be(ChangeItemStatus.Queried);
+    }
+
     [Theory]
     [InlineData("", "Director")]
     [InlineData("Jane Smith", "")]

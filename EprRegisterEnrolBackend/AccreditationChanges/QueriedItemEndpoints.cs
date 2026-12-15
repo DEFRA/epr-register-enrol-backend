@@ -732,10 +732,16 @@ public static class QueriedItemEndpoints
             services.CancellationToken
         );
         if (!result.IsSuccess)
+        {
+            // RA-884: ManagementBe refuses the resume once the regulator's determination is closing the query, and that
+            // close is pushed here first: an item no longer Queried here is the loader's not-queried 409.
+            if (result.IsRefused && (await load()).Error is { } closed)
+                return closed;
             return Results.Problem(
                 detail: "Your response could not be sent to the regulator. Try again.",
                 statusCode: StatusCodes.Status503ServiceUnavailable
             );
+        }
 
         var submission = new QuerySubmission
         {

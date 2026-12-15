@@ -3610,10 +3610,7 @@ public static class AccreditationApplicationEndpoints
             cancellationToken
         );
         if (!result.IsSuccess)
-            return Results.Problem(
-                statusCode: 502,
-                detail: "Failed to resume query with case management."
-            );
+            return await ResumeFailedAsync(persistence, organisationId, applicationId, result);
 
         // RA-519 follow-up: re-read after the round trip. ResumeFromQueryAsync above can
         // synchronously trigger ManagementBe's push-back into StatusChangedFromCaseManagement,
@@ -3643,6 +3640,30 @@ public static class AccreditationApplicationEndpoints
         );
         LogIfCaseChangeNotRecorded(loggerFactory, nameof(Resubmit), applicationId, recorded);
         return recorded;
+    }
+
+    // RA-884: a resubmit racing the regulator's determination. ManagementBe refuses the resume once the
+    // determination is closing the query, and that close is pushed here first, so a refusal with the application
+    // no longer Queried here is the operator's "no longer awaiting a response" 409. Otherwise it is a fault the
+    // operator can retry.
+    private static async Task<IResult> ResumeFailedAsync(
+        IAccreditationApplicationPersistence persistence,
+        string organisationId,
+        string applicationId,
+        ResumeFromQueryResult result
+    )
+    {
+        if (result.IsRefused)
+        {
+            var current = await persistence.GetByIdAsync(organisationId, applicationId);
+            if (current is not null && current.ApplicationStatus != ApplicationStatus.Queried)
+                return Results.Conflict("Application must be in 'Queried' status to resubmit.");
+        }
+
+        return Results.Problem(
+            statusCode: 502,
+            detail: "Failed to resume query with case management."
+        );
     }
 
     private sealed record Resubmission(

@@ -786,7 +786,7 @@ public class HttpCaseWorkingApiAdapter(
                     endpoint,
                     responseBody
                 );
-                return new ResumeFromQueryResult(false);
+                return Refusal(response.StatusCode);
             }
 
             return new ResumeFromQueryResult(true);
@@ -893,7 +893,7 @@ public class HttpCaseWorkingApiAdapter(
             {
                 var responseBody = await result.Content.ReadAsStringAsync(cancellationToken);
                 LogManagementBeError(LogLevel.Error, (int)result.StatusCode, endpoint, responseBody);
-                return new ResumeFromQueryResult(false);
+                return Refusal(result.StatusCode);
             }
 
             return new ResumeFromQueryResult(true);
@@ -904,6 +904,11 @@ public class HttpCaseWorkingApiAdapter(
             return new ResumeFromQueryResult(false);
         }
     }
+
+    // RA-884: ManagementBe's 409 on a resume means the item is no longer queried there (a determination is closing or
+    // has closed the query) or another write raced it; the caller checks its own state to tell which.
+    private static ResumeFromQueryResult Refusal(HttpStatusCode status) =>
+        new(false, IsRefused: status == HttpStatusCode.Conflict);
 
     public async Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
         Guid workItemId,
