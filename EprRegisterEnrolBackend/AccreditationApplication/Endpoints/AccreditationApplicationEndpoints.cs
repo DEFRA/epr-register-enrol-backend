@@ -2547,10 +2547,10 @@ public static class AccreditationApplicationEndpoints
     }
 
     /// <summary>
-    /// RA-667: removes an interim site. One added in this application (never approved) is deleted;
-    /// a previously approved one is soft-removed (RA-603 AC05) - the record stays in the document,
-    /// stops counting as active and can be restored. The soft remove is idempotent and never
-    /// overwrites an earlier removal date.
+    /// RA-603 AC05 / RA-897: removes an interim site. Whether it was added in this application or
+    /// carried over from an earlier approval, the record stays in the document, stops counting as
+    /// active and can be restored while the application is open. The soft remove is idempotent and
+    /// never overwrites an earlier removal date.
     /// </summary>
     private static Task<IResult> WithdrawInterimSite(
         string organisationId,
@@ -2593,14 +2593,7 @@ public static class AccreditationApplicationEndpoints
         if (interimSite is null)
             return Results.NotFound();
 
-        // RA-667: one verb, Remove, following the data rule. A site added in this application was never
-        // approved, so it is deleted outright (the model sync discards the proposal it no longer holds).
-        // A previously approved one, carried over in a re-accreditation, is soft-removed and can be
-        // added back with /restore while the application is open.
-        if (interimSite.IsNewSite)
-            site.InterimSites.Remove(interimSite);
-        else
-            InterimSiteStatusHistory.Withdraw(interimSite, DateTime.UtcNow);
+        InterimSiteStatusHistory.Withdraw(interimSite, DateTime.UtcNow);
 
         InterimSiteSync.SyncMirror(site);
         application!.DateLastEdited = DateTime.UtcNow;
@@ -2658,13 +2651,6 @@ public static class AccreditationApplicationEndpoints
         var interimSite = site!.InterimSites.FirstOrDefault(i => i.SiteId == interimSiteId);
         if (interimSite is null)
             return Results.NotFound();
-
-        // RA-667: Add restores only a previously approved site. A never-approved one is deleted on
-        // Remove, so one still held removed was soft-withdrawn before that change and stays hidden.
-        if (interimSite.IsNewSite)
-            return Results.Conflict(
-                $"Interim site '{interimSiteId}' was never approved and cannot be restored."
-            );
 
         InterimSiteStatusHistory.Restore(interimSite, DateTime.UtcNow);
 
