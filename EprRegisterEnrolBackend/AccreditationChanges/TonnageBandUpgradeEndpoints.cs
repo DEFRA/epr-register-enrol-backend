@@ -148,13 +148,7 @@ internal static class TonnageBandUpgradeEndpoints
             return error;
         var requests = await TonnageRequestsAsync(organisationId, eligible!, services);
 
-        var (state, request) = DraftOf(requests, applicationId) is { } draft
-            ? (TonnageBandUpgradeState.Draft, draft)
-            : AwaitingDecision(requests, applicationId) is { } awaiting
-                ? (await IsPaidForAsync(awaiting, payments, services.CancellationToken)
-                    ? TonnageBandUpgradeState.Pending
-                    : TonnageBandUpgradeState.Unpaid, awaiting)
-                : (eligible!.OnTopBand ? TonnageBandUpgradeState.TopBand : TonnageBandUpgradeState.None, null);
+        var (state, request) = await StateOfAsync(requests, applicationId, eligible!, payments, services);
 
         return Results.Ok(
             new TonnageBandUpgradeStatusView(
@@ -165,6 +159,24 @@ internal static class TonnageBandUpgradeEndpoints
                 HigherBands(eligible.CurrentBand)
             )
         );
+    }
+
+    private static async Task<(TonnageBandUpgradeState State, AccreditationChangeRequest? Request)> StateOfAsync(
+        List<AccreditationChangeRequest> requests,
+        string applicationId,
+        Eligible eligible,
+        IPaymentPersistence payments,
+        ChangeServices services
+    )
+    {
+        if (DraftOf(requests, applicationId) is { } draft)
+            return (TonnageBandUpgradeState.Draft, draft);
+        if (AwaitingDecision(requests, applicationId) is { } awaiting)
+        {
+            var paid = await IsPaidForAsync(awaiting, payments, services.CancellationToken);
+            return (paid ? TonnageBandUpgradeState.Pending : TonnageBandUpgradeState.Unpaid, awaiting);
+        }
+        return (eligible.OnTopBand ? TonnageBandUpgradeState.TopBand : TonnageBandUpgradeState.None, null);
     }
 
     // As the pay pages count it (PaymentRules): paid when a payment covers it or it has been duly made.

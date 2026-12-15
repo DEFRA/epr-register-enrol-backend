@@ -92,10 +92,8 @@ public static class PaymentEndpoints
         );
         if (request is null)
             return Results.NotFound();
-        if (!PaidForBy(accreditation!, request))
-            return ExporterOnly;
-        if (request.Status != ChangeRequestStatus.Submitted)
-            return Results.NotFound();
+        if (RequestRefusal(accreditation!, request) is { } requestRefusal)
+            return requestRefusal;
 
         var charged = PaymentRules.ChargedItems(request);
         if (charged.Count == 0)
@@ -370,7 +368,18 @@ public static class PaymentEndpoints
     private static bool PaidForBy(AccreditationApplicationModel accreditation, AccreditationChangeRequest? request) =>
         accreditation.IsExporter || request?.TonnageBandUpgrade is not null;
 
-    private static IResult ExporterOnly => Results.Conflict(AccreditationChangeEndpoints.ExporterOnlyMessage);
+    // Only a Submitted request its accreditation pays for can be paid for by card.
+    private static IResult? RequestRefusal(
+        AccreditationApplicationModel accreditation,
+        AccreditationChangeRequest request
+    )
+    {
+        if (!PaidForBy(accreditation, request))
+            return ExporterOnly;
+        return request.Status != ChangeRequestStatus.Submitted ? Results.NotFound() : null;
+    }
+
+    private static IResult ExporterOnly =>Results.Conflict(AccreditationChangeEndpoints.ExporterOnlyMessage);
 
     // RA-860, RA-891: an agency whose card payments are turned off, or part way through set-up with no GOV.UK Pay key
     // yet, is offered bank transfer instead. Nor is card offered for a request its accreditation can't pay for.

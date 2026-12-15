@@ -186,7 +186,7 @@ internal static class ChangeRequestEndpointHelpers
         // quote. RA-682 AC05: a request that only changes ORS details costs nothing, so has none. RA-497: a tonnage
         // band upgrade is always charged.
         var chargeableSites = ChangeRequestRules.ChargeableSites(draft);
-        var charged = chargeableSites > 0 || draft.IsTonnageBandUpgrade;
+        var charged = IsCharged(draft, chargeableSites);
         if (charged && string.IsNullOrWhiteSpace(body.PaymentReference))
             return Results.ValidationProblem(
                 new Dictionary<string, string[]> { [PaymentReferenceField] = [PaymentReferenceRequiredMessage] }
@@ -215,7 +215,7 @@ internal static class ChangeRequestEndpointHelpers
         if (allocated is { } full)
             return full;
 
-        return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, charged, services, submit);
+        return await SaveAndSendAsync(draft, applicant, orsSites, body, chargeableSites, services, submit);
     }
 
     // RA-682 AC07: an update's previous details are the ORS's as it stands now, not when the change was started.
@@ -295,7 +295,6 @@ internal static class ChangeRequestEndpointHelpers
         IReadOnlyList<OverseasSiteModel> orsSites,
         SubmitRequest body,
         int chargeableSites,
-        bool charged,
         ChangeServices services,
         SubmitServices submit
     )
@@ -307,7 +306,7 @@ internal static class ChangeRequestEndpointHelpers
             Email = body.Email,
         };
         // RA-682 AC05: a request with nothing to pay keeps no payment reference, whatever the form sent.
-        draft.PaymentReference = charged ? body.PaymentReference : null;
+        draft.PaymentReference = IsCharged(draft, chargeableSites) ? body.PaymentReference : null;
         // RA-497: a tonnage band upgrade's charge is its band fee difference plus the admin fee, from the band it moves
         // from as Submit has just set it.
         draft.SetCharge(ChangeRequestRules.Charge(chargeableSites), TonnageChargeAtSubmit(draft));
@@ -383,6 +382,10 @@ internal static class ChangeRequestEndpointHelpers
             );
         return Results.Ok(ChangeRequestRules.ToView(draft, orsSites));
     }
+
+    // RA-682 AC05: ORS detail changes alone cost nothing. RA-497: a tonnage band upgrade is always charged.
+    private static bool IsCharged(AccreditationChangeRequest draft, int chargeableSites) =>
+        chargeableSites > 0 || draft.IsTonnageBandUpgrade;
 
     private static TonnageUpgradeCharge? TonnageChargeAtSubmit(AccreditationChangeRequest draft) =>
         draft.TonnageBandUpgrade is { } upgrade

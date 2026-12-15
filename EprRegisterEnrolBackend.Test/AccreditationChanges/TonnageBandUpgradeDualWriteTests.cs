@@ -103,7 +103,7 @@ public sealed class TonnageBandUpgradeDualWriteTests : IAsyncDisposable
         var result = await _factory
             .Services.GetRequiredService<IDualWriteUnitOfWork>()
             .RunAsync("Test", application.Id.ToString()!, (_, _) => Task.FromResult(Results.Ok()), Ct);
-        Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+        Assert.IsType<IStatusCodeHttpResult>(result, exactMatch: false);
     }
 
     private async Task DeleteTheModelsAccreditationAsync(AccreditationApplicationModel application)
