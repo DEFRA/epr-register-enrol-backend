@@ -8012,7 +8012,7 @@ public class AccreditationApplicationEndpointsTests
         stored!.OverseasSites!.Versions.Should().HaveCount(1);
         stored.BesEvidence!.Versions.Should().HaveCount(1);
         body.OverseasSites!.SectionStatus.Should().Be(SectionStatus.Completed);
-        body.BesEvidence.SectionStatus.Should().Be(SectionStatus.Completed);
+        body.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
     }
 
     [Fact]

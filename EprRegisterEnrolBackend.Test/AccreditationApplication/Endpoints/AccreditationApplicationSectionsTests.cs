@@ -1218,7 +1218,7 @@ public class AccreditationApplicationSectionsTests
         );
 
         var rendered = RenderUpdateAsLowerJson(update);
-        System.Text.RegularExpressions.Regex.Matches(rendered, "\"besevidence\"").Should().HaveCount(1);
+        rendered.Split("\"besevidence\"").Should().HaveCount(2);
         rendered.Should().Contain("versions");
         rendered.Should().Contain("\"sectionstatus\" : 2");
     }
@@ -1237,7 +1237,7 @@ public class AccreditationApplicationSectionsTests
         );
 
         var rendered = RenderUpdateAsLowerJson(update);
-        System.Text.RegularExpressions.Regex.Matches(rendered, "\"overseassites\"").Should().HaveCount(1);
+        rendered.Split("\"overseassites\"").Should().HaveCount(2);
         rendered.Should().Contain("versions");
     }
 
