@@ -78,12 +78,14 @@ public sealed class PaymentEndpointsTests : IDisposable
         Nation nation = Nation.England,
         int cardLimitPence = 500_000,
         bool nrwKeySet = true,
-        bool nrwEnabled = true
+        bool nrwEnabled = true,
+        bool exporter = true
     )
     {
         _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence, nrwKeySet, nrwEnabled);
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.Nation = nation;
+        accreditation.IsExporter = exporter;
         _factory.FakePersistence.Seed(accreditation);
         _factory
             .MockCaseWorkingAdapter.RecordCardPaymentAsync(
@@ -1020,5 +1022,153 @@ public sealed class PaymentEndpointsTests : IDisposable
         statuses.EnumerateArray().Select(s => s.GetProperty("state").GetString())
             .Should()
             .BeEquivalentTo(["Paid", "Outstanding"]);
+    }
+
+    // --- RA-497: a tonnage band upgrade is paid for as an ORS change is, for an exporter or a reprocessor ---
+
+    private static string AccreditationReference =>
+        DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year).AccreditationReference!;
+
+    private AccreditationChangeRequest SeedTonnage(int charge = 173800, ChangeItemStatus status = ChangeItemStatus.Submitted)
+    {
+        var request = new AccreditationChangeRequest
+        {
+            OrganisationId = Org,
+            ApplicationId = AppId,
+            AccreditationReference = AccreditationReference,
+            MaterialType = MaterialType.Plastic,
+            Year = Year,
+            Status = ChangeRequestStatus.Submitted,
+            PaymentReference = "PR/PK/REP/50019",
+            ChargePence = charge,
+            TonnageBandUpgrade = new TonnageBandUpgradeItem
+            {
+                RequestedBand = PlannedTonnageBand.UpTo5000,
+                Status = status,
+                ChargePence = charge,
+                CaseManagementReference = "IYC-TON-2026-0001",
+                CaseManagementWorkItemId = Guid.NewGuid(),
+            },
+        };
+        request.SetSubmissionReferences(["SUB-2026-0002"]);
+        _factory!.FakeChangeRequests.Seed(request);
+        return request;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Create_starts_a_card_payment_for_a_tonnage_upgrade_of_either_operator_type(bool exporter)
+    {
+        Client(exporter: exporter);
+        var request = SeedTonnage();
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var (amount, reference, description, _) = _govPay.Created.Single();
+        amount.Should().Be(173800);
+        reference.Should().Be("PR/PK/REP/50019");
+        description.Should().Be($"Upgrade tonnage to up to 5,000 tonnes for accreditation {AccreditationReference}");
+        var payment = _payments.All.Single();
+        payment.Purpose.Should().Be("TonnageChange");
+        var application = payment.Applications.Single();
+        application.Legacy.ItemId.Should().Be(request.TonnageBandUpgrade!.ItemId);
+        application.ApplicationReference.Should().Be("IYC-TON-2026-0001");
+        application.ChargePence.Should().Be(173800);
+        application.Label.Should().Be("Upgrade tonnage (Up to 5,000 tonnes)");
+    }
+
+    [Fact]
+    public async Task An_overseas_site_request_still_needs_an_exporter_accreditation()
+    {
+        Client(exporter: false);
+        var request = Seed(Charged);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_is_404_for_an_unknown_request_of_a_reprocessor()
+    {
+        Client(exporter: false);
+
+        (await _client!.PostAsync($"{Base}/requests/unknown/payments", null, Ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NotFound);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Status_of_an_unpaid_tonnage_upgrade_is_outstanding_with_its_one_item()
+    {
+        Client(exporter: false);
+        var request = SeedTonnage();
+
+        var status = await Status(request);
+
+        status.GetProperty("state").GetString().Should().Be("Outstanding");
+        status.GetProperty("chargedPence").GetInt32().Should().Be(173800);
+        status.GetProperty("outstandingPence").GetInt32().Should().Be(173800);
+        status.GetProperty("cardAvailable").GetBoolean().Should().BeTrue();
+        var item = status.GetProperty("items").EnumerateArray().Single();
+        item.GetProperty("itemId").GetGuid().Should().Be(request.TonnageBandUpgrade!.ItemId);
+        item.GetProperty("applicationReference").GetString().Should().Be("IYC-TON-2026-0001");
+        item.GetProperty("chargePence").GetInt32().Should().Be(173800);
+    }
+
+    [Fact]
+    public async Task Status_of_a_tonnage_upgrade_duly_made_is_paid()
+    {
+        Client(exporter: false);
+        var request = SeedTonnage(status: ChangeItemStatus.DulyMade);
+
+        (await Status(request)).GetProperty("state").GetString().Should().Be("Paid");
+    }
+
+    [Fact]
+    public async Task Status_of_a_refused_tonnage_upgrade_is_not_charged()
+    {
+        Client(exporter: false);
+        var request = SeedTonnage(status: ChangeItemStatus.Rejected);
+
+        (await Status(request)).GetProperty("state").GetString().Should().Be("NotCharged");
+    }
+
+    [Fact]
+    public async Task A_paid_tonnage_upgrade_is_refused_a_second_payment_and_listed_as_paid()
+    {
+        Client(exporter: false);
+        var request = SeedTonnage();
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 173800);
+        await Return(ReturnToken());
+
+        var again = await Create(request);
+
+        again.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemTitle(again)).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
+        var statuses = await (await _client!.GetAsync($"{Base}/payment-status", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        statuses.EnumerateArray().Select(s => s.GetProperty("state").GetString()).Should().Equal("Paid");
+    }
+
+    [Fact]
+    public async Task A_paid_tonnage_upgrade_is_told_to_Case_Management()
+    {
+        Client(exporter: false);
+        var request = SeedTonnage();
+        await Create(request);
+        _govPay.States["govpay1"] = ("success", null, 173800);
+
+        await Return(ReturnToken());
+
+        await _factory!
+            .MockCaseWorkingAdapter.Received(1)
+            .RecordCardPaymentAsync(
+                request.TonnageBandUpgrade!.CaseManagementWorkItemId!.Value,
+                Arg.Is<CardPaymentNotice>(n => n.AmountPence == 173800 && n.TotalPaidPence == 173800),
+                Arg.Any<CancellationToken>()
+            );
     }
 }

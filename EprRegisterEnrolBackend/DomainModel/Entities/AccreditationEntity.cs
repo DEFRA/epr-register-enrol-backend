@@ -60,4 +60,11 @@ public class AccreditationEntity : VersionedEntityBase
 
     [BsonSerializer(typeof(TonnageBandSerializer))]
     public TonnageBand? TonnageBand { get; set; }
+
+    /// <summary>
+    /// RA-497 T6 (RA-838 AC04): when <see cref="TonnageBand"/> was last changed by a granted in-year tonnage band
+    /// upgrade: the approval date (a UK date, from 00:00 UTC). A business date, as <see cref="ApprovedAt"/> is; null
+    /// while the accreditation holds the band it was approved on.
+    /// </summary>
+    public DateTime? TonnageBandUpdatedAt { get; set; }
 }

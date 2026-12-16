@@ -37,6 +37,11 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
     private static readonly DateTime T0 = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
 
+    // RA-497 T6: AccreditationA was moved to its band by an in-year upgrade approved on this date; AccreditationB has
+    // kept the band it was approved on.
+    private static readonly DateTime BandUpgradedOn = new(2027, 6, 10, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime AccreditationBApprovedAt = new(2026, 3, 2, 14, 30, 0, DateTimeKind.Utc);
+
     private readonly EphemeralMongoTestFactory _factory;
     private readonly HttpClient _client;
     private readonly World _world;
@@ -375,11 +380,24 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         item.GetProperty("status").GetString().Should().Be("Approved");
         item.GetProperty("year").GetInt32().Should().Be(2027);
         item.GetProperty("tonnageBand").GetString().Should().Be("up_to_5000");
+        item.GetProperty("tonnageBandUpdatedAt").GetDateTime().Should().Be(BandUpgradedOn);
         item.GetProperty("registrationId").GetString().Should().Be(_world.RegistrationA.ToString());
         item.GetProperty("registrationNumber").GetString().Should().Be("R25ER5001120018PL");
         item.GetProperty("material").GetString().Should().Be("Plastic");
         AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
         item.GetProperty("updatedAt").GetDateTime().Should().Be(T0.AddHours(3));
+    }
+
+    // RA-497 T6 (RA-838 AC04): an accreditation whose band no in-year upgrade has changed was last given it when it
+    // was approved.
+    [Fact]
+    public async Task AnAccreditationRow_WithNoBandUpgrade_HasItsApprovalAsTheBandsLastUpdate()
+    {
+        var item = (await Page($"{Base}/accreditations?q={_world.AccreditationB}&searchFields=id"))
+            .GetProperty("items")[0];
+
+        item.GetProperty("tonnageBand").GetString().Should().Be("over_10000");
+        item.GetProperty("tonnageBandUpdatedAt").GetDateTime().Should().Be(AccreditationBApprovedAt);
     }
 
     [Fact]
@@ -1101,9 +1119,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 .GetCollection<AccreditationEntity>(DomainModelCollections.AccreditationVersions)
                 .InsertManyAsync(
                 [
-                    Accreditation(AccreditationA, RegistrationA, "A27ER5001120018PL", AccreditationStatus.Approved, 2027, TonnageBand.UpTo5000, T0.AddHours(3), current: true, version: 2),
+                    Accreditation(AccreditationA, RegistrationA, "A27ER5001120018PL", AccreditationStatus.Approved, 2027, TonnageBand.UpTo5000, T0.AddHours(3), current: true, version: 2, approvedAt: T0.AddDays(-200), bandUpdatedAt: BandUpgradedOn),
                     Accreditation(AccreditationA, RegistrationA, "A26OLD5001120018PL", AccreditationStatus.Cancelled, 2027, TonnageBand.UpTo500, T0.AddMinutes(30), current: false, version: 1),
-                    Accreditation(AccreditationB, RegistrationB, "A26SR5003900021GL", AccreditationStatus.Suspended, 2026, TonnageBand.Over10000, T0.AddHours(4), current: true, version: 1),
+                    Accreditation(AccreditationB, RegistrationB, "A26SR5003900021GL", AccreditationStatus.Suspended, 2026, TonnageBand.Over10000, T0.AddHours(4), current: true, version: 1, approvedAt: AccreditationBApprovedAt),
                 ]);
 
             await mongo
@@ -1167,7 +1185,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
 
         private static AccreditationEntity Accreditation(
             ObjectId entityId, ObjectId registrationId, string number, AccreditationStatus status, int year,
-            TonnageBand band, DateTime validFrom, bool current, long version
+            TonnageBand band, DateTime validFrom, bool current, long version, DateTime? approvedAt = null,
+            DateTime? bandUpdatedAt = null
         ) =>
             new()
             {
@@ -1180,6 +1199,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 Status = status,
                 Year = year,
                 TonnageBand = band,
+                ApprovedAt = approvedAt,
+                TonnageBandUpdatedAt = bandUpdatedAt,
             };
 
         public static ApplicationEntity Application(

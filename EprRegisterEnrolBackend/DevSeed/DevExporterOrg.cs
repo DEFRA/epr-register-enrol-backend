@@ -33,6 +33,8 @@ internal sealed class DevExporterOrg
         AddressLine1 = "18 Harbour Road",
         Town = "Felixstowe",
         Postcode = "IP11 3AB",
+        // RA-497 AC18: where the granted upgrade DevChangeRequestSeedService gives both accreditations left them.
+        TonnageBand = PlannedTonnageBand.UpTo5000,
         Reprocessor = new DevReprocessorRegistration
         {
             OrgId = 50018,
@@ -72,6 +74,8 @@ internal sealed class DevExporterOrg
         AddressLine1 = "20 Dock Street",
         Town = "Grimsby",
         Postcode = "DN31 3AA",
+        // RA-497: the lowest band, which mgmt-tests' tonnage upgrade specs reset it to.
+        TonnageBand = PlannedTonnageBand.UpTo500,
     };
 
     /// <summary>
@@ -216,11 +220,34 @@ internal sealed class DevExporterOrg
             Registered: 3
         ),
         // Nothing raised: for general exploratory testing, across all four regulators.
-        new(Scenario(50045, "Explore Test M England Ltd"), Accredited: 5, Registered: 5),
-        new(Scenario(50046, "Explore Test N England Ltd"), Accredited: 5, Registered: 5),
-        new(Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA"), Accredited: 5, Registered: 5),
+        // RA-497: fe-tests' tonnage band upgrade spec upgrades 50045 from the lowest band; 50046 is on the middle one.
         new(
-            Scenario(50048, "Explore Test P Scotland Ltd", Nation.Scotland, "Glasgow", "G1 1AA"),
+            Scenario(50045, "Explore Test M England Ltd", tonnageBand: PlannedTonnageBand.UpTo500),
+            Accredited: 5,
+            Registered: 5
+        ),
+        new(
+            Scenario(50046, "Explore Test N England Ltd", tonnageBand: PlannedTonnageBand.UpTo5000),
+            Accredited: 5,
+            Registered: 5
+        ),
+        // RA-497 (review BE F11): 50047 on the lowest tonnage band, to upgrade, and 50048 on the top band, which has
+        // none to offer; no other seeded accreditation is on the top band. fe-tests' tonnage band upgrade spec reads
+        // 50048's top band page and takes 50047's band away for a while, to see the lowest band assumed.
+        new(
+            Scenario(50047, "Explore Test O Wales Ltd", Nation.Wales, "Swansea", "SA1 1AA", PlannedTonnageBand.UpTo500),
+            Accredited: 5,
+            Registered: 5
+        ),
+        new(
+            Scenario(
+                50048,
+                "Explore Test P Scotland Ltd",
+                Nation.Scotland,
+                "Glasgow",
+                "G1 1AA",
+                PlannedTonnageBand.Over10000
+            ),
             Accredited: 5,
             Registered: 5
         ),
@@ -242,11 +269,13 @@ internal sealed class DevExporterOrg
         string name,
         Nation nation = Nation.England,
         string town = "Reading",
-        string postcode = "RG1 1AA"
+        string postcode = "RG1 1AA",
+        PlannedTonnageBand? tonnageBand = null
     ) =>
         new()
         {
             OrgId = orgId,
+            TonnageBand = tonnageBand ?? DefaultTonnageBand(orgId),
             Nation = nation,
             Name = name,
             TradingName = name.Replace(" Ltd", "", StringComparison.Ordinal),
@@ -392,6 +421,28 @@ internal sealed class DevExporterOrg
     /// </summary>
     internal IReadOnlyList<DevExporterApplication> Applications { get; init; } =
         [new(0, ApplicationStatus.Approved)];
+
+    /// <summary>
+    /// RA-497 AC18: the planned tonnage band of its accreditations (exporter and reprocessor), so a fresh stack can
+    /// upgrade any of them with no Mongo edit. Every real accreditation has one: the application cannot be submitted
+    /// without it. Unless set, one of the three bands below the top, by org id, so the bands are mixed across orgs.
+    /// </summary>
+    internal PlannedTonnageBand TonnageBand
+    {
+        get => _tonnageBand ?? DefaultTonnageBand(OrgId);
+        init => _tonnageBand = value;
+    }
+
+    private readonly PlannedTonnageBand? _tonnageBand;
+
+    // A method, not a table: the orgs above are built during static initialisation, before a later field would be.
+    private static PlannedTonnageBand DefaultTonnageBand(int orgId) =>
+        (orgId % 3) switch
+        {
+            0 => PlannedTonnageBand.UpTo500,
+            1 => PlannedTonnageBand.UpTo5000,
+            _ => PlannedTonnageBand.UpTo10000,
+        };
 
     /// <summary>The org's reprocessor registration, if it has one besides its exporter registration.</summary>
     internal DevReprocessorRegistration? Reprocessor { get; init; }

@@ -547,14 +547,21 @@ components:
           example: null
     TonnageBandHistoryEntry:
       type: object
-      description: A band takes effect when it is recorded; it cannot be forward-dated or backdated.
+      description: |
+        One band of the accreditation, from `recordedAt` until the next entry's `recordedAt` (the last entry is the
+        current band, `tonnageBand` on the summary). The first entry is the band the accreditation was approved on;
+        each later one is a band granted by an in-year tonnage band upgrade, so after an upgrade the history reads the
+        old band from the approval, then the new band from the upgrade's approval date.
       required: [tonnageBand, recordedAt]
       properties:
         tonnageBand: { $ref: '#/components/schemas/TonnageBand' }
         recordedAt:
           type: string
           format: date-time
-          description: When the band was recorded, which is also when it took effect.
+          description: |
+            When the band took effect. For the first entry, when the accreditation was approved (the same time as
+            the `approved` entry's `recordedAt` in `statusHistory`). For a band granted by an in-year tonnage band
+            upgrade, the upgrade's approval date: a UK date, at 00:00 UTC.
     AccreditationSummary:
       type: object
       description: |
@@ -648,6 +655,9 @@ components:
               items: { $ref: '#/components/schemas/StatusTimelinePeriod' }
             tonnageBandHistory:
               type: array
+              description: |
+                The accreditation's tonnage bands, oldest first. `[]` when it has no band. Before an in-year upgrade
+                it has one entry, the band since the approval.
               items: { $ref: '#/components/schemas/TonnageBandHistoryEntry' }
 
     # ---- overseas sites -------------------------------------------------------------------

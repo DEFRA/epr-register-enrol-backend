@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using MongoDB.Bson;
@@ -100,6 +101,29 @@ public class AccreditationChangeRequest
     /// <summary>A tonnage band upgrade request's single item; such a request has no sites.</summary>
     public TonnageBandUpgradeItem? TonnageBandUpgrade { get; set; }
 
+    /// <summary>
+    /// RA-497: a tonnage band upgrade request, which holds its one item and nothing else. Its kind is its own: it has a
+    /// draft of its own beside the registration's ORS draft (the one-draft index is keyed by the tonnage item's change
+    /// type, absent on an ORS request), and the ORS steps never take it up.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsTonnageBandUpgrade => TonnageBandUpgrade is not null;
+
+    /// <summary>
+    /// RA-497: the registration's ORS draft, which the ORS steps work on: InProgress and not a tonnage band upgrade.
+    /// The one definition, both as the store's filter and in memory (<see cref="IsOrsDraft"/>).
+    /// </summary>
+    internal static readonly Expression<Func<AccreditationChangeRequest, bool>> OrsDraft = r =>
+        r.Status == ChangeRequestStatus.InProgress && r.TonnageBandUpgrade == null;
+
+    private static readonly Func<AccreditationChangeRequest, bool> OrsDraftCheck = OrsDraft.Compile();
+
+    /// <summary>RA-497: whether this is the registration's ORS draft (<see cref="OrsDraft"/>).</summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsOrsDraft => OrsDraftCheck(this);
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -158,22 +182,31 @@ public class AccreditationChangeRequest
         TonnageBandUpgrade is null ? Sites : Sites.Append<ChangeRequestItem>(TonnageBandUpgrade);
 
     /// <summary>
-    /// RA-739: snapshots the charge at submit: the request's total and each site's own. RA-682 AC05: an update's own
-    /// charge is 0.
+    /// RA-739: snapshots the charge at submit: the request's total and each item's own. RA-682 AC05: an update's own
+    /// charge is 0. RA-497: a tonnage band upgrade is charged <paramref name="tonnage"/>'s total.
     /// </summary>
-    public void SetCharge(ChargeView charge)
+    public void SetCharge(ChargeView charge, TonnageUpgradeCharge? tonnage = null)
     {
-        ChargePence = charge.TotalPence;
         foreach (var site in Sites)
             site.ChargePence = ChangeRequestRules.IsChargeable(site) ? charge.ChargePerSitePence : 0;
+        if (TonnageBandUpgrade is { } upgrade)
+        {
+            var upgradeCharge =
+                tonnage ?? throw new ArgumentNullException(nameof(tonnage), "A tonnage band upgrade needs its charge.");
+            upgrade.ChargePence = upgradeCharge.TotalPence;
+            upgrade.AdminFeePence = upgradeCharge.AdminFeePence;
+        }
+        ChargePence = charge.TotalPence + (TonnageBandUpgrade?.ChargePence ?? 0);
     }
 
-    /// <summary>Clears the total and every site's charge together, when a request is reopened.</summary>
+    /// <summary>Clears the total and every item's charge together, when a request is reopened.</summary>
     public void ClearCharge()
     {
         ChargePence = null;
-        foreach (var site in Sites)
-            site.ChargePence = null;
+        foreach (var item in Items)
+            item.ChargePence = null;
+        if (TonnageBandUpgrade is { } upgrade)
+            upgrade.AdminFeePence = null;
     }
 
     /// <summary>
@@ -279,6 +312,14 @@ public abstract class ChangeRequestItem
     /// RA-682: set when a submit failed, to whether Case Management may hold this item's submission.
     /// </summary>
     public bool? CaseManagementMayHold { get; set; }
+
+    /// <summary>
+    /// RA-739: this item's own charge, snapshotted at submit beside the request's total
+    /// <see cref="AccreditationChangeRequest.ChargePence"/> and cleared with it when the request is reopened: a
+    /// site's per-site in-year ORS fee, or (RA-497) a tonnage band upgrade's band fee difference plus admin fee. Stored
+    /// under the same <c>chargePence</c> element it had when only sites held it, so stored sites read back unchanged.
+    /// </summary>
+    public int? ChargePence { get; set; }
 }
 
 public class TonnageBandUpgradeItem : ChangeRequestItem
@@ -286,8 +327,29 @@ public class TonnageBandUpgradeItem : ChangeRequestItem
     public TonnageBandUpgradeItem()
         : base(AccreditationChangeRequest.UpgradeTonnageBandChangeType) { }
 
+    /// <summary>
+    /// RA-497: the accreditation's band when the upgrade was asked for, and again at submit, which the charge and
+    /// Case Management's <c>tonnageBand.fromBand</c> are worked out from. Null only on an item stored before RA-497.
+    /// </summary>
+    [BsonRepresentation(BsonType.String)]
+    public PlannedTonnageBand? FromBand { get; set; }
+
     [BsonRepresentation(BsonType.String)]
     public required PlannedTonnageBand RequestedBand { get; set; }
+
+    /// <summary>
+    /// RA-497: the admin fee within <see cref="ChangeRequestItem.ChargePence"/>, snapshotted with it at submit so the
+    /// charge's parts still add up if the fee is changed later. Null while a draft.
+    /// </summary>
+    public int? AdminFeePence { get; set; }
+
+    /// <summary>
+    /// RA-497 T6 (RA-838 AC04): once granted, the accreditation's end date, 31 December of its year, as a date (00:00
+    /// UTC): the new band holds from <see cref="ChangeRequestItem.ValidFrom"/> to the end of the accreditation, both days
+    /// included (review BE F8, <see cref="ChangeItemValidity"/>).
+    /// Null until granted.
+    /// </summary>
+    public DateTime? ValidTo { get; set; }
 }
 
 public class ChangeRequestSite : ChangeRequestItem
@@ -310,12 +372,6 @@ public class ChangeRequestSite : ChangeRequestItem
     /// <see cref="ItemQuery.QuerySubmissions"/>.
     /// </summary>
     public ItemQuery? Query { get; set; }
-
-    /// <summary>
-    /// RA-739: this site's own charge, the per-site in-year ORS fee, snapshotted at submit beside the request's
-    /// total <see cref="AccreditationChangeRequest.ChargePence"/> and cleared with it when the request is reopened.
-    /// </summary>
-    public int? ChargePence { get; set; }
 
     /// <summary>
     /// RA-659: what the item does, from its <see cref="ChangeRequestItem.ChangeType"/>: the one place a site's change
@@ -374,8 +430,8 @@ public class ChangeRequestSite : ChangeRequestItem
 
     /// <summary>
     /// RA-812: the date a granted withdrawal took its ORS off the accreditation, which the ORS is valid to. Null on
-    /// any other item. It is the caseworker's date as entered, from 00:00 UTC, as an ORS update's interim sites are
-    /// withdrawn from its approval date (RA-767, RA-782): the ORS is not accredited on that day itself.
+    /// any other item. It is the caseworker's date as entered, as a date (00:00 UTC). Review BE F8: it is inclusive
+    /// (<see cref="ChangeItemValidity"/>): the ORS is still accredited on that day and not on the day after.
     /// </summary>
     public DateTime? ValidTo { get; set; }
 

@@ -394,7 +394,7 @@ public sealed class PaymentLifecycle(
                 return new ItemPaymentView(
                     s.ItemId,
                     s.CaseManagementReference,
-                    PaymentRecords.SiteLabel(s),
+                    PaymentRecords.ItemLabel(s),
                     s.ChargePence!.Value,
                     PaymentRules.IsItemPaid(s, records),
                     paidBy?.Method.ToString()

@@ -22,7 +22,7 @@ public sealed class OfflinePaymentRecorder(
     )
     {
         var (workItemId, paymentDate, recordedById, recordedByName) = dulyMade;
-        var item = request.Sites.SingleOrDefault(s => s.CaseManagementWorkItemId == workItemId);
+        var item = request.Items.SingleOrDefault(i => i.CaseManagementWorkItemId == workItemId);
         if (item?.ChargePence is not > 0)
             return;
 

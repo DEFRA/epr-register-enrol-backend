@@ -11,13 +11,14 @@ public static class PaymentRules
 {
     /// <summary>
     /// The request's charged items that still need paying for: a charge, and not refused, withdrawn (an item refused
-    /// before it was paid for is never paid) or back in progress with the operator.
+    /// before it was paid for is never paid) or back in progress with the operator. RA-497: sites and a tonnage band
+    /// upgrade alike.
     /// </summary>
-    public static List<ChangeRequestSite> ChargedItems(AccreditationChangeRequest request) =>
+    public static List<ChangeRequestItem> ChargedItems(AccreditationChangeRequest request) =>
         request
-            .Sites.Where(s =>
-                s.ChargePence is > 0
-                && s.Status is not (ChangeItemStatus.Rejected or ChangeItemStatus.Withdrawn or ChangeItemStatus.InProgress)
+            .Items.Where(i =>
+                i.ChargePence is > 0
+                && i.Status is not (ChangeItemStatus.Rejected or ChangeItemStatus.Withdrawn or ChangeItemStatus.InProgress)
             )
             .ToList();
 

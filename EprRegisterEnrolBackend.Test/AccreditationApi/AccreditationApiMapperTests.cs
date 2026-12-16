@@ -1,6 +1,7 @@
 using System.Text.Json;
 using EprRegisterEnrolBackend.AccreditationApi;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Status;
 using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
@@ -366,6 +367,52 @@ public class AccreditationApiMapperTests
 
         json.TryGetProperty("tonnageBand", out _).Should().BeFalse();
         json.GetProperty("tonnageBandHistory").GetArrayLength().Should().Be(0);
+    }
+
+    // RA-497 G3: with the domain model's Accreditation versions, the history shows an in-year upgrade: the old band
+    // from the approval, the new one from the upgrade's approval date.
+    [Fact]
+    public void TonnageBandHistory_FromTheModelsVersions_ShowsTheUpgrade()
+    {
+        var upgradedOn = new DateTime(2027, 6, 10, 0, 0, 0, DateTimeKind.Utc);
+        var application = Application(configure: a => a.Prns.PlannedTonnageBand = PlannedTonnageBand.UpTo5000);
+
+        var json = JsonSerializer.SerializeToElement(
+            AccreditationApiMapper.ToAccreditation(
+                application,
+                [
+                    new AccreditationEntity { Version = 1, TonnageBand = TonnageBand.UpTo500 },
+                    new AccreditationEntity
+                    {
+                        Version = 2,
+                        TonnageBand = TonnageBand.UpTo5000,
+                        TonnageBandUpdatedAt = upgradedOn,
+                    },
+                ]
+            ),
+            Web
+        );
+
+        json.GetProperty("tonnageBand").GetString().Should().Be("up_to_5000");
+        var history = json.GetProperty("tonnageBandHistory").EnumerateArray().ToList();
+        history.Select(e => e.GetProperty("tonnageBand").GetString()).Should().Equal("up_to_500", "up_to_5000");
+        history.Select(e => e.GetProperty("recordedAt").GetDateTime()).Should().Equal(ApprovedAt, upgradedOn);
+    }
+
+    // Versions with no band at all fall back to the legacy band's single entry.
+    [Fact]
+    public void TonnageBandHistory_ModelVersionsWithoutABand_FallsBackToTheLegacyEntry()
+    {
+        var application = Application(configure: a => a.Prns.PlannedTonnageBand = PlannedTonnageBand.UpTo10000);
+
+        var json = JsonSerializer.SerializeToElement(
+            AccreditationApiMapper.ToAccreditation(application, [new AccreditationEntity { Version = 1 }]),
+            Web
+        );
+
+        var entry = json.GetProperty("tonnageBandHistory").EnumerateArray().Single();
+        entry.GetProperty("tonnageBand").GetString().Should().Be("up_to_10000");
+        entry.GetProperty("recordedAt").GetDateTime().Should().Be(ApprovedAt);
     }
 
     [Fact]

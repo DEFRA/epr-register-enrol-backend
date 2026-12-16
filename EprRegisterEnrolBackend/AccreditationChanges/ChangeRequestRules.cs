@@ -241,10 +241,13 @@ public static class ChangeRequestRules
     /// <summary>
     /// RA-682 AC05: whether an item is charged. Only adding an ORS to the accreditation is: a registered ORS (RA-492)
     /// or, RA-667, a new ORS the operator adds to it (selected, a "New approved ORS"). A new registered ORS is free.
-    /// The charge, the payment reference and what Case Management is sent all follow this one rule.
+    /// The charge, the payment reference and what Case Management is sent all follow this one rule. RA-497: a tonnage
+    /// band upgrade is always charged.
     /// </summary>
     public static bool IsChargeable(ChangeRequestItem item) =>
-        item.ChangeType == AccreditationChangeRequest.AddOverseasSiteChangeType
+        item.ChangeType
+            is AccreditationChangeRequest.AddOverseasSiteChangeType
+                or AccreditationChangeRequest.UpgradeTonnageBandChangeType
         || item is ChangeRequestSite { IsNewSite: true, Selected: true };
 
     /// <summary>RA-682 AC05: how many of the request's items are charged.</summary>
@@ -331,6 +334,9 @@ public static class ChangeRequestRules
     /// </summary>
     public static ChargeView ChargeFor(AccreditationChangeRequest request)
     {
+        // RA-497: a tonnage band upgrade request holds no sites; its charge is its one item's.
+        if (request.TonnageBandUpgrade is { } upgrade)
+            return new(0, 0, TonnageChargeOf(request, upgrade)?.TotalPence ?? 0);
         var stored = request.Sites.Where(s => IsChargeable(s) && s.ChargePence is not null).ToList();
         if (request.Status == ChangeRequestStatus.InProgress || stored.Count == 0)
             return Charge(ChargeableSites(request));
@@ -342,13 +348,33 @@ public static class ChangeRequestRules
     /// RA-875: an item's own charge, as <see cref="ChargeFor"/> counts it: as stored when the request was submitted, at
     /// today's price while it is a draft (or if none was stored); 0 for an item that isn't charged.
     /// </summary>
-    public static int ChargeOf(AccreditationChangeRequest request, ChangeRequestSite site)
+    public static int ChargeOf(AccreditationChangeRequest request, ChangeRequestItem item)
     {
-        if (!IsChargeable(site))
+        if (!IsChargeable(item))
             return 0;
-        return request.Status != ChangeRequestStatus.InProgress && site.ChargePence is { } stored
+        // RA-497: a tonnage band upgrade costs its band fee difference plus the admin fee, not the per-site fee.
+        if (item is TonnageBandUpgradeItem upgrade)
+            return TonnageChargeOf(request, upgrade)?.TotalPence ?? 0;
+        return request.Status != ChangeRequestStatus.InProgress && item.ChargePence is { } stored
             ? stored
             : OverseasSiteChargePence;
+    }
+
+    /// <summary>
+    /// RA-497: a tonnage band upgrade's charge in its parts: as stored when the request was submitted (its total and
+    /// admin fee), at today's fees while it is a draft. Null when it can't be worked out: a draft whose bands aren't an
+    /// upgrade, or an item stored before RA-497 with no current band.
+    /// </summary>
+    public static TonnageUpgradeCharge? TonnageChargeOf(AccreditationChangeRequest request, TonnageBandUpgradeItem item)
+    {
+        if (request.Status != ChangeRequestStatus.InProgress && item.ChargePence is { } total)
+        {
+            var adminFee = item.AdminFeePence ?? TonnageUpgradeCharges.AdminFeePence;
+            return new TonnageUpgradeCharge(total - adminFee, adminFee);
+        }
+        return item.FromBand is { } from && TonnageUpgradeCharges.IsUpgrade(from, item.RequestedBand)
+            ? TonnageUpgradeCharges.Charge(from, item.RequestedBand)
+            : null;
     }
 
     public static OverseasSiteModel? FindSite(AccreditationApplicationModel accreditation, int siteId) =>
@@ -544,7 +570,7 @@ public static class ChangeRequestRules
             sites,
             sites.Count > 0 && sites.All(s => s.IsComplete),
             ChargeFor(request),
-            request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(tonnage) : null,
+            request.TonnageBandUpgrade is { } tonnage ? TonnageBandUpgradeView.From(request, tonnage) : null,
             request.SubmissionReference
         );
     }
@@ -583,7 +609,7 @@ public sealed record ChangeRequestSiteView(
     bool Selected = false,
     // RA-667 po9.19: whether a new ORS has answered "add it to an existing accreditation?", so Selected false is a No.
     bool AccreditationAnswered = false,
-    // RA-812: the date a granted withdrawal is valid to. Null on any other item.
+    // RA-812: the date a granted withdrawal is valid to, that day included (review BE F8). Null on any other item.
     DateTime? ValidTo = null,
     // RA-875: the item's own charge (ChangeRequestRules.ChargeOf): as submitted, or today's while a draft. 0 when it
     // isn't charged.
@@ -652,7 +678,10 @@ public sealed record ChangeRequestView(
     string? SubmissionReference
 );
 
-/// <summary>RA-697: the API's shape for a tonnage band upgrade item, kept apart from the stored model.</summary>
+/// <summary>
+/// RA-697: the API's shape for a tonnage band upgrade item, kept apart from the stored model. RA-497: with the band it
+/// moves from and its charge in parts (band fee difference, admin fee, total), for the review and pay pages.
+/// </summary>
 public sealed record TonnageBandUpgradeView(
     Guid ItemId,
     string ChangeType,
@@ -660,10 +689,15 @@ public sealed record TonnageBandUpgradeView(
     DateTime? ValidFrom,
     DateTime? WithdrawnAt,
     PlannedTonnageBand RequestedBand,
-    string? CaseManagementReference
+    string? CaseManagementReference,
+    PlannedTonnageBand? FromBand = null,
+    TonnageUpgradeCharge? Charge = null,
+    // RA-497 T6: once granted, the accreditation's end date, which the new band holds to (ValidFrom to ValidTo, both
+    // days included: review BE F8).
+    DateTime? ValidTo = null
 )
 {
-    public static TonnageBandUpgradeView From(TonnageBandUpgradeItem item) =>
+    public static TonnageBandUpgradeView From(AccreditationChangeRequest request, TonnageBandUpgradeItem item) =>
         new(
             item.ItemId,
             item.ChangeType,
@@ -671,7 +705,10 @@ public sealed record TonnageBandUpgradeView(
             item.ValidFrom,
             item.WithdrawnAt,
             item.RequestedBand,
-            item.CaseManagementReference
+            item.CaseManagementReference,
+            item.FromBand,
+            ChangeRequestRules.TonnageChargeOf(request, item),
+            item.ValidTo
         );
 }
 
