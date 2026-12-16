@@ -1549,6 +1549,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
                         FileId = id,
                         Filename = $"{id}.pdf",
                         S3Key = $"bes/{id}",
+                        ScanStatus = "Clean",
                     }),
                 ],
             },
@@ -1790,6 +1791,190 @@ public class AccreditationApplicationEndpointsLifecycleTests
             .Should()
             .Equal("bes-sent", "bes-later");
         stored.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+    }
+
+    // RA-903: the overseas sites and BES evidence are answered as a pair, so a query naming only one of them lets the
+    // operator change both. A determination's close discards the unsent changes to both and releases both statuses.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_OnlyBesEvidenceQueried_PutsTheOverseasSitesBackToo()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["broadly-equivalent-standards"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Unsent Name", "bes-sent"), Site(2, "Added in the response", "bes-2")],
+                    SectionStatus = SectionStatus.InProgress,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Sent Name", "bes-sent")], VersionedAt = SubmittedAt },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                    Versions = [new BesEvidenceSnapshot { VersionedAt = SubmittedAt }],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        var site = stored.OverseasSites!.Sites.Should().ContainSingle().Subject;
+        site.SiteName.Should().Be("Sent Name");
+        site.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("bes-sent");
+        stored.OverseasSites.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.Query!.QueriedSectionKeys.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_OnlyOverseasSitesQueried_PutsTheBesEvidenceBackToo()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["overseas-reprocessing-sites"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Site", "bes-sent", "bes-unsent")],
+                    SectionStatus = SectionStatus.Queried,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Site", "bes-sent")], VersionedAt = SubmittedAt },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.InProgress,
+                    Versions = [new BesEvidenceSnapshot { VersionedAt = SubmittedAt }],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        stored
+            .OverseasSites!.Sites.Single()
+            .BesEvidence!.BesEvidenceUploads.Select(f => f.FileId)
+            .Should()
+            .Equal("bes-sent");
+        stored.OverseasSites.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDetermination_BothOfThePairQueried_PutsBothBack()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["overseas-reprocessing-sites", "broadly-equivalent-standards"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Unsent Name", "bes-sent", "bes-unsent")],
+                    SectionStatus = SectionStatus.Queried,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot { Sites = [Site(1, "Sent Name", "bes-sent")], VersionedAt = SubmittedAt },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                    Versions = [new BesEvidenceSnapshot { VersionedAt = SubmittedAt }],
+                };
+            }
+        );
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        var site = stored.OverseasSites!.Sites.Should().ContainSingle().Subject;
+        site.SiteName.Should().Be("Sent Name");
+        site.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("bes-sent");
+        stored.OverseasSites.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+    }
+
+    // A resubmit sends and copies both of the pair together, so a later query's close puts both back as that
+    // resubmit sent them.
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_QueryClosedByDeterminationAfterAPairResubmit_PutsBothBackAsResubmitted()
+    {
+        Reset();
+        var workItemId = Guid.NewGuid();
+        var app = SeedQueriedOn(
+            workItemId,
+            ["broadly-equivalent-standards"],
+            a =>
+            {
+                a.IsExporter = true;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(1, "Sent on resubmit", "bes-resubmitted")],
+                    SectionStatus = SectionStatus.InProgress,
+                    Versions =
+                    [
+                        new OverseasSitesSnapshot
+                        {
+                            Sites = [Site(1, "Sent at submit", "bes-submitted")],
+                            VersionedAt = SubmittedAt,
+                        },
+                    ],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                    Versions = [new BesEvidenceSnapshot { VersionedAt = SubmittedAt }],
+                };
+            }
+        );
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
+        (
+            await _client.PostAsJsonAsync(
+                $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+                new ResubmitRequest { FullName = "Jane", Email = "jane@example.com", Role = "Manager" },
+                cancellationToken: TestContext.Current.CancellationToken
+            )
+        ).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Queried again on the BES evidence only, and the operator changes the sites without sending them.
+        var requeried = (await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString()))!;
+        requeried.ApplicationStatus = ApplicationStatus.Queried;
+        requeried.CaseManagementStatusUpdatedAt = DateTime.UtcNow.AddMinutes(-1);
+        requeried.Query!.QueriedSectionKeys = ["broadly-equivalent-standards"];
+        requeried.BesEvidence!.SectionStatus = SectionStatus.Queried;
+        requeried.OverseasSites!.SectionStatus = SectionStatus.InProgress;
+        requeried.OverseasSites.Sites = [Site(1, "Unsent Name", "bes-unsent")];
+        await _factory.FakePersistence.UpsertAsync(requeried);
+
+        var stored = await CloseQueryByDeterminationAsync(workItemId, app);
+
+        var site = stored.OverseasSites!.Sites.Should().ContainSingle().Subject;
+        site.SiteName.Should().Be("Sent on resubmit");
+        site.BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("bes-resubmitted");
+        stored.OverseasSites.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
     }
 
     // An application with no copy of what it sent (submitted before snapshots were kept) is left as it is.

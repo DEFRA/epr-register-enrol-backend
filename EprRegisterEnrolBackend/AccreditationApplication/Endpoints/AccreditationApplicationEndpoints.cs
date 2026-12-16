@@ -4548,7 +4548,15 @@ public static class AccreditationApplicationEndpoints
         CaseManagementStatusPush push
     )
     {
-        var queriedSections = QueriedSections(application.Query?.QueriedSectionKeys ?? []).ToList();
+        // RA-903: the overseas sites and BES evidence are answered as a pair, so a query naming
+        // only one of them let the operator change both; both are put back and released, as
+        // Resubmit sends, snapshots and recomputes both.
+        var queriedSections = QueriedSections(
+                AccreditationApplicationSections.WithOrsBesPair(
+                    application.Query?.QueriedSectionKeys ?? []
+                )
+            )
+            .ToList();
         foreach (var section in queriedSections)
         {
             if (!AccreditationApplicationSections.RestoreLastSent(application, section))
@@ -4561,7 +4569,13 @@ public static class AccreditationApplicationEndpoints
                 );
         }
 
-        foreach (var (section, status) in ReleasedQueriedSections(application, queriedSections))
+        foreach (
+            var (section, status) in ReleasedQueriedSections(
+                application,
+                queriedSections,
+                releaseOrsBesPair: true
+            )
+        )
             AccreditationApplicationSections.SetSectionStatus(application, section, status);
 
         application.Query ??= new AccreditationApplicationQuery();
@@ -4594,15 +4608,22 @@ public static class AccreditationApplicationEndpoints
             .Distinct();
 
     // The status each queried section still Queried goes back to, by its content, when the query is
-    // taken away from the operator (Withdraw, a determination's close).
+    // taken away from the operator (Withdraw, a determination's close). With releaseOrsBesPair,
+    // the overseas sites and BES evidence go back to theirs even when not saved as Queried
+    // (Resubmit's RA-903 rule), which also clears an InProgress left by an edit to the partner.
     private static IEnumerable<(OperatorSection Section, SectionStatus Status)> ReleasedQueriedSections(
         AccreditationApplicationModel application,
-        IEnumerable<OperatorSection> queriedSections
+        IEnumerable<OperatorSection> queriedSections,
+        bool releaseOrsBesPair
     ) =>
         queriedSections
             .Where(section =>
                 AccreditationApplicationSections.GetSectionStatus(application, section)
-                == SectionStatus.Queried
+                    == SectionStatus.Queried
+                || (
+                    releaseOrsBesPair
+                    && section is OperatorSection.OverseasSites or OperatorSection.BesEvidence
+                )
             )
             .Select(section =>
                 (section, AccreditationApplicationSections.ComputeCurrentStatus(application, section))
@@ -4775,7 +4796,11 @@ public static class AccreditationApplicationEndpoints
         {
             var queriedSections = QueriedSections(freshApplication.Query?.QueriedSectionKeys ?? []);
             sectionUpdates.AddRange(
-                ReleasedQueriedSections(freshApplication, queriedSections)
+                ReleasedQueriedSections(
+                        freshApplication,
+                        queriedSections,
+                        releaseOrsBesPair: false
+                    )
                     .Select(released =>
                         AccreditationApplicationSections.BuildSectionStatusUpdate(
                             freshApplication,
