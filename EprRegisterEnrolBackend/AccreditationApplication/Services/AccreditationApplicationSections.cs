@@ -100,6 +100,41 @@ public static class AccreditationApplicationSections
             _ => SectionStatus.NotStarted,
         };
 
+    // RA-903: queries raised before RA-698 set only one of the overseas sites and BES evidence
+    // sections to Queried. The two are answered together, so either being Queried makes both
+    // behave as Queried wherever editability is decided.
+    public static bool IsOrsBesPairQueried(AccreditationApplicationModel application) =>
+        application.OverseasSites?.SectionStatus == SectionStatus.Queried
+        || application.BesEvidence?.SectionStatus == SectionStatus.Queried;
+
+    public static SectionStatus GetEditabilitySectionStatus(
+        AccreditationApplicationModel application,
+        OperatorSection section
+    ) =>
+        section is OperatorSection.OverseasSites or OperatorSection.BesEvidence
+        && IsOrsBesPairQueried(application)
+            ? SectionStatus.Queried
+            : GetSectionStatus(application, section);
+
+    public static List<string> WithOrsBesPair(IReadOnlyList<string> sectionKeys)
+    {
+        var keys = new List<string>();
+        foreach (var key in sectionKeys)
+        {
+            if (!keys.Contains(key))
+                keys.Add(key);
+            var partner = key switch
+            {
+                OverseasReprocessingSitesKey => BroadlyEquivalentStandardsKey,
+                BroadlyEquivalentStandardsKey => OverseasReprocessingSitesKey,
+                _ => null,
+            };
+            if (partner is not null && !keys.Contains(partner))
+                keys.Add(partner);
+        }
+        return keys;
+    }
+
     public static void SetSectionStatus(
         AccreditationApplicationModel application,
         OperatorSection section,
@@ -242,11 +277,10 @@ public static class AccreditationApplicationSections
     // subdocument to already exist in Mongo, so OverseasSites/BesEvidence - both nullable,
     // lazily-created subdocuments - fall back to setting the whole subdocument when
     // `application.OverseasSites`/`BesEvidence` is still null at the time this is called (mirrors
-    // the `??=` SetSectionStatus does above). Callers only reach this branch when the section's
-    // live status is Queried (see GetSectionStatus), which - for a still-null OverseasSites/
-    // BesEvidence - reads as NotStarted, never Queried, so in practice this whole-subdocument
-    // branch and BuildSnapshotUpdate's equivalent branch are never combined for the same section
-    // in the same request.
+    // the `??=` SetSectionStatus does above). Because the overseas sites and BES evidence
+    // sections are answered as a pair (RA-903), a null one can be resubmitted alongside its
+    // Queried partner; Resubmit uses BuildSnapshotAndStatusUpdate for that case, because this
+    // branch and BuildSnapshotUpdate's equivalent branch would otherwise both Set the same field.
     public static UpdateDefinition<AccreditationApplicationModel> BuildSectionStatusUpdate(
         AccreditationApplicationModel application,
         OperatorSection section,
@@ -357,6 +391,42 @@ public static class AccreditationApplicationSections
         }
     }
 
+    public static UpdateDefinition<AccreditationApplicationModel> BuildSnapshotAndStatusUpdate(
+        AccreditationApplicationModel application,
+        OperatorSection section,
+        DateTime versionedAt,
+        SectionStatus status
+    )
+    {
+        var update = Builders<AccreditationApplicationModel>.Update;
+        switch (section)
+        {
+            case OperatorSection.OverseasSites when application.OverseasSites is null:
+                return update.Set(
+                    a => a.OverseasSites,
+                    new AccreditationApplicationOverseasSites
+                    {
+                        SectionStatus = status,
+                        Versions = [new OverseasSitesSnapshot { VersionedAt = versionedAt }],
+                    }
+                );
+            case OperatorSection.BesEvidence when application.BesEvidence is null:
+                return update.Set(
+                    a => a.BesEvidence,
+                    new AccreditationApplicationBesEvidence
+                    {
+                        SectionStatus = status,
+                        Versions = [new BesEvidenceSnapshot { VersionedAt = versionedAt }],
+                    }
+                );
+            default:
+                return update.Combine(
+                    BuildSnapshotUpdate(application, section, versionedAt),
+                    BuildSectionStatusUpdate(application, section, status)
+                );
+        }
+    }
+
     // RA-311 introduced the Queried restriction; RA-481 extends the same rule to every other
     // "locked" status an application can be in once it's been submitted: Submitted, DulyMade,
     // Updated and AwaitingDecision. Across all of these locked statuses (Queried included), only
@@ -379,4 +449,15 @@ public static class AccreditationApplicationSections
 
     public static bool IsSectionEditable(ApplicationStatus appStatus, SectionStatus sectionStatus) =>
         !LockedStatuses.Contains(appStatus) || sectionStatus == SectionStatus.Queried;
+
+    // Endpoints should use this rather than passing a section's own status, so the RA-903 pair
+    // rule is applied in one place.
+    public static bool IsSectionEditable(
+        AccreditationApplicationModel application,
+        OperatorSection section
+    ) =>
+        IsSectionEditable(
+            application.ApplicationStatus,
+            GetEditabilitySectionStatus(application, section)
+        );
 }
