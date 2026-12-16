@@ -1436,7 +1436,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         await _factory
             .MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
-            .ResumeFromQueryAsync(default!, default!, default!, default);
+            .ResumeFromQueryAsync(default!, default!, default!, TestContext.Current.CancellationToken);
     }
 
     [Fact]

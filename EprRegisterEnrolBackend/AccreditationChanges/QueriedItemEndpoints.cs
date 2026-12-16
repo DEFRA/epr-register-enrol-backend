@@ -732,16 +732,7 @@ public static class QueriedItemEndpoints
             services.CancellationToken
         );
         if (!result.IsSuccess)
-        {
-            // RA-884: ManagementBe refuses the resume once the regulator's determination is closing the query, and that
-            // close is pushed here first: an item no longer Queried here is the loader's not-queried 409.
-            if (result.Outcome == ResumeFromQueryOutcome.Refused && (await load()).Error is { } closed)
-                return closed;
-            return Results.Problem(
-                detail: "Your response could not be sent to the regulator. Try again.",
-                statusCode: StatusCodes.Status503ServiceUnavailable
-            );
-        }
+            return await ResumeFailedAsync(load, result);
 
         var submission = new QuerySubmission
         {
@@ -792,6 +783,18 @@ public static class QueriedItemEndpoints
         }
 
         return Results.Conflict(AccreditationChangeEndpoints.ConcurrentEditMessage);
+    }
+
+    // RA-884: ManagementBe refuses the resume once the regulator's determination is closing the query, and that close is
+    // pushed here first: an item no longer Queried here is the loader's not-queried 409.
+    private static async Task<IResult> ResumeFailedAsync(QueriedLoader load, ResumeFromQueryResult result)
+    {
+        if (result.Outcome == ResumeFromQueryOutcome.Refused && (await load()).Error is { } closed)
+            return closed;
+        return Results.Problem(
+            detail: "Your response could not be sent to the regulator. Try again.",
+            statusCode: StatusCodes.Status503ServiceUnavailable
+        );
     }
 
     /// <summary>

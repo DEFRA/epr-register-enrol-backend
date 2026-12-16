@@ -332,14 +332,8 @@ public static class ChangeRequestStatusEndpoints
 
         if (push.MappedStatus is { } status)
             item.Status = status;
-        else if (item is ChangeRequestSite queried && ClosesQueryByDetermination(queried, push))
-        {
-            // AC20: what the operator changed in response and never sent goes, so a grant applies only what the
-            // regulator saw.
-            var notRestored = QueriedItemRules.DiscardUnsentResponse(queried);
-            queried.Status = QueryClosedByDeterminationStatus;
-            LogQueryClosedByDetermination(logger, queried, push, notRestored);
-        }
+        else
+            CloseQueryIfDetermined(logger, item, push);
         item.CaseManagementStatusUpdatedAt = push.Request.OccurredAt;
 
         if (!await stores.Requests.UpdateAsync(changeRequest, cancellationToken, session))
@@ -459,6 +453,17 @@ public static class ChangeRequestStatusEndpoints
     // has no item status. The query's note and earlier responses stay on the item as its record.
     private static bool ClosesQueryByDetermination(ChangeRequestSite item, Push push) =>
         item.Status == ChangeItemStatus.Queried && CaseManagementStatusMapping.ClosesQueryForDetermination(push.Request);
+
+    private static void CloseQueryIfDetermined(ILogger logger, ChangeRequestItem item, Push push)
+    {
+        if (item is not ChangeRequestSite queried || !ClosesQueryByDetermination(queried, push))
+            return;
+        // AC20: what the operator changed in response and never sent goes, so a grant applies only what the
+        // regulator saw.
+        var notRestored = QueriedItemRules.DiscardUnsentResponse(queried);
+        queried.Status = QueryClosedByDeterminationStatus;
+        LogQueryClosedByDetermination(logger, queried, push, notRestored);
+    }
 
     private static void LogQueryClosedByDetermination(
         ILogger logger,

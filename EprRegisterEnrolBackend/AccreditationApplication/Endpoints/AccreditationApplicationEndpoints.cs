@@ -3630,7 +3630,7 @@ public static class AccreditationApplicationEndpoints
     }
 
     private sealed record Resubmission(
-        List<OperatorSection> QueriedSections,
+        List<OperatorSection> SectionsToResubmit,
         List<string> SectionKeys,
         QuerySubmitterContactDetails ContactDetails,
         AccreditationApplicationModel Sent
@@ -4557,16 +4557,19 @@ public static class AccreditationApplicationEndpoints
                 )
             )
             .ToList();
-        foreach (var section in queriedSections)
+        foreach (
+            var section in queriedSections.Where(s =>
+                !AccreditationApplicationSections.RestoreLastSent(application, s)
+            )
+        )
         {
-            if (!AccreditationApplicationSections.RestoreLastSent(application, section))
-                logger.LogWarning(
-                    "StatusChangedFromCaseManagement: query closed by determination, but no copy of what was last sent for section {Section}, so it is left as it is, for applicationId={ApplicationId} workItemId={WorkItemId} correlationId={CorrelationId}",
-                    section,
-                    application.Id,
-                    push.WorkItemId,
-                    push.CorrelationId ?? "(absent)"
-                );
+            logger.LogWarning(
+                "StatusChangedFromCaseManagement: query closed by determination, but no copy of what was last sent for section {Section}, so it is left as it is, for applicationId={ApplicationId} workItemId={WorkItemId} correlationId={CorrelationId}",
+                section,
+                application.Id,
+                push.WorkItemId,
+                push.CorrelationId ?? "(absent)"
+            );
         }
 
         foreach (

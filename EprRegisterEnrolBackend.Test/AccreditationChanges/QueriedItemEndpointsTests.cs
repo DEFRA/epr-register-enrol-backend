@@ -35,6 +35,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
 
     // Constant request and expected values, shared rather than allocated per call (CA1861).
     private static readonly string[] OperationCodeR3 = ["R3"];
+    private static readonly string[] OperationCodeR12 = ["R12"];
     private static readonly string[] OperationCodeR13 = ["R13"];
     private static readonly string[] BaselCodeB1010 = ["B1010"];
     private static readonly string[] NewFileIds = ["new-file"];
@@ -1614,7 +1615,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
                 contactName = "Ana Lopez",
                 contactEmail = "ana@example.com",
                 contactPhone = "+34 600 000 000",
-                operationCodes = new[] { "R12" },
+                operationCodes = OperationCodeR12,
             },
             Ct
         )).StatusCode.Should().Be(HttpStatusCode.Created);
@@ -1718,7 +1719,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
                 contactName = "Ana Lopez",
                 contactEmail = "ana@example.com",
                 contactPhone = "+34 600 000 000",
-                operationCodes = new[] { "R12" },
+                operationCodes = OperationCodeR12,
             },
             Ct
         );

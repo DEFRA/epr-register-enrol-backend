@@ -255,6 +255,16 @@ public class DevExporterAccreditationSeedService(
             : [];
     }
 
+    // A seeded Active ORS under the registration, on a fixed entity id: 0f + org id + ORS id.
+    private sealed record SeededOrs(
+        string OrsId,
+        string SiteName,
+        string Line1,
+        string Town,
+        string Country,
+        string Coordinates
+    );
+
     // RA-000: an accreditation's registered ORS as its registration holds it, mapped as the migration maps a legacy
     // site, so its details match the accreditation's copy. Fixed entity id: 0f + org id + ORS id.
     private static OverseasSiteEntity RegisteredOverseasSite(
@@ -278,16 +288,6 @@ public class DevExporterAccreditationSeedService(
         ];
         return ors;
     }
-
-    // A seeded Active ORS under the registration, on a fixed entity id: 0f + org id + ORS id.
-    private sealed record SeededOrs(
-        string OrsId,
-        string SiteName,
-        string Line1,
-        string Town,
-        string Country,
-        string Coordinates
-    );
 
     private static OverseasSiteEntity RegisteredOverseasSite(
         DevExporterOrg org,
