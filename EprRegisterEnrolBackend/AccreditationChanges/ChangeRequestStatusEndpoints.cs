@@ -18,8 +18,11 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// its approval date, which Case Management sends as <c>effectiveDate</c> (the UK date the update was determined). A
 /// push without one, from a Case Management that predates it, falls back to the UK date of <c>occurredAt</c>.
 /// RA-676: <c>approved</c> for a withdraw-ORS item must carry the <c>effectiveDate</c> the caseworker entered, which the
-/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held from 00:00 UTC as entered,
-/// as an update's date is (RA-767, RA-782): the ORS is valid up to the start of that day.
+/// site is withdrawn from, like an add. RA-812: that date is the item's <c>validTo</c>, held as a date (00:00 UTC) as
+/// entered. Review BE F8: valid-to is inclusive (<see cref="ChangeItemValidity"/>): the ORS is still accredited on
+/// that day and not on the day after.
+/// RA-497 T6: a tonnage band upgrade's item is pushed to as a site's is; <c>approved</c> moves the accreditation to the
+/// requested band (<see cref="ChangeRequestTonnageGrant"/>) from the approval date, falling back as an update does.
 /// </summary>
 public static class ChangeRequestStatusEndpoints
 {
@@ -189,11 +192,15 @@ public static class ChangeRequestStatusEndpoints
         TimeProvider clock
     )
     {
-        if (known.Sites.Find(s => s.CaseManagementWorkItemId == push.WorkItemId) is not { } pushed)
+        if (known.Items.FirstOrDefault(i => i.CaseManagementWorkItemId == push.WorkItemId) is not { } item)
             return "";
-        if (known.AccreditationApplicationIdOf(pushed) is { } applicationId)
+        if (known.AccreditationApplicationIdOf(item) is { } applicationId)
             return applicationId;
-        if (!(pushed.IsNewSite || pushed.IsRegisteredUpdate) || push.MappedStatus != ChangeItemStatus.Approved)
+        if (
+            item is not ChangeRequestSite pushed
+            || !(pushed.IsNewSite || pushed.IsRegisteredUpdate)
+            || push.MappedStatus != ChangeItemStatus.Approved
+        )
             return "";
         var accreditation = await ChangeRequestNewSiteGrant.AccreditationAsync(
             applications,
@@ -209,12 +216,14 @@ public static class ChangeRequestStatusEndpoints
     // AC6: an add is accredited from the date the caseworker entered, which only Case Management knows. RA-676: a
     // withdrawal is withdrawn from the date the caseworker entered, so it needs one too. RA-782: an
     // update falls back to occurredAt's date, so a Case Management that doesn't send one yet is still accepted.
-    // Checked before the unit of work, so nothing is written.
+    // Checked before the unit of work, so nothing is written. RA-497 T6: a tonnage band upgrade falls back as an update
+    // does: Case Management sends its approval date.
     private static IResult? RejectMissingEffectiveDate(ILogger logger, AccreditationChangeRequest known, Push push)
     {
         if (push.MappedStatus != ChangeItemStatus.Approved || push.Request.EffectiveDate is not null)
             return null;
-        if (known.Sites.Single(s => s.CaseManagementWorkItemId == push.WorkItemId).IsUpdate)
+        var pushed = known.Items.Single(i => i.CaseManagementWorkItemId == push.WorkItemId);
+        if (pushed is not ChangeRequestSite { IsUpdate: false } site)
             return null;
 
         logger.LogWarning(
@@ -222,7 +231,7 @@ public static class ChangeRequestStatusEndpoints
             push.WorkItemId,
             push.CorrelationId
         );
-        var withdrawal = known.Sites.Single(s => s.CaseManagementWorkItemId == push.WorkItemId).IsWithdrawal;
+        var withdrawal = site.IsWithdrawal;
         return Results.Problem(
             detail: withdrawal
                 ? "An approved push must name the effectiveDate the site is withdrawn from."
@@ -267,7 +276,7 @@ public static class ChangeRequestStatusEndpoints
         );
         if (changeRequest is null)
             return Results.NotFound();
-        var item = changeRequest.Sites.Single(s => s.CaseManagementWorkItemId == push.WorkItemId);
+        var item = changeRequest.Items.Single(i => i.CaseManagementWorkItemId == push.WorkItemId);
 
         if (GuardPush(logger, item, push) is { } guarded)
             return guarded;
@@ -275,15 +284,29 @@ public static class ChangeRequestStatusEndpoints
         if (push.MappedStatus == ChangeItemStatus.Approved)
         {
             var decision = Decision(push.Request);
-            var refused = await ChangeRequestGrant.ApplyAsync(
-                changeRequest,
-                item,
-                decision,
-                stores.Applications,
-                stores.Services,
-                session,
-                cancellationToken
-            );
+            var refused = item switch
+            {
+                ChangeRequestSite site => await ChangeRequestGrant.ApplyAsync(
+                    changeRequest,
+                    site,
+                    decision,
+                    stores.Applications,
+                    stores.Services,
+                    session,
+                    cancellationToken
+                ),
+                // RA-497 T6: the accreditation moves to the requested band.
+                TonnageBandUpgradeItem upgrade => await ChangeRequestTonnageGrant.ApplyAsync(
+                    changeRequest,
+                    upgrade,
+                    decision,
+                    stores.Applications,
+                    stores.Services,
+                    session,
+                    cancellationToken
+                ),
+                _ => Results.Conflict($"A '{item.ChangeType}' change request item cannot be granted."),
+            };
             if (refused is not null)
             {
                 logger.LogWarning(
@@ -294,10 +317,14 @@ public static class ChangeRequestStatusEndpoints
                 return refused;
             }
             // RA-812: a withdrawn ORS is valid to the date the caseworker entered; anything else is valid from it.
-            if (item.IsWithdrawal)
-                item.ValidTo = decision.EffectiveDate;
+            // RA-497 T6: a new tonnage band holds until the accreditation ends. Both valid-to dates are inclusive
+            // (review BE F8, ChangeItemValidity).
+            if (item is ChangeRequestSite { IsWithdrawal: true } withdrawal)
+                withdrawal.ValidTo = decision.EffectiveDate;
             else
                 item.ValidFrom = decision.EffectiveDate;
+            if (item is TonnageBandUpgradeItem granted)
+                granted.ValidTo = ChangeRequestTonnageGrant.AccreditationEnd(changeRequest.Year);
         }
 
         if (push.MappedStatus is { } status)
@@ -308,7 +335,7 @@ public static class ChangeRequestStatusEndpoints
             throw new ChangeRequestWriteConflictException();
 
         LogApplied(logger, item, push);
-        return Results.Ok(item);
+        return Results.Ok<object>(item);
     }
 
     // RA-800: Case Management can correct the date until its confirm contact commits, which may be after the grant
@@ -318,9 +345,12 @@ public static class ChangeRequestStatusEndpoints
     // the day it was determined, which a caseworker doesn't correct. RA-659: nor a new ORS, which Case Management
     // dates from its confirm contact, so a retry on a later day names a later date, and which no caseworker corrects.
     // It stays registered from the first date. RA-812: a withdrawal's date is its ValidTo, or its ValidFrom if granted
-    // before ValidTo existed.
-    private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestSite item, Push push)
+    // before ValidTo existed. RA-497 T6: nor a tonnage band upgrade, which, like an update, takes effect from the day
+    // it was determined.
+    private static IResult? RefuseAnotherGrantDate(ILogger logger, ChangeRequestItem pushed, Push push)
     {
+        if (pushed is not ChangeRequestSite item)
+            return null;
         var granted = item.IsWithdrawal ? item.ValidTo ?? item.ValidFrom : item.ValidFrom;
         if (
             push.MappedStatus != ChangeItemStatus.Approved
@@ -353,7 +383,7 @@ public static class ChangeRequestStatusEndpoints
 
     // The application route's guards, in its order: ordering, final status, approve/reject legality. Null when the
     // push may be applied.
-    private static IResult? GuardPush(ILogger logger, ChangeRequestSite item, Push push)
+    private static IResult? GuardPush(ILogger logger, ChangeRequestItem item, Push push)
     {
         var (workItemId, request, mapped, correlationId) = push;
 
@@ -362,7 +392,7 @@ public static class ChangeRequestStatusEndpoints
         if (item.CaseManagementStatusUpdatedAt is { } lastUpdated && request.OccurredAt <= lastUpdated)
         {
             LogIgnored(logger, "out-of-order or duplicate push", item, push);
-            return Results.Ok(item);
+            return Results.Ok<object>(item);
         }
 
         // A granted, refused or withdrawn item never moves again. A repeat of the final status it already has is
@@ -376,7 +406,7 @@ public static class ChangeRequestStatusEndpoints
                     return refused;
 
                 LogIgnored(logger, "idempotent repeat of the final status", item, push);
-                return Results.Ok(item);
+                return Results.Ok<object>(item);
             }
             logger.LogWarning(
                 "Change request status push: item status {Status} is final and cannot take toStateId={ToStateId} for workItemId={WorkItemId} correlationId={CorrelationId}",
@@ -407,7 +437,7 @@ public static class ChangeRequestStatusEndpoints
         return null;
     }
 
-    private static void LogIgnored(ILogger logger, string reason, ChangeRequestSite item, Push push)
+    private static void LogIgnored(ILogger logger, string reason, ChangeRequestItem item, Push push)
     {
         if (logger.IsEnabled(LogLevel.Information))
         {
@@ -424,7 +454,7 @@ public static class ChangeRequestStatusEndpoints
         }
     }
 
-    private static void LogApplied(ILogger logger, ChangeRequestSite item, Push push)
+    private static void LogApplied(ILogger logger, ChangeRequestItem item, Push push)
     {
         if (logger.IsEnabled(LogLevel.Information))
         {

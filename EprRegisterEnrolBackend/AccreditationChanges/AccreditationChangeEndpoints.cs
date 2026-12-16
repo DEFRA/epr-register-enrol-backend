@@ -69,6 +69,8 @@ public static class AccreditationChangeEndpoints
             ChangeInterimSiteAddition
         );
         QueriedItemEndpoints.Map(group);
+        // RA-497: a tonnage band upgrade, for an exporter or a reprocessor.
+        TonnageBandUpgradeEndpoints.Map(group);
     }
 
     internal sealed record ChangeServices(
@@ -127,6 +129,9 @@ public static class AccreditationChangeEndpoints
         return (null, accreditation);
     }
 
+    internal const string ExporterOnlyMessage =
+        "Overseas sites can only be added in-year to a granted (Approved) exporter accreditation.";
+
     // Every write adds or changes overseas sites, which only an exporter has.
     internal static async Task<(
         IResult? Error,
@@ -135,12 +140,7 @@ public static class AccreditationChangeEndpoints
     {
         var (error, accreditation) = await LoadGrantedAsync(organisationId, applicationId, services);
         if (error is null && !accreditation!.IsExporter)
-            return (
-                Results.Conflict(
-                    "Overseas sites can only be added in-year to a granted (Approved) exporter accreditation."
-                ),
-                null
-            );
+            return (Results.Conflict(ExporterOnlyMessage), null);
         return (error, accreditation);
     }
 
@@ -299,7 +299,7 @@ public static class AccreditationChangeEndpoints
         if (HeldElsewhere(site!, requests) is { } held)
             return held;
 
-        var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
+        var draft = requests.FirstOrDefault(IsOrsDraft);
         // RA-659: a request holds at most one accreditation, and the registration has one draft.
         if (draft is not null && !IsAccreditationsRequest(draft, applicationId))
             return Results.Conflict(OtherAccreditationsDraftMessage);

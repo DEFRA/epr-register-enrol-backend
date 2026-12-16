@@ -77,8 +77,9 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
     public string? ValidFrom { get; set; }
 
     // RA-676: when the ORS was withdrawn from the accreditation, in the one form SiteApprovalDate.Format writes: the
-    // effective date the caseworker entered. Set with Selected = false by the withdrawal's grant and cleared when the
-    // ORS is added again. Null for an ORS never withdrawn.
+    // effective date the caseworker entered, the last day the ORS is accredited (inclusive, review BE F8). Set with
+    // Selected = false by the withdrawal's grant and cleared when the ORS is added again. Null for an ORS never
+    // withdrawn.
     public string? ValidTo { get; set; }
 
     // Legacy-data compatibility (RA-676 AC05, pre-RA-667): the SiteIds of the interim sites a withdrawal grant from

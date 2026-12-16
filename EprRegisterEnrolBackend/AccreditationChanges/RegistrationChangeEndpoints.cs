@@ -184,7 +184,7 @@ public static class RegistrationChangeEndpoints
             registration.Material,
             cancellationToken
         );
-        var draft = requests.Find(r => r.Status == ChangeRequestStatus.InProgress);
+        var draft = requests.Find(IsOrsDraft);
         var questionApplies =
             draft is not null && await AccreditationQuestionAppliesAsync(draft, applications, services);
 
@@ -886,7 +886,7 @@ public static class RegistrationChangeEndpoints
         if (HeldElsewhere(site, requests) is { } heldElsewhere)
             return heldElsewhere;
 
-        var draft = requests.FirstOrDefault(r => r.Status == ChangeRequestStatus.InProgress);
+        var draft = requests.FirstOrDefault(IsOrsDraft);
         if (draft?.Sites.Find(s => ChangeRequestRules.IsForSite(s, site)) is { } inDraft)
         {
             if (!inDraft.IsRegisteredUpdate)

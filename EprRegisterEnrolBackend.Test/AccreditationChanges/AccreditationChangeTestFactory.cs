@@ -67,7 +67,8 @@ public class AccreditationChangeTestFactory : AccreditationApplicationTestFactor
             .Returns(call =>
             {
                 // Null while a test configures its own answer over this one: NSubstitute runs this callback then.
-                var sites = call.Arg<AccreditationChangeRequest>()?.Sites ?? [];
+                var request = call.Arg<AccreditationChangeRequest>();
+                var sites = request?.Sites ?? [];
                 return new ChangeRequestSubmissionResult(
                     [
                         .. sites.Select(
@@ -75,7 +76,9 @@ public class AccreditationChangeTestFactory : AccreditationApplicationTestFactor
                                 new SiteWorkItemResult(site.SiteId, $"IYC-ORS-2026-{index + 1:D5}", Guid.NewGuid())
                         ),
                     ],
-                    ["SUB-2026-0001"]
+                    ["SUB-2026-0001"],
+                    // RA-497: a tonnage band upgrade is one work item of its own.
+                    request?.TonnageBandUpgrade is null ? null : new("IYC-TON-2026-0001", Guid.NewGuid())
                 );
             });
 

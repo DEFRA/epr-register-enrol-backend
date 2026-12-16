@@ -226,6 +226,7 @@ public static partial class AccreditationApiEndpoints
         string registrationNumber,
         string year,
         GrantedAccreditations accreditations,
+        ModelAccreditations model,
         CancellationToken cancellationToken
     )
     {
@@ -236,8 +237,13 @@ public static partial class AccreditationApiEndpoints
             accreditations,
             cancellationToken
         );
-        return lookup.Problem
-            ?? Results.Ok(AccreditationApiMapper.ToAccreditation(lookup.Application!));
+        if (lookup.Problem is not null)
+            return lookup.Problem;
+
+        // RA-497 G3: the tonnage band history comes from the domain model's Accreditation versions when it holds them.
+        var application = lookup.Application!;
+        var versions = application.Id is { } id ? await model.FindVersionsAsync(id, cancellationToken) : null;
+        return Results.Ok(AccreditationApiMapper.ToAccreditation(application, versions));
     }
 
     private static async Task<IResult> ListOverseasSites(

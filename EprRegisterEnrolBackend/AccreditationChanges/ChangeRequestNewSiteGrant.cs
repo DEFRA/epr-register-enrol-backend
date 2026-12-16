@@ -26,7 +26,7 @@ namespace EprRegisterEnrolBackend.AccreditationChanges;
 /// RA-667: a New approved ORS (a selected item) is also approved on the accreditation the operator chose it for (the
 /// item's own), from the Valid from date the regulator entered: selected on the legacy site, with the item's
 /// accreditation answers and BES evidence, and given an entry on the model's Accreditation, as an add-ORS grant
-/// (<see cref="ChangeRequestGrant"/>) approves a registered one. Its Valid to stays empty: it means "withdrawn on".
+/// (<see cref="ChangeRequestGrant"/>) approves a registered one. Its Valid to stays empty: it is the last day a withdrawn ORS is accredited.
 /// Its interim sites (task 012) are then numbered and created on it, as an add-ORS grant creates an add's.
 /// It runs in the dual-write unit of work with the item's own write, so they commit or roll back together.
 /// </summary>
