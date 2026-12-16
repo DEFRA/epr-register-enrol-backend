@@ -152,17 +152,19 @@ function seed() {
     );
 }
 
-function verify() {
-    const targets = legacy
-        .find({ organisationId: REEX_ID })
-        .sort({ year: 1, applicationStatus: 1 })
-        .toArray();
-    const decoy = legacy.findOne({ organisationId: OTHER_REEX_ID });
-    const org = organisations.findOne({ reExOrganisationId: REEX_ID });
-    const decoyOrg = organisations.findOne({
-        reExOrganisationId: OTHER_REEX_ID,
-    });
+function readFixtures() {
+    return {
+        targets: legacy
+            .find({ organisationId: REEX_ID })
+            .sort({ year: 1, applicationStatus: 1 })
+            .toArray(),
+        decoy: legacy.findOne({ organisationId: OTHER_REEX_ID }),
+        org: organisations.findOne({ reExOrganisationId: REEX_ID }),
+        decoyOrg: organisations.findOne({ reExOrganisationId: OTHER_REEX_ID }),
+    };
+}
 
+function printFixtures({ targets, decoy, org }) {
     for (const a of targets) {
         show(`application ${a.year} ${a.applicationStatus}`, a);
     }
@@ -172,20 +174,16 @@ function verify() {
     if (decoy) {
         show("decoy application (500039)", decoy);
     }
+}
 
-    const applied = targets.every(
-        (a) =>
-            a.companyRegisteredAddress === NEW_ADDRESS &&
-            a.companyRegisterAddressPostcode === NEW_POSTCODE,
+function holdsAddress(a, address, postcode) {
+    return (
+        a.companyRegisteredAddress === address &&
+        a.companyRegisterAddressPostcode === postcode
     );
-    const untouched = targets.every(
-        (a) =>
-            a.companyRegisteredAddress === OLD_ADDRESS &&
-            a.companyRegisterAddressPostcode === OLD_POSTCODE,
-    );
-    const state = describeState(applied, untouched);
-    print(`state: ${state}`);
+}
 
+function checkTargets({ targets, org }, applied, untouched) {
     check(
         "the three fixture applications are still there",
         () => targets.length === TARGET_APPLICATIONS,
@@ -219,12 +217,14 @@ function verify() {
                 referenceOf(REEX_ID, a.year, a.applicationStatus),
         ),
     );
+}
+
+function checkDecoys({ decoy, decoyOrg }) {
     check(
         "the decoy application for 500039 is untouched",
         () =>
             decoy !== null &&
-            decoy.companyRegisteredAddress === OLD_ADDRESS &&
-            decoy.companyRegisterAddressPostcode === OLD_POSTCODE &&
+            holdsAddress(decoy, OLD_ADDRESS, OLD_POSTCODE) &&
             Number(decoy.version) === 0,
     );
     check(
@@ -244,6 +244,23 @@ function verify() {
                 reExOrganisationId: { $in: [REEX_ID, OTHER_REEX_ID] },
             }) === FIXTURE_ORGANISATIONS,
     );
+}
+
+function verify() {
+    const fixtures = readFixtures();
+    printFixtures(fixtures);
+
+    const applied = fixtures.targets.every((a) =>
+        holdsAddress(a, NEW_ADDRESS, NEW_POSTCODE),
+    );
+    const untouched = fixtures.targets.every((a) =>
+        holdsAddress(a, OLD_ADDRESS, OLD_POSTCODE),
+    );
+    const state = describeState(applied, untouched);
+    print(`state: ${state}`);
+
+    checkTargets(fixtures, applied, untouched);
+    checkDecoys(fixtures);
 
     for (const [verdict, name] of results) {
         print(`${verdict}  ${name}`);
