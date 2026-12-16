@@ -449,4 +449,15 @@ public static class AccreditationApplicationSections
 
     public static bool IsSectionEditable(ApplicationStatus appStatus, SectionStatus sectionStatus) =>
         !LockedStatuses.Contains(appStatus) || sectionStatus == SectionStatus.Queried;
+
+    // Endpoints should use this rather than passing a section's own status, so the RA-903 pair
+    // rule is applied in one place.
+    public static bool IsSectionEditable(
+        AccreditationApplicationModel application,
+        OperatorSection section
+    ) =>
+        IsSectionEditable(
+            application.ApplicationStatus,
+            GetEditabilitySectionStatus(application, section)
+        );
 }

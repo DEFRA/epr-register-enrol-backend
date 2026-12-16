@@ -219,13 +219,7 @@ public static class AccreditationApplicationEndpoints
     ) =>
         RejectIfTerminal(application)
         ?? (
-            AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
                 ? null
                 : Results.Conflict(
                     "Overseas sites section is not editable in the application's current status."
@@ -1585,13 +1579,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
         )
             return Results.Conflict(
                 "Overseas sites section is not editable in the application's current status."
@@ -1772,13 +1760,7 @@ public static class AccreditationApplicationEndpoints
     private static IResult? RejectIfCannotAddSite(AccreditationApplicationModel application)
     {
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
         )
             return Results.Conflict(
                 "Overseas sites section is not editable in the application's current status."
@@ -2190,13 +2172,7 @@ public static class AccreditationApplicationEndpoints
             return (conflict, null, null);
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
         )
             return (
                 Results.Conflict(
@@ -2318,13 +2294,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
         )
             return Results.Conflict(
                 "Overseas sites section is not editable in the application's current status."
@@ -2390,13 +2360,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.OverseasSites
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.OverseasSites)
         )
             return Results.Conflict(
                 "Overseas sites section is not editable in the application's current status."
@@ -2956,13 +2920,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.BesEvidence
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.BesEvidence)
         )
             return Results.Conflict(
                 "BES evidence section is not editable in the application's current status."
@@ -3046,13 +3004,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.BesEvidence
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.BesEvidence)
         )
             return Results.Conflict(
                 "BES evidence section is not editable in the application's current status."
@@ -3097,13 +3049,7 @@ public static class AccreditationApplicationEndpoints
             return (null, null, conflict);
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.BesEvidence
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.BesEvidence)
         )
             return (
                 null,
@@ -3305,13 +3251,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(
-                    application,
-                    OperatorSection.BesEvidence
-                )
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, OperatorSection.BesEvidence)
         )
             return Results.Conflict(
                 "BES evidence section is not editable in the application's current status."
@@ -4888,10 +4828,7 @@ public static class AccreditationApplicationEndpoints
             return conflict;
 
         if (
-            !AccreditationApplicationSections.IsSectionEditable(
-                application.ApplicationStatus,
-                AccreditationApplicationSections.GetEditabilitySectionStatus(application, section)
-            )
+            !AccreditationApplicationSections.IsSectionEditable(application, section)
         )
             return Results.Conflict("Section is not editable in the application's current status.");
 
