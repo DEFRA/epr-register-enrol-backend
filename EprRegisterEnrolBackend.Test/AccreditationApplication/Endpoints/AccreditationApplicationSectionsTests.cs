@@ -1085,4 +1085,178 @@ public class AccreditationApplicationSectionsTests
             .AsBsonDocument.ElementCount.Should()
             .Be(0);
     }
+
+    // --- RA-903: overseas sites and BES evidence are answered as a pair ---
+
+    [Theory]
+    [InlineData(SectionStatus.Queried, SectionStatus.Completed, true)]
+    [InlineData(SectionStatus.Completed, SectionStatus.Queried, true)]
+    [InlineData(SectionStatus.Queried, SectionStatus.Queried, true)]
+    [InlineData(SectionStatus.Completed, SectionStatus.InProgress, false)]
+    public void IsOrsBesPairQueried_ReturnsTrueWhenEitherIsQueried(
+        SectionStatus overseasSites,
+        SectionStatus besEvidence,
+        bool expected
+    )
+    {
+        var application = CreateApplication();
+        application.OverseasSites = new AccreditationApplicationOverseasSites
+        {
+            SectionStatus = overseasSites,
+        };
+        application.BesEvidence = new AccreditationApplicationBesEvidence
+        {
+            SectionStatus = besEvidence,
+        };
+
+        AccreditationApplicationSections.IsOrsBesPairQueried(application).Should().Be(expected);
+    }
+
+    [Fact]
+    public void IsOrsBesPairQueried_WhenBothSubdocumentsAreNull_ReturnsFalse()
+    {
+        var application = CreateApplication();
+        application.OverseasSites = null;
+        application.BesEvidence = null;
+
+        AccreditationApplicationSections.IsOrsBesPairQueried(application).Should().BeFalse();
+    }
+
+    [Fact]
+    public void GetEditabilitySectionStatus_OrsQueried_ReportsBesEvidenceAsQueriedEvenWhenNull()
+    {
+        var application = CreateApplication();
+        application.OverseasSites = new AccreditationApplicationOverseasSites
+        {
+            SectionStatus = SectionStatus.Queried,
+        };
+        application.BesEvidence = null;
+
+        AccreditationApplicationSections
+            .GetEditabilitySectionStatus(application, OperatorSection.BesEvidence)
+            .Should()
+            .Be(SectionStatus.Queried);
+    }
+
+    [Fact]
+    public void GetEditabilitySectionStatus_BesQueried_ReportsOverseasSitesAsQueried()
+    {
+        var application = CreateApplication();
+        application.OverseasSites = new AccreditationApplicationOverseasSites
+        {
+            SectionStatus = SectionStatus.Completed,
+        };
+        application.BesEvidence = new AccreditationApplicationBesEvidence
+        {
+            SectionStatus = SectionStatus.Queried,
+        };
+
+        AccreditationApplicationSections
+            .GetEditabilitySectionStatus(application, OperatorSection.OverseasSites)
+            .Should()
+            .Be(SectionStatus.Queried);
+    }
+
+    [Fact]
+    public void GetEditabilitySectionStatus_NeitherQueried_ReturnsTheSectionsOwnStatus()
+    {
+        var application = CreateApplication();
+        application.OverseasSites = new AccreditationApplicationOverseasSites
+        {
+            SectionStatus = SectionStatus.Completed,
+        };
+        application.BesEvidence = new AccreditationApplicationBesEvidence
+        {
+            SectionStatus = SectionStatus.InProgress,
+        };
+
+        AccreditationApplicationSections
+            .GetEditabilitySectionStatus(application, OperatorSection.BesEvidence)
+            .Should()
+            .Be(SectionStatus.InProgress);
+    }
+
+    [Fact]
+    public void GetEditabilitySectionStatus_OtherSectionsAreUnaffectedByAQueriedPair()
+    {
+        var application = CreateApplication();
+        application.Prns.SectionStatus = SectionStatus.Completed;
+        application.OverseasSites = new AccreditationApplicationOverseasSites
+        {
+            SectionStatus = SectionStatus.Queried,
+        };
+
+        AccreditationApplicationSections
+            .GetEditabilitySectionStatus(application, OperatorSection.Prns)
+            .Should()
+            .Be(SectionStatus.Completed);
+    }
+
+    [Theory]
+    [InlineData(new[] { "overseas-reprocessing-sites" }, new[] { "overseas-reprocessing-sites", "broadly-equivalent-standards" })]
+    [InlineData(new[] { "broadly-equivalent-standards" }, new[] { "broadly-equivalent-standards", "overseas-reprocessing-sites" })]
+    [InlineData(new[] { "broadly-equivalent-standards", "overseas-reprocessing-sites" }, new[] { "broadly-equivalent-standards", "overseas-reprocessing-sites" })]
+    [InlineData(new[] { "business-plan", "overseas-reprocessing-sites" }, new[] { "business-plan", "overseas-reprocessing-sites", "broadly-equivalent-standards" })]
+    [InlineData(new[] { "prn-tonnage" }, new[] { "prn-tonnage" })]
+    [InlineData(new string[0], new string[0])]
+    public void WithOrsBesPair_AddsThePartnerKeyOnceKeepingOrder(string[] keys, string[] expected)
+    {
+        AccreditationApplicationSections.WithOrsBesPair(keys).Should().Equal(expected);
+    }
+
+    [Fact]
+    public void BuildSnapshotAndStatusUpdate_NullBesEvidence_SetsTheSubdocumentOnceWithSnapshotAndStatus()
+    {
+        var application = CreateApplication();
+        application.BesEvidence = null;
+
+        var update = AccreditationApplicationSections.BuildSnapshotAndStatusUpdate(
+            application,
+            OperatorSection.BesEvidence,
+            DateTime.UtcNow,
+            SectionStatus.Completed
+        );
+
+        var rendered = RenderUpdateAsLowerJson(update);
+        rendered.Split("\"besevidence\"").Should().HaveCount(2);
+        rendered.Should().Contain("versions");
+        rendered.Should().Contain("\"sectionstatus\" : 2");
+    }
+
+    [Fact]
+    public void BuildSnapshotAndStatusUpdate_NullOverseasSites_SetsTheSubdocumentOnceWithSnapshotAndStatus()
+    {
+        var application = CreateApplication();
+        application.OverseasSites = null;
+
+        var update = AccreditationApplicationSections.BuildSnapshotAndStatusUpdate(
+            application,
+            OperatorSection.OverseasSites,
+            DateTime.UtcNow,
+            SectionStatus.NotStarted
+        );
+
+        var rendered = RenderUpdateAsLowerJson(update);
+        rendered.Split("\"overseassites\"").Should().HaveCount(2);
+        rendered.Should().Contain("versions");
+    }
+
+    [Fact]
+    public void BuildSnapshotAndStatusUpdate_ExistingBesEvidence_PushesSnapshotAndSetsStatus()
+    {
+        var application = CreateApplication();
+        application.BesEvidence = new AccreditationApplicationBesEvidence();
+
+        var update = AccreditationApplicationSections.BuildSnapshotAndStatusUpdate(
+            application,
+            OperatorSection.BesEvidence,
+            DateTime.UtcNow,
+            SectionStatus.InProgress
+        );
+
+        var rendered = RenderUpdateAsLowerJson(update);
+        rendered.Should().Contain("$push");
+        rendered.Should().Contain("besevidence.versions");
+        rendered.Should().Contain("besevidence.sectionstatus\" : 1");
+    }
 }
