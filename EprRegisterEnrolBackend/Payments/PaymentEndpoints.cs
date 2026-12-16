@@ -139,7 +139,7 @@ public static class PaymentEndpoints
         if (!await payments.Payments.InsertAsync(payment, ct))
             return Problem(InProgress, StatusCodes.Status409Conflict);
 
-        var returnUrl = ReturnUrl(config.FrontendBaseUrl, applicationId, token);
+        var returnUrl = ReturnUrl(config.FrontendBaseUrl, request.RequestId, accreditation, token);
 
         GovPayResponse response;
         try
@@ -194,12 +194,24 @@ public static class PaymentEndpoints
     }
 
     /// <summary>
-    /// Where GOV.UK Pay sends the operator back to. RA-659: the accreditation-keyed address, not the manage path's
-    /// page for the change request. The frontend serves it both before and after the change application moved to the
-    /// manage path (after, by redirecting there), so the backend and frontend can deploy in either order.
+    /// Where GOV.UK Pay sends the operator back to: the manage path's payment page for the change request, which takes
+    /// everything it needs from the URL. The accreditation-keyed address needs the frontend session an operator only
+    /// has after opening the overseas sites page, so it is only for an accreditation without the organisation or
+    /// registration number the manage path is keyed by (legacy data).
     /// </summary>
-    internal static string ReturnUrl(string frontendBaseUrl, string applicationId, string token) =>
-        $"{frontendBaseUrl.TrimEnd('/')}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(applicationId)}/payment/return/{token}";
+    internal static string ReturnUrl(
+        string frontendBaseUrl,
+        string requestId,
+        AccreditationApplicationModel accreditation,
+        string token
+    )
+    {
+        var baseUrl = frontendBaseUrl.TrimEnd('/');
+        return accreditation.OrgId is { } organisationNumber
+            && !string.IsNullOrWhiteSpace(accreditation.RegistrationReference)
+            ? $"{baseUrl}/manage/{organisationNumber}/{Uri.EscapeDataString(accreditation.RegistrationReference)}/{accreditation.MaterialType}/change-applications/{Uri.EscapeDataString(requestId)}/payment/return/{token}"
+            : $"{baseUrl}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(accreditation.ApplicationId!)}/payment/return/{token}";
+    }
 
     // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
     // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
