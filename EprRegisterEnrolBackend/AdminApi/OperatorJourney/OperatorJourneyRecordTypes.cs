@@ -191,6 +191,7 @@ internal sealed class AccreditationRecordType : VersionedRecordType<Accreditatio
                             accreditation.Status,
                             accreditation.Year,
                             accreditation.TonnageBand,
+                            accreditation.TonnageBandUpdatedAt ?? accreditation.ApprovedAt,
                             link.Registration.EntityId.ToString(),
                             link.Registration.RegistrationNumber,
                             link.Registration.Material,

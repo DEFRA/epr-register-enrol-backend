@@ -75,6 +75,8 @@ public static class DomainModelServiceCollectionExtensions
 
         services.Configure<DomainModelConfig>(section);
         services.AddHostedService<DomainModelDiagnosticsService>();
+        // Reads nothing unless DualWrite is on, so it is always there for the routes that consult it.
+        services.TryAddSingleton<ModelAccreditations>();
 
         if (config.ExpandEnabled)
         {

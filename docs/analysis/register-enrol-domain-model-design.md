@@ -694,7 +694,7 @@ has `isCurrent: true` (§4). Organisation is **not** versioned (Q1).
 - `siteId`: the existing per-application int, kept so `{siteId}` routes still resolve
 - `overseasSiteId`
 - `selected`, `isNewSite`, `registeredNowAccredited`
-- `validTo`, `validFrom` (RA-676): set while the ORS is withdrawn from the accreditation. `validTo` is the effective date of the withdrawal; `validFrom` is the date it was accredited from, kept here because the withdrawal removes the Accreditation's entry that held it. Both are retained (AC07); both are cleared when the ORS is added again, and `validFrom` is then served from the new Accreditation entry (the legacy mapper sets it only while the ORS is withdrawn)
+- `validTo`, `validFrom` (RA-676): set while the ORS is withdrawn from the accreditation. `validTo` is the effective date of the withdrawal, the last day the ORS is accredited (inclusive, as every in-year change's `validTo`: RA-497 review BE F8); `validFrom` is the date it was accredited from, kept here because the withdrawal removes the Accreditation's entry that held it. Both are retained (AC07); both are cleared when the ORS is added again, and `validFrom` is then served from the new Accreditation entry (the legacy mapper sets it only while the ORS is withdrawn)
 - `proposedChanges`: an overlay of ORS fields edited in this application
 - `previousSites`: the undo stack
 - `besEvidence{uploads[], doYouWantToUploadMoreEvidence}`
@@ -1220,8 +1220,9 @@ it** (2026-10-22): fixed decision 6 stands, so a status takes effect **when it i
 
 **Tonnage band** works the same way (v4, D2). It is a stored field on the Accreditation, recorded
 time only. The API's `tonnageBandHistory[]` is a projection of the Accreditation's history: one entry
-per version where `tonnageBand` changed, giving `{tonnageBand, recordedAt}` with `recordedAt =
-validFrom`. Nothing is back-dated, and migration creates no Accreditations (§4.3, D10).
+per version where `tonnageBand` changed, giving `{tonnageBand, recordedAt}`. `recordedAt` is when the
+band took effect (RA-497 G3): the approval for the band the accreditation was approved on, and the
+version's `tonnageBandUpdatedAt` (the in-year upgrade's approval date) for a band an upgrade granted.
 
 ---
 
@@ -1401,7 +1402,7 @@ target from §3.
 | `status` | Accreditation.`status` (stored, recorded time; Q21) | |
 | `statusHistory[]` | Projected from the Accreditation's version history: one entry per status change, `{status, recordedAt}` | ⚠ **Remove `effectiveDate` from the YAML** (Q21). `reason` and `changedBy` are kept internally and not exposed |
 | `tonnageBand` | Accreditation.`tonnageBand` (v4) | |
-| `tonnageBandHistory[]` {tonnageBand, recordedAt} | Projected from the Accreditation's versions (all its versions, closed and current): one entry per version where `tonnageBand` changed, `recordedAt = validFrom` | Nothing is back-dated (§4.3). Migration creates no Accreditations (D10) |
+| `tonnageBandHistory[]` {tonnageBand, recordedAt} | Projected from the Accreditation's versions (all its versions, closed and current): one entry per version where `tonnageBand` changed, `recordedAt` = the approval for the first band, else the version's `tonnageBandUpdatedAt` (the in-year upgrade's approval date, RA-497), else `validFrom` | Served by the get-one route once the model holds the Accreditation (`DomainModel:DualWrite` on); else the one legacy entry |
 | `signatories[]` {fullName, email, phone} | Accreditation.`signatories[]` | `phone` has no source today (neither the application's authorisers nor ReEx's signatories carry one), so it stays empty for now (Q25, answered). The application's list replaces the seed's, with no merge (v2 mapping) |
 | (not exposed) business plan | Accreditation.`businessPlan` | Owned and not exposed (v2). ReEx's `prnIncomeBusinessPlan` is not carried onto the Accreditation |
 | (not exposed) sampling plan, recycling process | Accreditation | As in Q11 |

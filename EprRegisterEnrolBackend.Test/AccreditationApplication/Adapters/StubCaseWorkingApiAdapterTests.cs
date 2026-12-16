@@ -349,7 +349,7 @@ public class StubCaseWorkingApiAdapterTests
         result.SubmissionReference.Should().Be("SUB-2026-0001");
         var site = result.Sites.Single();
         site.SiteId.Should().Be(901);
-        site.CaseReference.Should().Be("IYC-ORS-2026-00001");
+        site.CaseReference.Should().Be("IYC-ORS-2026-0001");
         site.WorkItemId.Should().NotBeNull();
     }
 
@@ -364,10 +364,10 @@ public class StubCaseWorkingApiAdapterTests
         first.SubmissionReference.Should().Be("SUB-2026-0001");
         first.Sites.Select(s => s.SiteId).Should().Equal(901, 902, 903);
         first.Sites.Select(s => s.CaseReference)
-            .Should().Equal("IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003");
+            .Should().Equal("IYC-ORS-2026-0001", "IYC-ORS-2026-0002", "IYC-ORS-2026-0003");
         first.Sites.Select(s => s.WorkItemId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
         second.SubmissionReference.Should().Be("SUB-2026-0002");
-        second.Sites.Select(s => s.CaseReference).Should().Equal("IYC-ORS-2026-00004", "IYC-ORS-2026-00005");
+        second.Sites.Select(s => s.CaseReference).Should().Equal("IYC-ORS-2026-0004", "IYC-ORS-2026-0005");
     }
 
     // RA-767: as ManagementBe, a request holding adds and updates is one submission with one reference.
@@ -401,12 +401,12 @@ public class StubCaseWorkingApiAdapterTests
 
         result.SubmissionReference.Should().Be("SUB-2026-0001");
         var site = result.Sites.Single();
-        site.CaseReference.Should().Be("IYC-ORS-2026-00001");
+        site.CaseReference.Should().Be("IYC-ORS-2026-0001");
         site.WorkItemId.Should().NotBeNull();
     }
 
     [Fact]
-    public async Task SubmitChangeRequestAsync_NumbersEachSiteInTurnFromOne_ZeroPaddedToFiveDigits()
+    public async Task SubmitChangeRequestAsync_NumbersEachSiteInTurnFromOne_ZeroPaddedToFourDigits()
     {
         var sut = BuildSut();
 
@@ -414,10 +414,10 @@ public class StubCaseWorkingApiAdapterTests
         for (var i = 0; i < 12; i++)
             references.Add(await SubmitOneSite(sut));
 
-        references[0].Should().Be("IYC-ORS-2026-00001");
-        references[1].Should().Be("IYC-ORS-2026-00002");
-        references[11].Should().Be("IYC-ORS-2026-00012");
-        references.Should().OnlyContain(r => Regex.IsMatch(r, "^IYC-ORS-2026-[0-9]{5}$"));
+        references[0].Should().Be("IYC-ORS-2026-0001");
+        references[1].Should().Be("IYC-ORS-2026-0002");
+        references[11].Should().Be("IYC-ORS-2026-0012");
+        references.Should().OnlyContain(r => Regex.IsMatch(r, "^IYC-ORS-2026-[0-9]{4}$"));
     }
 
     [Fact]
@@ -429,26 +429,49 @@ public class StubCaseWorkingApiAdapterTests
         var first2027 = await SubmitChange(sut, CreateChangeRequest(year: 2027));
         var second2026 = await SubmitChange(sut, CreateChangeRequest(year: 2026));
 
-        first2026.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-00001");
-        first2027.Sites.Single().CaseReference.Should().Be("IYC-ORS-2027-00001");
-        second2026.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-00002");
+        first2026.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-0001");
+        first2027.Sites.Single().CaseReference.Should().Be("IYC-ORS-2027-0001");
+        second2026.Sites.Single().CaseReference.Should().Be("IYC-ORS-2026-0002");
         first2026.SubmissionReference.Should().Be("SUB-2026-0001");
         first2027.SubmissionReference.Should().Be("SUB-2027-0001");
         second2026.SubmissionReference.Should().Be("SUB-2026-0002");
     }
 
-    // As ManagementBe: the counter keeps increasing from 1, and the reference cycles through 00001
-    // to 99999, so 99999 is followed by 00001 and 00000 is never shown.
+    // As ManagementBe (RA-497: four digits for every code): the counter keeps increasing from 1, and the reference
+    // cycles through 0001 to 9999, so 9999 is followed by 0001 and 0000 is never shown.
     [Theory]
-    [InlineData(1L, "IYC-ORS-2026-00001")]
-    [InlineData(99_998L, "IYC-ORS-2026-99998")]
-    [InlineData(99_999L, "IYC-ORS-2026-99999")]
-    [InlineData(100_000L, "IYC-ORS-2026-00001")]
-    [InlineData(100_001L, "IYC-ORS-2026-00002")]
-    [InlineData(199_998L, "IYC-ORS-2026-99999")]
-    [InlineData(199_999L, "IYC-ORS-2026-00001")]
-    public void FormatChangeReference_WrapsTheSequenceFrom99999To00001(long sequence, string expected) =>
+    [InlineData(1L, "IYC-ORS-2026-0001")]
+    [InlineData(9_998L, "IYC-ORS-2026-9998")]
+    [InlineData(9_999L, "IYC-ORS-2026-9999")]
+    [InlineData(10_000L, "IYC-ORS-2026-0001")]
+    [InlineData(10_001L, "IYC-ORS-2026-0002")]
+    [InlineData(19_998L, "IYC-ORS-2026-9999")]
+    [InlineData(19_999L, "IYC-ORS-2026-0001")]
+    public void FormatChangeReference_WrapsTheSequenceFrom9999To0001(long sequence, string expected) =>
         StubCaseWorkingApiAdapter.FormatChangeReference("ORS", 2026, sequence).Should().Be(expected);
+
+    // RA-497: as ManagementBe's upgrade-tonnage-band type, a tonnage band upgrade is one work item with an IYC-TON
+    // reference of its own series and the request's SUB reference.
+    [Fact]
+    public async Task SubmitChangeRequestAsync_TonnageBandUpgrade_GetsAnIycTonReferenceOfItsOwnSeries()
+    {
+        var sut = BuildSut();
+        await SubmitOneSite(sut);
+        var request = CreateChangeRequest(sites: 0);
+        request.TonnageBandUpgrade = new TonnageBandUpgradeItem
+        {
+            FromBand = PlannedTonnageBand.UpTo500,
+            RequestedBand = PlannedTonnageBand.UpTo5000,
+        };
+
+        var result = await SubmitChange(sut, request);
+
+        result.SubmissionReference.Should().Be("SUB-2026-0002");
+        result.Sites.Should().BeEmpty();
+        result.TonnageBandUpgrade!.CaseReference.Should().Be("IYC-TON-2026-0001");
+        result.TonnageBandUpgrade.WorkItemId.Should().NotBeNull();
+        (await SubmitChange(sut, request)).TonnageBandUpgrade!.CaseReference.Should().Be("IYC-TON-2026-0002");
+    }
 
     // As ManagementBe: at least four digits, growing rather than wrapping past 9999.
     [Theory]
@@ -470,7 +493,7 @@ public class StubCaseWorkingApiAdapterTests
         results
             .Select(r => r.Sites.Single().CaseReference)
             .Should()
-            .BeEquivalentTo(Enumerable.Range(1, 200).Select(n => $"IYC-ORS-2026-{n:D5}"));
+            .BeEquivalentTo(Enumerable.Range(1, 200).Select(n => $"IYC-ORS-2026-{n:D4}"));
         results
             .Select(r => r.SubmissionReference)
             .Should()
@@ -491,8 +514,8 @@ public class StubCaseWorkingApiAdapterTests
     }
 
     [Theory]
-    [InlineData(1000, "IYC-ORS-1000-00001")]
-    [InlineData(9999, "IYC-ORS-9999-00001")]
+    [InlineData(1000, "IYC-ORS-1000-0001")]
+    [InlineData(9999, "IYC-ORS-9999-0001")]
     public async Task SubmitChangeRequestAsync_FourDigitYearBounds_AreAccepted(int year, string expected)
     {
         var reference = await SubmitOneSite(BuildSut(), year);
