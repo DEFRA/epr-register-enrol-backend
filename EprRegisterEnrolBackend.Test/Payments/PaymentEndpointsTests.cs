@@ -221,12 +221,8 @@ public sealed class PaymentEndpointsTests : IDisposable
         amount.Should().Be(65600);
         reference.Should().Be("PR/PK/EXP/50019");
         description.Should().Contain("add 2 new overseas reprocessing sites").And.Contain("£328 each");
-        // RA-659: the accreditation-keyed address, which every frontend version serves.
-        returnUrl
-            .Should()
-            .StartWith(
-                $"http://frontend.test/accreditation/manage-overseas-sites/{request.ApplicationId}/payment/return/"
-            );
+        // Straight to the manage path's page for the request, which needs no frontend session of its own.
+        returnUrl.Should().StartWith(ManageReturnUrl(request));
 
         var payment = _payments.All.Single();
         payment.Status.Should().Be(PaymentStatus.Created);
@@ -240,14 +236,60 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.Languages.Should().Equal("en");
     }
 
-    // RA-659: the frontend serves this address before and after its change application moved to the manage path, so
-    // the return does not depend on which service deploys first.
+    private static string ManageReturnUrl(AccreditationChangeRequest request) =>
+        $"http://frontend.test/manage/{Org}/{DevExporterOrg.InYearChange.RegistrationNumberFor(Year)}/{DevExporterOrg.Material}/change-applications/{request.RequestId}/payment/return/";
+
+    // A tonnage band upgrade never opens the overseas sites page, so it has no session for the accreditation-keyed
+    // address to read.
     [Fact]
-    public void Return_url_is_the_accreditation_keyed_address_with_the_application_id_escaped() =>
+    public async Task A_tonnage_band_upgrade_returns_to_the_manage_path()
+    {
+        Client();
+        var request = SeedTonnage();
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _govPay.Created.Single().ReturnUrl.Should().StartWith(ManageReturnUrl(request));
+    }
+
+    // Legacy data without the numbers the manage path is keyed by returns to the accreditation-keyed address, which
+    // the frontend still serves.
+    [Theory]
+    [InlineData(null, "R26EX0500190001PL")]
+    [InlineData(50019, null)]
+    [InlineData(50019, " ")]
+    public void Return_url_falls_back_to_the_accreditation_path_without_the_organisation_or_registration_number(
+        int? organisationNumber,
+        string? registrationNumber
+    )
+    {
+        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
+        accreditation.OrgId = organisationNumber;
+        accreditation.RegistrationReference = registrationNumber;
+
         PaymentEndpoints
-            .ReturnUrl("http://frontend.test/", "app 1", "tok")
+            .ReturnUrl("http://frontend.test/", "req-1", accreditation, "tok")
             .Should()
-            .Be("http://frontend.test/accreditation/manage-overseas-sites/app%201/payment/return/tok");
+            .Be($"http://frontend.test/accreditation/manage-overseas-sites/{AppId}/payment/return/tok");
+    }
+
+    [Fact]
+    public void Return_url_escapes_the_registration_number_and_request_id()
+    {
+        var accreditation = new AccreditationApplicationModel
+        {
+            OrganisationId = Org,
+            Year = Year,
+            MaterialType = MaterialType.Glass,
+            OrgId = 50019,
+            RegistrationReference = "R26/EX",
+        };
+
+        PaymentEndpoints
+            .ReturnUrl("http://frontend.test", "req 1", accreditation, "tok")
+            .Should()
+            .Be("http://frontend.test/manage/50019/R26%2FEX/Glass/change-applications/req%201/payment/return/tok");
+    }
 
     // GOV.UK Pay's pages follow the operator's language: Welsh when asked, English otherwise.
     [Theory]
