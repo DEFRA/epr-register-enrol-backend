@@ -16,6 +16,7 @@ const OLD_ADDRESS =
     "71-75 Shelton Street, Covent Garden, LONDON, London, WC2H 9JQ";
 const NEW_ADDRESS = "40 Ada Lewis House, 1 Dalmeny Avenue, London, N7 0LD";
 const ORG_NUMBER = 500038;
+const COUNT_WIDTH = 3;
 
 const collapse = (value) =>
     typeof value === "string"
@@ -24,14 +25,23 @@ const collapse = (value) =>
               .filter((part) => part.length > 0)
               .join(" ")
         : value;
-const classify = (address) =>
-    address === undefined || address === null || String(address).trim() === ""
-        ? "none"
-        : collapse(address) === OLD_ADDRESS
-          ? "OLD"
-          : collapse(address) === NEW_ADDRESS
-            ? "NEW"
-            : "OTHER (the migration would abort)";
+
+function classify(address) {
+    if (address === undefined || address === null) {
+        return "none";
+    }
+    if (String(address).trim() === "") {
+        return "none";
+    }
+    const collapsed = collapse(address);
+    if (collapsed === OLD_ADDRESS) {
+        return "OLD";
+    }
+    if (collapsed === NEW_ADDRESS) {
+        return "NEW";
+    }
+    return "OTHER (the migration would abort)";
+}
 
 const legacy = db.getCollection("accreditationApplications");
 const organisations = db.getCollection("organisations");
@@ -48,12 +58,7 @@ const projection = {
 const byOrgId = legacy.find({ orgId: ORG_NUMBER }, projection).toArray();
 const reExIds = [...new Set(byOrgId.map((a) => a.organisationId))];
 print(
-    "organisation " +
-        ORG_NUMBER +
-        ": " +
-        byOrgId.length +
-        " application(s) by OrgId, ReEx organisation id(s) " +
-        JSON.stringify(reExIds),
+    `organisation ${ORG_NUMBER}: ${byOrgId.length} application(s) by OrgId, ReEx organisation id(s) ${JSON.stringify(reExIds)}`,
 );
 if (reExIds.length !== 1) {
     print(
@@ -77,19 +82,14 @@ const strangers = reExIds.length
           )
           .toArray()
     : [];
-print("  drafts under that ReEx id with no OrgId yet: " + drafts.length);
+print(`  drafts under that ReEx id with no OrgId yet: ${drafts.length}`);
 print(
-    "  applications under that ReEx id holding ANOTHER OrgId: " +
-        strangers.length +
-        (strangers.length ? "  (the migration would abort)" : ""),
+    `  applications under that ReEx id holding ANOTHER OrgId: ${strangers.length}${strangers.length ? "  (the migration would abort)" : ""}`,
 );
 
 const groups = new Map();
 for (const a of [...byOrgId, ...drafts]) {
-    const key =
-        classify(a.companyRegisteredAddress) +
-        " | postcode " +
-        (a.companyRegisterAddressPostcode ?? "(none)");
+    const key = `${classify(a.companyRegisteredAddress)} | postcode ${a.companyRegisterAddressPostcode ?? "(none)"}`;
     const entry = groups.get(key) ?? {
         years: new Set(),
         count: 0,
@@ -101,16 +101,13 @@ for (const a of [...byOrgId, ...drafts]) {
 }
 print("\napplications by what they hold:");
 for (const [key, entry] of groups) {
+    const years = JSON.stringify([...entry.years].sort((a, b) => a - b));
     print(
-        "  " +
-            String(entry.count).padStart(3) +
-            " x " +
-            key +
-            "  years " +
-            JSON.stringify([...entry.years].sort()),
+        `  ${String(entry.count).padStart(COUNT_WIDTH)} x ${key}  years ${years}`,
     );
-    if (key.startsWith("OTHER"))
-        print("        holds: " + JSON.stringify(entry.sample));
+    if (key.startsWith("OTHER")) {
+        print(`        holds: ${JSON.stringify(entry.sample)}`);
+    }
 }
 
 print("\ndomain-model organisation(s):");
@@ -135,27 +132,17 @@ const orgs = organisations
     )
     .toArray();
 print(
-    "  found " +
-        orgs.length +
-        (orgs.length > 1
-            ? "  (the migration would abort: expected at most one)"
-            : ""),
+    `  found ${orgs.length}${orgs.length > 1 ? "  (the migration would abort: expected at most one)" : ""}`,
 );
 for (const o of orgs) {
     print(
-        "  " +
-            o._id +
-            " ReEx " +
-            o.reExOrganisationId +
-            " number " +
-            o.organisationNumber,
+        `  ${o._id} ReEx ${o.reExOrganisationId} number ${o.organisationNumber}`,
     );
     print(
-        "    formattedRegisteredAddress: " +
-            classify(o.formattedRegisteredAddress),
+        `    formattedRegisteredAddress: ${classify(o.formattedRegisteredAddress)}`,
     );
     print(
-        "    registeredAddress: " + JSON.stringify(o.registeredAddress ?? null),
+        `    registeredAddress: ${JSON.stringify(o.registeredAddress ?? null)}`,
     );
-    print("    address (separate): " + JSON.stringify(o.address ?? null));
+    print(`    address (separate): ${JSON.stringify(o.address ?? null)}`);
 }

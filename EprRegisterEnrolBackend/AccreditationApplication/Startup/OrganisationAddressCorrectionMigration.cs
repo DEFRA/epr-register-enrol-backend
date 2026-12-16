@@ -312,7 +312,7 @@ public class OrganisationAddressCorrectionMigration(
         {
             logger.LogError(
                 "RA-883 {OrgId}: application {ApplicationId} under ReEx organisation "
-                    + "{ReExOrganisationId} holds OrgId {OtherOrgId}; expected {OrgId} or none",
+                    + "{ReExOrganisationId} holds OrgId {OtherOrgId}; expected {ExpectedOrgId} or none",
                 OrgId,
                 stranger.Id,
                 reExOrganisationIds[0],
@@ -380,7 +380,7 @@ public class OrganisationAddressCorrectionMigration(
         {
             logger.LogError(
                 "RA-883 {OrgId}: {Count} domain model organisations match ReEx organisation "
-                    + "{ReExOrganisationId} or number {OrgId}; expected at most one",
+                    + "{ReExOrganisationId} or number {ExpectedOrgId}; expected at most one",
                 OrgId,
                 found.Count,
                 reExOrganisationId,
@@ -407,7 +407,7 @@ public class OrganisationAddressCorrectionMigration(
                 "RA-883 {OrgId}: domain model organisation {OrganisationId} is ReEx organisation "
                     + "{ActualReExOrganisationId}, number {OrganisationNumber}, formatted address "
                     + "\"{Formatted}\", registered address {Registered}, Address {Address}; expected "
-                    + "{ReExOrganisationId}, {OrgId}, the old or the new address in "
+                    + "{ReExOrganisationId}, {ExpectedOrgId}, the old or the new address in "
                     + "FormattedRegisteredAddress and RegisteredAddress, and neither held in Address",
                 OrgId,
                 organisation.Id,
