@@ -383,16 +383,92 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         org.Registrations!.Should().ContainSingle().Which.Id.ToString().Should().Be(registration.ReExRegistrationId);
     }
 
-    // The accredited orgs' ORSs come from their accreditations, as before; only 50021's are domain-model records.
-    [Fact]
-    public async Task SeedAsync_GivesTheAccreditedExportersNoOrsRecords()
+    private async Task<List<OverseasSiteEntity>> ActiveOrsRecords(DevExporterOrg org)
     {
-        await SeedApplications();
-        var registration = await ExporterRegistrationVersion();
+        var registration = await _registrations.FindCurrentByReExRegistrationIdAsync(
+            org.RegistrationId.ToString(),
+            Ct
+        );
+        return [.. (await _overseasSites.FindActiveByRegistrationAsync(registration!.EntityId, Ct)).OrderBy(s => s.OrsId)];
+    }
 
-        (await _overseasSites.FindActiveByRegistrationAsync(registration!.EntityId, Ct))
+    // RA-000: the manage page gives every registered ORS a Change link, and the update page finds the ORS among the
+    // registration's records, so each accredited org's registration holds a record for each of them, as a ReEx import
+    // leaves them; and none for an accredited ORS or one never registered.
+    [Fact]
+    public async Task SeedAsync_GivesEveryAccreditedExportersRegisteredOrssActiveOrsRecords()
+    {
+        var persistence = new FakeAccreditationApplicationPersistence();
+        await CreateSut(persistence).SeedAsync(Ct);
+
+        foreach (var org in DevExporterOrg.All)
+        {
+            var current = (await persistence.GetByOrganisationAsync(org.OrganisationId))
+                .SingleOrDefault(a => a.IsExporter && a.Year == 2026 && a.ApplicationStatus == ApplicationStatus.Approved);
+            if (current is null)
+                continue;
+            var registered = current.OverseasSites!.Sites
+                .Where(s => !s.Selected && !s.IsNewSite)
+                .Select(s => s.OrsId)
+                .Order();
+
+            (await ActiveOrsRecords(org))
+                .Select(s => s.OrsId)
+                .Should()
+                .Equal(registered, $"org {org.OrgId}'s registered ORSs each need a registration record");
+        }
+    }
+
+    // RA-000: org 50019's registered ORSs as its accreditation lists them, the fields Delhi and Izmir lack included,
+    // so the RA-492 add journey and the RA-683 update page see the same ORS.
+    [Fact]
+    public async Task SeedAsync_GivesTheInYearChangeExportersRegisteredOrssRecordsMatchingItsAccreditation()
+    {
+        await SeedApplications(organisationId: "50019");
+
+        var records = await ActiveOrsRecords(DevExporterOrg.InYearChange);
+
+        records.Select(s => (s.OrsId, s.SiteName, s.Country, s.Coordinates, string.Join(",", s.OperationCodes), s.ConditionsOfExport))
             .Should()
-            .BeEmpty();
+            .Equal(
+                ("005", "Lyon Plastiques SA", "France", "45.7640, 4.8357", "R3", true),
+                ("006", "Delhi Polymers Pvt", "India", null, "", null),
+                ("007", "Izmir Recycling AS", "Turkey", "38.4237, 27.1428", "", null),
+                ("009", "Rotterdam Recycling BV", "Netherlands", "51.9244, 4.4777", "R3", true)
+            );
+        records.Should().OnlyContain(s => s.Origin == SiteOrigin.ReEx && s.Contact != null);
+        records.Select(s => s.EntityId.ToString())
+            .Should()
+            .Equal(
+                "0f0000000000000050019005",
+                "0f0000000000000050019006",
+                "0f0000000000000050019007",
+                "0f0000000000000050019009"
+            );
+        records.Single(s => s.OrsId == "009").InterimSites.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { SiteNumber = "001", SiteName = "Antwerp Transfer Hub", Status = InterimSiteStatus.Active });
+    }
+
+    // RA-683: org 50025 keeps its own two records, with no interim sites, as before.
+    [Fact]
+    public async Task SeedAsync_GivesTheInYearUpdateExporterItsTwoRegisteredOrsRecords()
+    {
+        await SeedApplications(organisationId: "50025");
+
+        var records = await ActiveOrsRecords(DevExporterOrg.InYearUpdate);
+
+        records.Select(s => (s.OrsId, s.SiteName, s.InterimSites.Count))
+            .Should()
+            .Equal(("004", "Ghent Recycling NV", 0), ("005", "Vienna Recycling GmbH", 0));
+    }
+
+    [Fact]
+    public async Task SeedAsync_RunTwice_SeedsTheAccreditedExportersOrsRecordsOnce()
+    {
+        await SeedApplications(organisationId: "50019");
+        await SeedApplications(organisationId: "50019");
+
+        (await ActiveOrsRecords(DevExporterOrg.InYearChange)).Should().HaveCount(4);
     }
 
     // Guards drift: the stub ReEx registry's org 50021 is the registration the seed writes.
