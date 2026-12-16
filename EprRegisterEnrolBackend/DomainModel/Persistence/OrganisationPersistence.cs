@@ -148,6 +148,34 @@ public class OrganisationPersistence(
         return result.ModifiedCount == 1;
     }
 
+    /// <summary>
+    /// RA-883: sets the organisation's formatted and structured registered address, only while its
+    /// formatted address still holds <paramref name="expectedFormatted"/> (the value read when the
+    /// change was planned), touching no other field. Returns whether it was changed.
+    /// RA-883 one-off; removed with OrganisationAddressCorrectionMigration - do not use elsewhere.
+    /// </summary>
+    public async Task<bool> CorrectRegisteredAddressAsync(
+        ObjectId organisationId,
+        string? expectedFormatted,
+        string newFormatted,
+        PostalAddress? newRegisteredAddress,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var result = await Collection.UpdateOneAsync(
+            Builders<OrganisationEntity>.Filter.Eq(x => x.Id, organisationId)
+                & Builders<OrganisationEntity>.Filter.Eq(
+                    x => x.FormattedRegisteredAddress,
+                    expectedFormatted
+                ),
+            Builders<OrganisationEntity>
+                .Update.Set(x => x.FormattedRegisteredAddress, newFormatted)
+                .Set(x => x.RegisteredAddress, newRegisteredAddress),
+            cancellationToken: cancellationToken
+        );
+        return result.ModifiedCount == 1;
+    }
+
     /// <summary>RA-706: after the cut the accreditation API and number lookups find an organisation by its number.</summary>
     public async Task<OrganisationEntity?> FindByOrganisationNumberAsync(
         int organisationNumber,
