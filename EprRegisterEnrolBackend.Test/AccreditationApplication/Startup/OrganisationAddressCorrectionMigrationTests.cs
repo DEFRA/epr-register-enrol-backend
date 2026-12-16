@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using RunResult = EprRegisterEnrolBackend.AccreditationApplication.Startup.OrganisationAddressCorrectionMigration.RunResult;
@@ -140,12 +141,15 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         bool apply = false,
         string? confirmedBy = "A Reviewer",
         bool registerPersistence = true,
-        bool registerOrganisations = true
+        bool registerOrganisations = true,
+        IAccreditationApplicationPersistence? applications = null
     )
     {
         var services = new ServiceCollection();
         if (registerPersistence)
-            services.AddSingleton<IAccreditationApplicationPersistence>(_persistence);
+            services.AddSingleton<IAccreditationApplicationPersistence>(
+                applications ?? _persistence
+            );
         if (registerOrganisations)
             services.AddSingleton(_organisations);
         services.AddSingleton<IMongoDbClientFactory>(_factory);
@@ -454,7 +458,7 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         await SeedAsync(Application());
         await SeedAsync(Application(year: 2026, reExId: "reex-somebody-else"));
 
-        await AssertAbortsWithoutWritingAsync("ReEx organisation");
+        await AssertAbortsWithoutWritingAsync("different ReEx organisation ids");
     }
 
     [Fact]
@@ -471,7 +475,7 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
     {
         await SeedAsync(Application(address: null, postcode: null));
 
-        await AssertAbortsWithoutWritingAsync("expected");
+        await AssertAbortsWithoutWritingAsync("none of its");
     }
 
     [Fact]
@@ -495,7 +499,7 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         await SeedAsync(Application());
         await SeedOrganisationAsync(address: FullOld());
 
-        await AssertAbortsWithoutWritingAsync("Address");
+        await AssertAbortsWithoutWritingAsync("Address [71-75 Shelton Street");
     }
 
     [Fact]
@@ -535,5 +539,176 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         await migration.ExecuteTask!;
 
         Logged(LogLevel.Error).Should().Contain(m => m.Contains("failed"));
+    }
+
+    // The real persistence for the lookups, but the guarded write answers (and optionally does
+    // something first) as it would if the record had changed between planning and writing.
+    private IAccreditationApplicationPersistence PersistenceWhoseWrites(
+        Func<Task>? beforeWrite = null,
+        bool miss = false
+    )
+    {
+        var persistence = Substitute.For<IAccreditationApplicationPersistence>();
+        persistence
+            .GetByOrgIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+                _persistence.GetByOrgIdAsync(call.ArgAt<int>(0), call.ArgAt<CancellationToken>(1))
+            );
+        persistence
+            .GetByOrganisationAsync(Arg.Any<string>())
+            .Returns(call => _persistence.GetByOrganisationAsync(call.ArgAt<string>(0)));
+        persistence
+            .UpdateFieldsAsync(
+                Arg.Any<ObjectId>(),
+                Arg.Any<FilterDefinition<AccreditationApplicationModel>?>(),
+                Arg.Any<UpdateDefinition<AccreditationApplicationModel>>(),
+                Arg.Any<IClientSessionHandle?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(async call =>
+            {
+                if (beforeWrite is not null)
+                {
+                    await beforeWrite();
+                }
+
+                return miss
+                    ? null
+                    : await _persistence.UpdateFieldsAsync(
+                        call.ArgAt<ObjectId>(0),
+                        call.ArgAt<FilterDefinition<AccreditationApplicationModel>?>(1),
+                        call.ArgAt<UpdateDefinition<AccreditationApplicationModel>>(2),
+                        call.ArgAt<IClientSessionHandle?>(3),
+                        call.ArgAt<CancellationToken>(4)
+                    );
+            });
+        return persistence;
+    }
+
+    [Fact]
+    public async Task An_application_that_changed_after_planning_is_reported_and_not_counted_as_written()
+    {
+        var id = await SeedAsync(Application());
+
+        var result = await RunAsync(
+            CreateMigration(
+                enabled: true,
+                apply: true,
+                registerOrganisations: false,
+                applications: PersistenceWhoseWrites(miss: true)
+            )
+        );
+
+        result.Should().Be(RunResult.Applied);
+        Logged(LogLevel.Error).Should().Contain(m => m.Contains("no longer holds"));
+        Logged(LogLevel.Information).Should().NotContain(m => m.Contains("APPLIED"));
+        (await LoadAsync(id)).CompanyRegisteredAddress.Should().Be(OldAddress);
+    }
+
+    [Fact]
+    public async Task A_domain_organisation_that_changed_after_planning_is_not_overwritten()
+    {
+        var application = await SeedAsync(Application());
+        var organisation = await SeedOrganisationAsync();
+        const string edited = "5 Edited Close, Leeds, LS1 1AA";
+
+        // The organisation is edited after planning, between the application writes and its own.
+        var result = await RunAsync(
+            CreateMigration(
+                enabled: true,
+                apply: true,
+                applications: PersistenceWhoseWrites(async () =>
+                    await _rawOrganisations.UpdateOneAsync(
+                        Builders<BsonDocument>.Filter.Eq("_id", organisation),
+                        Builders<BsonDocument>.Update.Set("formattedRegisteredAddress", edited),
+                        cancellationToken: TestContext.Current.CancellationToken
+                    )
+                )
+            )
+        );
+
+        result.Should().Be(RunResult.Applied);
+        (await LoadAsync(application)).CompanyRegisteredAddress.Should().Be(NewAddress);
+        (await ReadRawAsync(_rawOrganisations, organisation))["formattedRegisteredAddress"]
+            .AsString.Should()
+            .Be(edited);
+        Logged(LogLevel.Error).Should().Contain(m => m.Contains("domain model organisation") && m.Contains("no longer holds"));
+    }
+
+    [Fact]
+    public async Task Aborts_when_the_domain_organisation_found_by_number_is_another_ReEx_organisation()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(reExId: "reex-not-ours", number: 500038);
+
+        await AssertAbortsWithoutWritingAsync("reex-not-ours");
+    }
+
+    [Fact]
+    public async Task Aborts_when_an_application_holds_a_postcode_but_no_address()
+    {
+        await SeedAsync(Application());
+        await SeedAsync(Application(year: 2026, address: null, postcode: OldPostcode));
+
+        await AssertAbortsWithoutWritingAsync("and postcode \"WC2H 9JQ\"");
+    }
+
+    [Fact]
+    public async Task Aborts_when_the_domain_organisation_holds_a_postcode_only_address_with_another_postcode()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(registered: new PostalAddress { Postcode = "ZZ9 9ZZ" });
+
+        await AssertAbortsWithoutWritingAsync("ZZ9 9ZZ");
+    }
+
+    [Fact]
+    public async Task Aborts_when_the_domain_organisation_holds_a_structured_address_that_is_neither_old_nor_new()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(
+            registered: new PostalAddress { Line1 = "1 Elsewhere Road", Postcode = OldPostcode }
+        );
+
+        await AssertAbortsWithoutWritingAsync("1 Elsewhere Road");
+    }
+
+    [Fact]
+    public async Task Apply_leaves_every_other_field_of_the_documents_as_they_were()
+    {
+        var application = await SeedAsync(Application());
+        var organisation = await SeedOrganisationAsync(registered: FullOld());
+        var beforeApplication = await ReadRawAsync(_raw, application);
+        var beforeOrganisation = await ReadRawAsync(_rawOrganisations, organisation);
+
+        await RunAsync(CreateMigration(enabled: true, apply: true));
+
+        // The address fields, and the version and timestamp every guarded update bumps, are the
+        // only differences: nothing else on either document moved.
+        string[] applicationChanged =
+        [
+            "companyRegisteredAddress",
+            "companyRegisterAddressPostcode",
+            "version",
+            "updatedAt",
+        ];
+        Without(await ReadRawAsync(_raw, application), applicationChanged)
+            .Should()
+            .Equal(Without(beforeApplication, applicationChanged));
+        string[] organisationChanged = ["formattedRegisteredAddress", "registeredAddress"];
+        Without(await ReadRawAsync(_rawOrganisations, organisation), organisationChanged)
+            .Should()
+            .Equal(Without(beforeOrganisation, organisationChanged));
+    }
+
+    private static BsonDocument Without(BsonDocument document, string[] names)
+    {
+        var copy = document.DeepClone().AsBsonDocument;
+        foreach (var name in names)
+        {
+            copy.Remove(name);
+        }
+
+        return copy;
     }
 }

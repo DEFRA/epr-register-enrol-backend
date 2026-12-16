@@ -115,6 +115,26 @@ function show(label, doc) {
 if (mode === "cleanup") {
     cleanup();
 } else if (mode === "seed") {
+    // The migration is hard-coded to organisation 500038, so seeding fixtures with that number next to the
+    // real organisation's records would make a later run see two ReEx organisation ids and abort.
+    const real =
+        legacy.countDocuments({
+            orgId: ORG_NUMBER,
+            organisationId: { $ne: REEX_ID },
+        }) +
+        organisations.countDocuments({
+            organisationNumber: ORG_NUMBER,
+            reExOrganisationId: { $ne: REEX_ID },
+        });
+    if (real > 0) {
+        throw new Error(
+            "Refusing to seed: this database already holds " +
+                real +
+                " record(s) for organisation " +
+                ORG_NUMBER +
+                " that are not QA fixtures. Use an empty QA database.",
+        );
+    }
     cleanup();
     legacy.insertOne(application(REEX_ID, ORG_NUMBER, 2026, "Submitted"));
     legacy.insertOne(application(REEX_ID, ORG_NUMBER, 2027, "Approved"));

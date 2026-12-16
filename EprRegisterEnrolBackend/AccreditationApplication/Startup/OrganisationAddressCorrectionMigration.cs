@@ -395,7 +395,7 @@ public class OrganisationAddressCorrectionMigration(
         var otherAddressHoldsOld = HoldsOldAddress(organisation.Address);
         var identityOk =
             organisation.ReExOrganisationId == reExOrganisationId
-            && organisation.OrganisationNumber is null or OrgId;
+            && (organisation.OrganisationNumber is null or OrgId);
         if (
             !identityOk
             || formatted is Held.Other
