@@ -6,7 +6,7 @@ using MongoDB.Driver;
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 
 // In-memory IChangeRequestPersistence with the same contract as the Mongo one: one InProgress request per
-// organisation, registration and material (RA-659; a request without a registration id is outside the rule) and
+// organisation, registration, material and kind (RA-659, RA-497; a request without a registration id is outside the rule) and
 // optimistic concurrency on Version. Stores deep copies so a test can't pass by mutating the object an endpoint handed
 // back.
 public class FakeChangeRequestPersistence : IChangeRequestPersistence
@@ -103,12 +103,14 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
                 && r.RegistrationId == registrationId
                 && r.MaterialType == materialType
                 && r.Status == ChangeRequestStatus.InProgress
+                && !r.IsTonnageBandUpgrade
             );
             return Task.FromResult(draft is null ? null : Copy(draft));
         }
     }
 
-    // The one-draft index: another InProgress request for the same organisation, registration and material.
+    // The one-draft index: another InProgress request for the same organisation, registration and material, of the same
+    // kind (RA-497: ORS changes or a tonnage band upgrade).
     private bool AnotherDraftFor(AccreditationChangeRequest request) =>
         request.Status == ChangeRequestStatus.InProgress
         && request.RegistrationId is not null
@@ -118,6 +120,7 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
             && r.RegistrationId == request.RegistrationId
             && r.MaterialType == request.MaterialType
             && r.Status == ChangeRequestStatus.InProgress
+            && r.IsTonnageBandUpgrade == request.IsTonnageBandUpgrade
         );
 
     public Task<AccreditationChangeRequest?> GetByCaseManagementWorkItemIdAsync(
@@ -129,7 +132,7 @@ public class FakeChangeRequestPersistence : IChangeRequestPersistence
         lock (_lock)
         {
             var request = _requests.Find(r =>
-                r.Sites.Exists(s => s.CaseManagementWorkItemId == workItemId)
+                r.Items.Any(i => i.CaseManagementWorkItemId == workItemId)
             );
             return Task.FromResult(request is null ? null : Copy(request));
         }

@@ -1068,4 +1068,151 @@ public class AccreditationApplicationEndpointsBesEvidenceTests
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
     }
+
+    // RA-903: queries raised before RA-698 queried only one of overseas sites and BES evidence,
+    // so BES evidence has to be editable whenever overseas sites is the queried section.
+
+    [Fact]
+    public async Task AddBesEvidenceFile_OnlyOverseasSitesQueriedAndBesEvidenceNull_Returns201()
+    {
+        Reset();
+        var app = SeedApplicationWithOverseasSite(
+            status: ApplicationStatus.Queried,
+            configure: a => a.OverseasSites!.SectionStatus = SectionStatus.Queried
+        );
+        app.BesEvidence.Should().BeNull();
+
+        var fileUploadId = await SeedValidatedUpload(
+            "bes-file-ra903",
+            "evidence.pdf",
+            "bes-evidence/bes-file-ra903"
+        );
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/1/bes-evidence/files",
+            new AddBesEvidenceFileRequest { FileUploadId = fileUploadId },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task PatchBesEvidence_OnlyOverseasSitesQueried_Returns200()
+    {
+        Reset();
+        var app = SeedApplicationWithOverseasSite(
+            status: ApplicationStatus.Queried,
+            configure: a => a.OverseasSites!.SectionStatus = SectionStatus.Queried
+        );
+
+        var response = await _client.PatchAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/1/bes-evidence",
+            new PatchBesEvidenceRequest { DoYouWantToUploadMoreEvidence = false },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task PatchBesEvidenceFile_OnlyOverseasSitesQueried_Returns200()
+    {
+        Reset();
+        var app = SeedApplicationWithOverseasSite(
+            status: ApplicationStatus.Queried,
+            configure: a => a.OverseasSites!.SectionStatus = SectionStatus.Queried
+        );
+        app.OverseasSites!.Sites[0].BesEvidence = new BesEvidenceModel
+        {
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel
+                {
+                    FileId = "target-file",
+                    Filename = "target.pdf",
+                    S3Key = "bes-evidence/target-file",
+                },
+            ],
+        };
+
+        var response = await _client.PatchAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/1/bes-evidence/files/target-file",
+            new PatchBesEvidenceFileRequest { BesEvidenceExpiryDate = "2027-01-01" },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task DeleteBesEvidenceFile_OnlyOverseasSitesQueried_Returns200()
+    {
+        Reset();
+        var app = SeedApplicationWithOverseasSite(
+            status: ApplicationStatus.Queried,
+            configure: a => a.OverseasSites!.SectionStatus = SectionStatus.Queried
+        );
+        app.OverseasSites!.Sites[0].BesEvidence = new BesEvidenceModel
+        {
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel
+                {
+                    FileId = "target-file",
+                    Filename = "target.pdf",
+                    S3Key = "bes-evidence/target-file",
+                },
+                new BesEvidenceFileModel
+                {
+                    FileId = "keep-file",
+                    Filename = "keep.pdf",
+                    S3Key = "bes-evidence/keep-file",
+                },
+            ],
+        };
+
+        var response = await _client.DeleteAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/1/bes-evidence/files/target-file",
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task PatchBesEvidenceSection_OnlyOverseasSitesQueried_MarksBesEvidenceCompleted()
+    {
+        Reset();
+        var app = SeedApplicationWithOverseasSite(
+            status: ApplicationStatus.Queried,
+            configure: a => a.OverseasSites!.SectionStatus = SectionStatus.Queried
+        );
+        app.OverseasSites!.Sites[0].Selected = true;
+        app.OverseasSites.Sites[0].BesEvidence = new BesEvidenceModel
+        {
+            BesEvidenceUploads =
+            [
+                new BesEvidenceFileModel
+                {
+                    FileId = "file-1",
+                    Filename = "evidence.pdf",
+                    ScanStatus = "Clean",
+                    S3Key = "key-1",
+                },
+            ],
+        };
+
+        var response = await _client.PatchAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/bes-evidence",
+            new PatchBesEvidenceSectionRequest { SectionStatus = SectionStatus.Completed },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+            JsonOptions,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        body!.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+    }
 }

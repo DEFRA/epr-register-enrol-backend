@@ -7889,4 +7889,299 @@ public class AccreditationApplicationEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
+
+    // --- RA-903: overseas sites and BES evidence are answered as a pair ---
+
+    [Fact]
+    public async Task AddOverseasSite_WhenOnlyBesEvidenceQueried_Returns201()
+    {
+        Reset();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    SectionStatus = SectionStatus.Completed,
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                };
+            }
+        );
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites",
+            ValidAddOrsRequest(),
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task PromoteOverseasSite_WhenOnlyBesEvidenceQueried_Returns200()
+    {
+        Reset();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    SectionStatus = SectionStatus.Completed,
+                    Sites = [RegisteredOnlySite()],
+                };
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = SectionStatus.Queried,
+                };
+            }
+        );
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/900001/promote",
+            ValidPromoteRequest(),
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task InitiateBesEvidenceUpload_WhenOnlyOverseasSitesQueried_Returns200()
+    {
+        Reset();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    SectionStatus = SectionStatus.Queried,
+                }
+        );
+        _factory
+            .MockCdpUploaderService.InitiateAsync(
+                Arg.Any<CdpInitiateRequest>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(
+                new CdpInitiateResponse
+                {
+                    UploadId = "cdp-upload-id",
+                    UploadUrl = "http://localhost:7337/upload/cdp-upload-id",
+                    StatusUrl = "http://localhost:7337/status/cdp-upload-id",
+                }
+            );
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/files/bes-evidence/initiate",
+            new
+            {
+                redirectUrl = "http://frontend/redirect",
+                s3Bucket = "test-epr-register-enrol-bucket",
+                s3Path = "accreditation/bes-evidence/test.pdf",
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private static AccreditationApplicationOverseasSites ResubmitSiteWithCleanEvidence() =>
+        new()
+        {
+            Sites =
+            [
+                new OverseasSiteModel
+                {
+                    SiteId = 1,
+                    SiteName = "Site 1",
+                    Selected = true,
+                    BesEvidence = new BesEvidenceModel
+                    {
+                        BesEvidenceUploads =
+                        [
+                            new BesEvidenceFileModel
+                            {
+                                FileId = "file-1",
+                                Filename = "evidence.pdf",
+                                ScanStatus = "Clean",
+                                S3Key = "key-1",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+    [Theory]
+    [InlineData("overseas-reprocessing-sites")]
+    [InlineData("broadly-equivalent-standards")]
+    public async Task Resubmit_OnlyOneOfOrsAndBesQueried_SendsRecordsAndRecomputesBoth(
+        string queriedKey
+    )
+    {
+        Reset();
+        var orsQueried = queriedKey == "overseas-reprocessing-sites";
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = Guid.NewGuid();
+                a.OverseasSites = ResubmitSiteWithCleanEvidence();
+                a.OverseasSites.SectionStatus = orsQueried
+                    ? SectionStatus.Queried
+                    : SectionStatus.Completed;
+                a.BesEvidence = new AccreditationApplicationBesEvidence
+                {
+                    SectionStatus = orsQueried ? SectionStatus.InProgress : SectionStatus.Queried,
+                };
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = [queriedKey],
+                };
+            }
+        );
+        IReadOnlyList<string>? sentKeys = null;
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Do<IReadOnlyList<string>>(keys => sentKeys = keys),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest
+            {
+                FullName = "Jane",
+                Email = "jane@example.com",
+                Role = "Manager",
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+            JsonOptions,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        sentKeys
+            .Should()
+            .BeEquivalentTo(["overseas-reprocessing-sites", "broadly-equivalent-standards"]);
+        body!.Query!.QuerySubmissions.Should().ContainSingle();
+        body.Query.QuerySubmissions[0]
+            .SectionKeys.Should()
+            .BeEquivalentTo(["overseas-reprocessing-sites", "broadly-equivalent-standards"]);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.OverseasSites!.Versions.Should().HaveCount(1);
+        stored.BesEvidence!.Versions.Should().HaveCount(1);
+        body.OverseasSites!.SectionStatus.Should().Be(SectionStatus.Completed);
+        body.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+    }
+
+    [Fact]
+    public async Task Resubmit_OrsQueriedAndBesEvidenceNull_InitialisesBesEvidenceWithOneSnapshot()
+    {
+        Reset();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = Guid.NewGuid();
+                a.OverseasSites = ResubmitSiteWithCleanEvidence();
+                a.OverseasSites.SectionStatus = SectionStatus.Queried;
+                a.BesEvidence = null;
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = ["overseas-reprocessing-sites"],
+                };
+            }
+        );
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest
+            {
+                FullName = "Jane",
+                Email = "jane@example.com",
+                Role = "Manager",
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.BesEvidence.Should().NotBeNull();
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
+        stored.BesEvidence.Versions.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task Resubmit_OnlyPrnsQueried_DoesNotTouchOrsOrBes()
+    {
+        Reset();
+        var app = SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = Guid.NewGuid();
+                a.Prns.SectionStatus = SectionStatus.Queried;
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = ["prn-tonnage"],
+                };
+            }
+        );
+        IReadOnlyList<string>? sentKeys = null;
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Do<IReadOnlyList<string>>(keys => sentKeys = keys),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest
+            {
+                FullName = "Jane",
+                Email = "jane@example.com",
+                Role = "Manager",
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        sentKeys.Should().BeEquivalentTo(["prn-tonnage"]);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            "org-123",
+            app.Id!.Value.ToString()
+        );
+        stored!.OverseasSites.Should().BeNull();
+        stored.BesEvidence.Should().BeNull();
+    }
 }

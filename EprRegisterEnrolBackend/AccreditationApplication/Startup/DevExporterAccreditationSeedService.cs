@@ -43,6 +43,9 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
 //
+// RA-497 AC18: every accreditation has its org's planned tonnage band (DevExporterOrg.TonnageBand), mixed across
+// orgs, so a fresh stack can upgrade any of them. Org 50048's is the only one on the top band (Over10000).
+//
 // The year is the current year (CurrentYear, so a test override counts) at startup. Idempotent: each application's id is fixed for its
 // year, so it is inserted once and left alone after that, including any changes a tester
 // makes to it; a registration that already has a current version is left alone.
@@ -412,6 +415,8 @@ public class DevExporterAccreditationSeedService(
             CreatedAt = createdAt,
             UpdatedAt = createdAt,
             DateLastEdited = createdAt,
+            // RA-497 AC18: as the exporter accreditation's.
+            Prns = new AccreditationApplicationPrns { PlannedTonnageBand = org.TonnageBand },
         };
     }
 
@@ -448,6 +453,8 @@ public class DevExporterAccreditationSeedService(
             CreatedAt = createdAt,
             UpdatedAt = createdAt,
             DateLastEdited = createdAt,
+            // RA-497: the domain model's Accreditation takes the band from here when the application is migrated.
+            Prns = new AccreditationApplicationPrns { PlannedTonnageBand = org.TonnageBand },
             OverseasSites = new AccreditationApplicationOverseasSites
             {
                 SectionStatus = SectionStatus.Completed,

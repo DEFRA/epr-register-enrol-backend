@@ -2,6 +2,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.ReadModel;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Utils;
 using MongoDB.Bson;
@@ -503,28 +504,18 @@ internal static class ChangeRequestGrant
     }
 
     // The Accreditation the application points at, else the one it approved (unique on applicationId).
-    internal static async Task<AccreditationEntity?> FindAccreditationAsync(
+    internal static Task<AccreditationEntity?> FindAccreditationAsync(
         ApplicationGroupStores stores,
         ApplicationEntity entity,
         IClientSessionHandle session,
         CancellationToken cancellationToken
-    ) =>
-        (
-            entity.AsAccreditation().AccreditationId is { } accreditationId
-                ? await stores.Accreditations.Versions.GetCurrentAsync(accreditationId, session, cancellationToken)
-                : null
-        )
-        ?? await stores.Accreditations.Versions.FindCurrentAsync(
-            Builders<AccreditationEntity>.Filter.Eq(a => a.ApplicationId, entity.EntityId),
-            session,
-            cancellationToken
-        );
+    ) => ModelAccreditations.FindAsync(stores, entity, session, cancellationToken);
 }
 
 /// <summary>
 /// RA-782: what Case Management decided for an item: the date the granted change takes effect, and the push's
 /// <c>occurredAt</c>, which stamps what the grant writes. RA-812: an add or an update is valid from the effective
-/// date; a withdrawal is valid to it.
+/// date; a withdrawal is valid to it, that day included (review BE F8).
 /// </summary>
 internal sealed record ChangeRequestDecision(DateTime EffectiveDate, DateTime DecidedAt);
 

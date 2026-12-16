@@ -200,6 +200,75 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         registration!.Status.Should().Be(RegistrationStatus.Approved);
     }
 
+    // RA-497 AC18: every seeded Approved current-year accreditation has a band, so a fresh stack can upgrade any of
+    // them with no Mongo edit, and they are mixed across orgs. Org 50047 is on the lowest band and 50048 on the top
+    // band (no e2e spec uses either); mgmt-tests' org 50020 and fe-tests' 50045 start on the lowest band and fe-tests'
+    // 50046 on "Up to 5,000 tonnes". Org 50018's exporter and reprocessor are on "Up to 5,000 tonnes", where their
+    // seeded granted upgrades (DevChangeRequestSeedService) left them.
+    [Theory]
+    [InlineData("50018", PlannedTonnageBand.UpTo5000)]
+    [InlineData("50019", PlannedTonnageBand.UpTo500)]
+    [InlineData("50020", PlannedTonnageBand.UpTo500)]
+    [InlineData("50045", PlannedTonnageBand.UpTo500)]
+    [InlineData("50046", PlannedTonnageBand.UpTo5000)]
+    [InlineData("50047", PlannedTonnageBand.UpTo500)]
+    [InlineData("50048", PlannedTonnageBand.Over10000)]
+    public async Task SeedAsync_GivesTheTonnageUpgradeOrgsApprovedAccreditationItsBand(
+        string organisationId,
+        PlannedTonnageBand band
+    )
+    {
+        var seeded = await SeedOnce(organisationId: organisationId);
+
+        seeded.Year.Should().Be(2026);
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.Prns.PlannedTonnageBand.Should().Be(band);
+        // The domain model's Accreditation takes it from here when the application is migrated.
+        TonnageBandConversion.FromLegacy(seeded.Prns.PlannedTonnageBand).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task SeedAsync_GivesTheManageOrgsReprocessorTheBandItsGrantedUpgradeLeft()
+    {
+        var seeded = await SeedReprocessor();
+
+        seeded.Prns.PlannedTonnageBand.Should().Be(PlannedTonnageBand.UpTo5000);
+    }
+
+    [Fact]
+    public async Task SeedAsync_GivesEveryApprovedCurrentYearAccreditationAMixOfBandsAndOnly50048TheTopBand()
+    {
+        var persistence = new FakeAccreditationApplicationPersistence();
+        await CreateSut(persistence).SeedAsync(Ct);
+
+        var current = new List<AccreditationApplicationModel>();
+        foreach (var org in DevExporterOrg.All)
+            current.AddRange(
+                (await ExporterApplications(persistence, org.OrganisationId)).Where(a =>
+                    a.Year == 2026 && a.ApplicationStatus == ApplicationStatus.Approved
+                )
+            );
+
+        current.Should().NotBeEmpty();
+        current.Should().Contain(a => !a.IsExporter);
+        current.Should().OnlyContain(a => a.Prns != null && a.Prns.PlannedTonnageBand != null);
+        current.Where(a => a.Prns.PlannedTonnageBand == PlannedTonnageBand.Over10000)
+            .Select(a => a.OrganisationId)
+            .Should()
+            .Equal("50048");
+        current.Select(a => a.Prns.PlannedTonnageBand)
+            .Distinct()
+            .Should()
+            .BeEquivalentTo(
+                [
+                    PlannedTonnageBand.UpTo500,
+                    PlannedTonnageBand.UpTo5000,
+                    PlannedTonnageBand.UpTo10000,
+                    PlannedTonnageBand.Over10000,
+                ]
+            );
+    }
+
     // RA-812: org 50050, whose ORS 001 is seeded as its granted withdrawal left it and whose ORS 002's withdrawal
     // was refused.
     [Fact]

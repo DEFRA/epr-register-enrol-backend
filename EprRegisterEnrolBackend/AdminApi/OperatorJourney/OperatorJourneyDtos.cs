@@ -11,12 +11,17 @@ namespace EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 /// <summary>The organisation a record belongs to, as <c>organisations</c> holds it now.</summary>
 public sealed record OperatorJourneyOrganisationDto(string Id, string? Name, int? Number);
 
+/// <summary>
+/// RA-497 T6 (RA-838 AC04): <c>TonnageBandUpdatedAt</c> is when the band was last set: the approval date of the
+/// in-year upgrade that granted it, else when the accreditation was approved. Null when neither is known.
+/// </summary>
 public sealed record OperatorJourneyAccreditationDto(
     string Id,
     string? AccreditationNumber,
     AccreditationStatus Status,
     int Year,
     TonnageBand? TonnageBand,
+    DateTime? TonnageBandUpdatedAt,
     string RegistrationId,
     string? RegistrationNumber,
     MaterialType Material,

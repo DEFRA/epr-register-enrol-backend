@@ -84,6 +84,8 @@ public class DevAccreditationHistorySeedServiceTests
         seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
         seeded.RegistrationReference.Should().Be("R26ER0500036908PL");
         seeded.AccreditationReference.Should().Be("A26ER0500030042PL");
+        // RA-497 AC18: a band, so its tonnage band can be upgraded with no Mongo edit.
+        seeded.Prns.PlannedTonnageBand.Should().Be(PlannedTonnageBand.UpTo10000);
     }
 
     [Fact]
