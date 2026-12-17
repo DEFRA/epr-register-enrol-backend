@@ -19,7 +19,7 @@ public partial class HttpReExApiAdapterTests
         "approved"
     );
 
-    // OrganisationJson with reg-reprocessor-1 changed by change.
+    // RA-925: OrganisationJson with reg-reprocessor-1 changed by change.
     private static string OrganisationJsonWithReprocessor(Action<JsonObject> change)
     {
         var organisation = JsonNode.Parse(OrganisationJson)!.AsObject();

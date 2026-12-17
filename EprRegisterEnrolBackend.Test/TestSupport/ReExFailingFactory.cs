@@ -32,8 +32,8 @@ internal static class ReExFailingFactory
     }
 
     /// <summary>
-    /// The host with ReEx saying <paramref name="holder"/> holds any registration it is asked about: by number, a
-    /// plastic reprocessor's, with no site address.
+    /// The host with ReEx saying <paramref name="holder"/> holds any registration it is asked about.
+    /// RA-925: by number, a plastic reprocessor's, with no site address.
     /// </summary>
     public static WebApplicationFactory<Program> WithReExHolder(
         this WebApplicationFactory<Program> factory,
