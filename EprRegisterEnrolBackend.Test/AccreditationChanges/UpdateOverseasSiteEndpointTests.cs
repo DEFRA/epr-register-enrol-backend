@@ -445,6 +445,21 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         (await client.DeleteAsync($"{Sites}/902501", Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
+    // RA-914: an ORS saved with more than 10 d.p. posts its locked coordinates back as held, or trimmed to 10 d.p. by
+    // the frontend; either way they're the same coordinates, not a change.
+    [Theory]
+    [InlineData("54.35201234567891, 18.6466")]
+    [InlineData("54.3520123456, 18.6466")]
+    public async Task Over_long_held_coordinates_sent_back_as_held_or_trimmed_are_accepted(string sent)
+    {
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.Coordinates = "54.35201234567891, 18.6466";
+        await StartUpdate(902501);
+
+        var response = await Patch(902501, new { coordinates = sent, siteName = "Gdansk" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     // AC02: an ORS with no stored coordinates shows a blank read-only input, which is posted back blank.
     [Fact]
     public async Task A_blank_locked_value_matches_a_missing_one()

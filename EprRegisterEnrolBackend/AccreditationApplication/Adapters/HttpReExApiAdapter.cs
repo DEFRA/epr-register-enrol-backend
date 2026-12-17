@@ -633,15 +633,17 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
 
     // ReEx's own spec types coordinates as a plain string ("lat, long"), but the DTO keeps it
     // as JsonElement since real ReEx responses have only ever sent null so far. Accepts either
-    // that decimal shape or a DMS string (RA-580-2, see TryParseDms) — anything else (absent,
-    // null, wrong shape, malformed, out of range) falls back to null rather than persisting a
-    // value the rest of the domain wouldn't accept from a user. This fallback never throws.
+    // that decimal shape (more than 10 d.p. trimmed to 10, RA-914) or a DMS string (RA-580-2,
+    // see TryParseDms) — anything else (absent, null, wrong shape, malformed, out of range)
+    // falls back to null rather than persisting a value the rest of the domain wouldn't accept
+    // from a user. This fallback never throws.
     private static string? MapCoordinates(JsonElement? coordinates)
     {
         if (coordinates is not { ValueKind: JsonValueKind.String } element)
             return null;
 
-        var value = element.GetString();
+        // RA-914: more than 10 d.p. is trimmed to 10 rather than dropped.
+        var value = CoordinatesValidation.TrimToMaxDecimalPlaces(element.GetString());
         if (string.IsNullOrWhiteSpace(value))
             return null;
 

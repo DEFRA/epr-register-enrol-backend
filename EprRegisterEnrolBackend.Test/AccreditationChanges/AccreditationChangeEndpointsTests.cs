@@ -385,6 +385,19 @@ public sealed class AccreditationChangeEndpointsTests : IDisposable
         draft.GetProperty("isComplete").GetBoolean().Should().BeFalse();
     }
 
+    // RA-914: more than 10 d.p. is trimmed to 10 (cut, not rounded) and saved trimmed, not refused.
+    [Fact]
+    public async Task PatchSite_CoordinatesOverTenDecimalPlaces_SavesThemTrimmed()
+    {
+        await AddSite(901911);
+
+        var response = await Patch(901911, new { coordinates = "13.08271234567891, 80.27079999999999" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.FakeChangeRequests.All.Single().Sites.Single().Answers.Coordinates
+            .Should().Be("13.0827123456, 80.2707999999");
+    }
+
     [Fact]
     public async Task PatchSite_LockedField_Returns400AndChangesNothing()
     {

@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Validators;
+using FluentAssertions;
 using FluentValidation.TestHelper;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Validators;
@@ -141,6 +142,22 @@ public class AddOverseasSiteRequestValidatorTests
         result.ShouldNotHaveValidationErrorFor(r => r.Coordinates);
     }
 
+    // RA-914: more than 10 d.p. is trimmed to 10 (cut, not rounded) and never refused, even when the
+    // untrimmed value is over the 50-character maximum.
+    [Theory]
+    [InlineData("51.50339999999, -0.12749999999", "51.5033999999, -0.1274999999")]
+    [InlineData(
+        "51.123456789012345678901234567890,-0.123456789012345678901234567890",
+        "51.1234567890, -0.1234567890"
+    )]
+    public void CoordinatesOverTenDecimalPlaces_AreTrimmedAndPassValidation(string coordinates, string trimmed)
+    {
+        var request = ValidRequest() with { Coordinates = coordinates };
+        var result = _validator.TestValidate(request);
+        result.ShouldNotHaveValidationErrorFor(r => r.Coordinates);
+        request.Coordinates.Should().Be(trimmed);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
@@ -161,7 +178,6 @@ public class AddOverseasSiteRequestValidatorTests
     [InlineData("51.5034")]
     [InlineData("51.503, -0.127")]
     [InlineData("51.5, -0.1275")]
-    [InlineData("51.50339999999, -0.12749999999")] // 11 d.p. — over the new ceiling
     public void CoordinatesOutsideTheAllowedDecimalPlaceRangeOrBadFormat_FailsValidation(
         string coordinates
     )
