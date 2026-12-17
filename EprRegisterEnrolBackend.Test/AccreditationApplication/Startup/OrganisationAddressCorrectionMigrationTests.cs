@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.Test.TestSupport;
@@ -142,7 +143,8 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         string? confirmedBy = "A Reviewer",
         bool registerPersistence = true,
         bool registerOrganisations = true,
-        IAccreditationApplicationPersistence? applications = null
+        IAccreditationApplicationPersistence? applications = null,
+        bool legacyWrites = true
     )
     {
         var services = new ServiceCollection();
@@ -153,6 +155,7 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         if (registerOrganisations)
             services.AddSingleton(_organisations);
         services.AddSingleton<IMongoDbClientFactory>(_factory);
+        services.AddSingleton(Options.Create(new DomainModelConfig { LegacyWrites = legacyWrites }));
         return new OrganisationAddressCorrectionMigration(
             services.BuildServiceProvider(),
             Options.Create(
@@ -710,5 +713,125 @@ public sealed class OrganisationAddressCorrectionMigrationTests : IDisposable
         }
 
         return copy;
+    }
+
+    [Fact]
+    public async Task Aborts_when_the_domain_organisation_found_by_ReEx_id_holds_another_number()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(number: 500099);
+
+        await AssertAbortsWithoutWritingAsync("number 500099");
+    }
+
+    [Fact]
+    public async Task Aborts_when_the_old_address_is_held_in_a_postcode_only_other_address()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(address: new PostalAddress { Postcode = OldPostcode });
+
+        await AssertAbortsWithoutWritingAsync("WC2H 9JQ | ]");
+    }
+
+    [Fact]
+    public async Task Running_it_again_after_an_apply_on_a_fully_structured_organisation_changes_nothing()
+    {
+        await SeedAsync(Application());
+        await SeedOrganisationAsync(registered: FullOld());
+        await RunAsync(CreateMigration(enabled: true, apply: true));
+        var afterFirst = await SnapshotAsync();
+        _logger.Entries.Clear();
+
+        var result = await RunAsync(CreateMigration(enabled: true, apply: true));
+
+        result.Should().Be(RunResult.Applied);
+        (await SnapshotAsync()).Should().Equal(afterFirst);
+        Logged(LogLevel.Information).Should().NotContain(m => m.Contains("APPLIED"));
+        Logged(LogLevel.Error).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_organisation_with_no_formatted_address_is_not_given_one()
+    {
+        await SeedAsync(Application());
+        var organisation = await SeedOrganisationAsync(formatted: null);
+
+        var result = await RunAsync(CreateMigration(enabled: true, apply: true));
+
+        result.Should().Be(RunResult.Applied);
+        var stored = await ReadRawAsync(_rawOrganisations, organisation);
+        stored.GetValue("formattedRegisteredAddress", BsonNull.Value).IsBsonNull.Should().BeTrue();
+        stored["registeredAddress"]["postcode"].AsString.Should().Be(NewPostcode);
+    }
+
+    [Fact]
+    public async Task The_guarded_organisation_write_changes_nothing_when_the_formatted_address_differs()
+    {
+        var organisation = await SeedOrganisationAsync();
+        var before = await ReadRawAsync(_rawOrganisations, organisation);
+
+        var changed = await _organisations.CorrectRegisteredAddressAsync(
+            organisation,
+            "5 Edited Close, Leeds, LS1 1AA",
+            NewAddress,
+            new PostalAddress { Postcode = NewPostcode },
+            TestContext.Current.CancellationToken
+        );
+
+        changed.Should().BeFalse();
+        (await ReadRawAsync(_rawOrganisations, organisation)).Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task The_guarded_organisation_write_with_no_expected_address_sets_only_the_structured_one()
+    {
+        var organisation = await SeedOrganisationAsync(formatted: null);
+
+        var changed = await _organisations.CorrectRegisteredAddressAsync(
+            organisation,
+            null,
+            null,
+            new PostalAddress { Postcode = NewPostcode },
+            TestContext.Current.CancellationToken
+        );
+
+        changed.Should().BeTrue();
+        var stored = await ReadRawAsync(_rawOrganisations, organisation);
+        stored.GetValue("formattedRegisteredAddress", BsonNull.Value).IsBsonNull.Should().BeTrue();
+        stored["registeredAddress"]["postcode"].AsString.Should().Be(NewPostcode);
+    }
+
+    [Fact]
+    public async Task The_dry_run_and_the_applied_log_name_the_stored_values_and_the_fields_set()
+    {
+        await SeedAsync(Application(address: NewAddress, postcode: OldPostcode));
+
+        await RunAsync(CreateMigration(enabled: true, apply: true));
+
+        // The address was already new: the log must say only the postcode changes, not "old -> new" for the address.
+        Logged(LogLevel.Information)
+            .Should()
+            .Contain(m =>
+                m.Contains("APPLIED")
+                && m.Contains($"address \"{NewAddress}\" -> \"{NewAddress}\"")
+                && m.Contains($"postcode \"{OldPostcode}\" -> \"{NewPostcode}\"")
+            );
+    }
+
+    [Fact]
+    public async Task Legacy_writes_off_skips_the_application_writes_and_still_corrects_the_organisation()
+    {
+        var application = await SeedAsync(Application());
+        var organisation = await SeedOrganisationAsync();
+        var before = await ReadRawAsync(_raw, application);
+
+        var result = await RunAsync(CreateMigration(enabled: true, apply: true, legacyWrites: false));
+
+        result.Should().Be(RunResult.Applied);
+        (await ReadRawAsync(_raw, application)).Should().Equal(before);
+        (await ReadRawAsync(_rawOrganisations, organisation))["formattedRegisteredAddress"]
+            .AsString.Should()
+            .Be(NewAddress);
+        Logged(LogLevel.Information).Should().Contain(m => m.Contains("legacy writes are off"));
     }
 }

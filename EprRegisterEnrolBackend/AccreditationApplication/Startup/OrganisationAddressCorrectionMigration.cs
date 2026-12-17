@@ -1,5 +1,6 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using Microsoft.Extensions.Options;
@@ -58,6 +59,11 @@ public sealed class OrganisationAddressCorrectionOptions
 // A BackgroundService, so a Mongo failure here logs rather than crash-looping the host. The
 // persistence is resolved only once the migration is enabled, so a disabled migration never
 // constructs (and index-builds) it during host startup.
+//
+// Removal: RA-883 is a one-off, and RA-923 tracks deleting it. When it has done its work, delete this class, its options and
+// registration, GetByOrgIdAsync on IAccreditationApplicationPersistence (and its three
+// implementations), CorrectRegisteredAddressAsync and the case-management twin together.
+// FindByReExOrganisationIdOrNumberAsync stays until OrganisationNameCorrectionMigration is gone too.
 public class OrganisationAddressCorrectionMigration(
     IServiceProvider serviceProvider,
     IOptions<OrganisationAddressCorrectionOptions> options,
@@ -93,12 +99,15 @@ public class OrganisationAddressCorrectionMigration(
         int Year,
         ApplicationStatus Status,
         string? StoredAddress,
+        string? StoredPostcode,
         bool NeedsWrite
     );
 
     private sealed record OrganisationPlan(
         ObjectId Id,
         string? StoredFormatted,
+        string StoredRegistered,
+        string? NewFormatted,
         PostalAddress? NewRegisteredAddress,
         bool NeedsWrite
     );
@@ -150,12 +159,29 @@ public class OrganisationAddressCorrectionMigration(
             return RunResult.Aborted;
         }
 
-        foreach (var application in plan.Applications)
+        // After the cut (LegacyWrites off) the applications are projected from the domain organisation, so
+        // there is no legacy document to correct: a write here would only add a history version that holds
+        // nothing, and the organisation write below is what changes what they show.
+        var projected =
+            serviceProvider.GetService<IOptions<DomainModelConfig>>()?.Value.LegacyWrites == false;
+        if (projected && plan.Organisation is null)
+        {
+            logger.LogError(
+                "RA-883 {OrgId}: legacy writes are off, so the applications show the domain model "
+                    + "organisation's address, but there is no such organisation to correct: nothing "
+                    + "has been written",
+                OrgId
+            );
+            return RunResult.Aborted;
+        }
+
+        foreach (var application in projected ? [] : plan.Applications)
         {
             await ReportAndApplyAsync(
                 "application",
                 application.Id,
                 $" ({application.Year} application {application.ApplicationReference ?? "(null)"}, status {application.Status})",
+                $"address \"{application.StoredAddress}\" -> \"{NewAddress}\", postcode \"{application.StoredPostcode}\" -> \"{NewPostcode}\"",
                 !application.NeedsWrite,
                 mode,
                 confirmedBy,
@@ -174,12 +200,21 @@ public class OrganisationAddressCorrectionMigration(
             );
         }
 
+        if (projected && logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation(
+                "RA-883 {Mode}: legacy writes are off; {Count} application(s) show the domain model "
+                    + "organisation's address, so only the organisation is corrected",
+                mode,
+                plan.Applications.Count
+            );
+
         if (plan.Organisation is { } organisation)
         {
             await ReportAndApplyAsync(
                 "domain model organisation",
                 organisation.Id,
                 "",
+                $"formatted address \"{organisation.StoredFormatted}\" -> \"{organisation.NewFormatted ?? organisation.StoredFormatted}\", registered address {organisation.StoredRegistered} -> {Describe(organisation.NewRegisteredAddress)}",
                 !organisation.NeedsWrite,
                 mode,
                 confirmedBy,
@@ -187,7 +222,7 @@ public class OrganisationAddressCorrectionMigration(
                     organisations!.CorrectRegisteredAddressAsync(
                         organisation.Id,
                         organisation.StoredFormatted,
-                        NewAddress,
+                        organisation.NewFormatted,
                         organisation.NewRegisteredAddress,
                         cancellationToken
                     )
@@ -358,6 +393,7 @@ public class OrganisationAddressCorrectionMigration(
             application.Year,
             application.ApplicationStatus,
             application.CompanyRegisteredAddress,
+            application.CompanyRegisterAddressPostcode,
             NeedsWrite: address == Held.Old || postcode == Held.Old
         );
     }
@@ -427,6 +463,9 @@ public class OrganisationAddressCorrectionMigration(
             new OrganisationPlan(
                 organisation.Id,
                 organisation.FormattedRegisteredAddress,
+                Describe(organisation.RegisteredAddress),
+                // An organisation that never held a formatted address is not given one.
+                string.IsNullOrWhiteSpace(organisation.FormattedRegisteredAddress) ? null : NewAddress,
                 structured.NewValue,
                 NeedsWrite: formatted == Held.Old || structured.Changed
             )
@@ -547,6 +586,7 @@ public class OrganisationAddressCorrectionMigration(
         string record,
         ObjectId id,
         string details,
+        string change,
         bool alreadyCorrect,
         string mode,
         string? confirmedBy,
@@ -571,24 +611,29 @@ public class OrganisationAddressCorrectionMigration(
 
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation(
-                "RA-883 {Mode}: {OrgId} {Record} {Id}{Details}: \"{OldAddress}\" -> \"{NewAddress}\"",
+                "RA-883 {Mode}: {OrgId} {Record} {Id}{Details}: {Change}",
                 mode,
                 OrgId,
                 record,
                 id,
                 details,
-                OldAddress,
-                NewAddress
+                change
             );
 
         if (confirmedBy is null)
             return;
 
         var written = await write();
-        LogApplied(record, id, written, confirmedBy);
+        LogApplied(record, id, change, written, confirmedBy);
     }
 
-    private void LogApplied(string record, ObjectId id, bool written, string confirmedBy)
+    private void LogApplied(
+        string record,
+        ObjectId id,
+        string change,
+        bool written,
+        string confirmedBy
+    )
     {
         if (!written)
         {
@@ -605,13 +650,11 @@ public class OrganisationAddressCorrectionMigration(
 
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation(
-                "RA-883 APPLIED: {OrgId} {Record} {Id}: \"{OldAddress}\" -> \"{NewAddress}\". Spot "
-                    + "check confirmed by {ConfirmedBy}",
+                "RA-883 APPLIED: {OrgId} {Record} {Id}: {Change}. Spot check confirmed by {ConfirmedBy}",
                 OrgId,
                 record,
                 id,
-                OldAddress,
-                NewAddress,
+                change,
                 confirmedBy
             );
     }

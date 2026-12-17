@@ -6,7 +6,7 @@ migration corrects case management's own copy: see its repo's `docs`/PR for thos
 
 Run `org-address-correction-qa.js` (this folder) with `mode="seed"` on a **local or test database that does not hold the
 real organisation 500038** (the migration is hard-coded to that number), start the backend with the settings below, then
-run `mode="check"`. Reseed between scenarios. Never against prod. Not yet run against a database at the time of writing:
+run `mode="check"`. Reseed between scenarios. Never against prod: the script also refuses unless the shell is connected to a local host (localhost, 127.0.0.1, `mongodb`, `host.docker.internal`), or you name the exact non-prod database with `--eval 'var allowDatabase="<name>"'`. Not yet run against a database at the time of writing:
 `mongosh` was not available where it was written.
 
 Settings (env vars or config), all off by default:

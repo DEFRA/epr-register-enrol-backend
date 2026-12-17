@@ -1,7 +1,8 @@
 // RA-883: QA fixtures and checks for the organisation address correction
 // (OrganisationAddressCorrectionMigration, Migrations:Ra883OrganisationAddressCorrection).
 //
-// Run against LOCAL docker, dev or test only, never prod. Every mode refuses to run without confirmNotProd=true:
+// Run against LOCAL docker, dev or test only, never prod. Every mode refuses to run without confirmNotProd=true, and
+// refuses a non-local host unless the exact database is named with var allowDatabase="<name>":
 //   mongosh "<connection string>/<database>" --eval 'var mode="seed", confirmNotProd=true'    --file org-address-correction-qa.js
 //   (start the backend with Migrations__Ra883OrganisationAddressCorrection__Enabled=true for the dry run, then with
 //    __Apply=true and __SpotCheckConfirmedBy=<your name>; see org-address-correction-qa.md for each scenario)
@@ -44,6 +45,19 @@ const mode = globalThis.mode;
 if (globalThis.confirmNotProd !== true) {
     throw new Error(
         "Refusing to run: pass --eval 'var confirmNotProd=true' to confirm this is not production.",
+    );
+}
+
+// confirmNotProd is only a typed flag, so also check where the shell is connected: a local database, or one
+// the caller names exactly (--eval 'var allowDatabase="<database name>"').
+const LOCAL_URI =
+    /^mongodb:\/\/([^@/]*@)?(localhost|127\.0\.0\.1|\[::1\]|mongodb|host\.docker\.internal)(:\d+)?([/?]|$)/i;
+const targetUri = String(db.getMongo().getURI());
+const targetDatabase = db.getName();
+if (!LOCAL_URI.test(targetUri) && globalThis.allowDatabase !== targetDatabase) {
+    throw new Error(
+        `Refusing to run: connected to database "${targetDatabase}" on a host that is not local. ` +
+            `Use a local docker database, or name this exact non-prod database with --eval 'var allowDatabase="${targetDatabase}"' after checking it is not production.`,
     );
 }
 
