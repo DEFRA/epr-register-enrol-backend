@@ -14,9 +14,18 @@ internal enum ModelOnlyReason
     /// <summary>The legacy document never stored the string; the model's matches what its exporter flag gives.</summary>
     DerivedFromFlag,
 
-    /// <summary>Nothing in legacy accounts for it, so it came from somewhere else (a ReEx seed) or is a defect.</summary>
+    /// <summary>
+    /// No application accounts for it, but the shared Organisation or Registration that holds it was last written by a
+    /// ReEx seed. That says a seed touched the entity, not that this value came from it.
+    /// </summary>
+    SeededFromReEx,
+
+    /// <summary>Nothing in legacy and no ReEx seed accounts for it: a defect until shown otherwise.</summary>
     NoSource,
 }
+
+/// <summary>Whether the shared Organisation and Registration behind an application were last written by a ReEx seed.</summary>
+internal sealed record ModelOnlyOrigin(bool OrganisationFromReEx, bool RegistrationFromReEx);
 
 internal sealed record ModelOnlyFinding(string Path, ModelOnlyReason Reason);
 
@@ -44,22 +53,28 @@ internal static class ModelOnlyClassifier
     /// <param name="projected">The same application as the model projects it.</param>
     /// <param name="siblings">The organisation's other applications' legacy documents.</param>
     /// <param name="paths">The paths the model holds and the legacy document does not.</param>
+    /// <param name="origin">Where the shared entities came from; null when that is not known.</param>
     public static IReadOnlyList<ModelOnlyFinding> Classify(
         BsonDocument legacy,
         BsonDocument projected,
         IReadOnlyCollection<BsonDocument> siblings,
-        IEnumerable<string> paths
+        IEnumerable<string> paths,
+        ModelOnlyOrigin? origin = null
     ) =>
         paths
             .OrderBy(path => path, StringComparer.Ordinal)
-            .Select(path => new ModelOnlyFinding(path, ReasonFor(legacy, projected, siblings, path)))
+            .Select(path => new ModelOnlyFinding(
+                path,
+                ReasonFor(legacy, projected, siblings, path, origin)
+            ))
             .ToList();
 
     private static ModelOnlyReason ReasonFor(
         BsonDocument legacy,
         BsonDocument projected,
         IReadOnlyCollection<BsonDocument> siblings,
-        string path
+        string path,
+        ModelOnlyOrigin? origin
     )
     {
         var modelValue = ValueAt(projected, path);
@@ -69,28 +84,38 @@ internal static class ModelOnlyClassifier
         }
 
         var field = path.Split('.')[0];
-        var sameRegistration = siblings
-            .Where(s => s.GetValue("registrationId", BsonNull.Value) == legacy.GetValue("registrationId", BsonNull.Value))
-            .ToList();
+        var registrationLevel = s_registrationFields.Contains(field);
+        var sameRegistration = SameRegistration(legacy, siblings);
 
-        if (field == "wasteProcessingType")
+        var reason = field switch
         {
-            return DerivedFrom(legacy, modelValue)
-                ? ModelOnlyReason.DerivedFromFlag
-                : ModelOnlyReason.NoSource;
-        }
+            "wasteProcessingType" when DerivedFrom(legacy, modelValue) => ModelOnlyReason.DerivedFromFlag,
+            "previousRegistrationNumbers" when AllHeldByApplications(legacy, sameRegistration, modelValue) =>
+                ModelOnlyReason.PreviousNumberOfSibling,
+            "wasteProcessingType" or "previousRegistrationNumbers" => ModelOnlyReason.NoSource,
+            _ when (registrationLevel ? sameRegistration : siblings).Any(s => modelValue.Equals(ValueAt(s, path))) =>
+                ModelOnlyReason.SiblingHoldsValue,
+            _ => ModelOnlyReason.NoSource,
+        };
 
-        if (field == "previousRegistrationNumbers")
-        {
-            return AllHeldByApplications(legacy, sameRegistration, modelValue)
-                ? ModelOnlyReason.PreviousNumberOfSibling
-                : ModelOnlyReason.NoSource;
-        }
+        // Only what no application accounts for is looked at again, and only the entity that holds this field counts.
+        var seeded = registrationLevel ? origin?.RegistrationFromReEx : origin?.OrganisationFromReEx;
+        return reason == ModelOnlyReason.NoSource && seeded == true
+            ? ModelOnlyReason.SeededFromReEx
+            : reason;
+    }
 
-        var candidates = s_registrationFields.Contains(field) ? sameRegistration : siblings;
-        return candidates.Any(s => modelValue.Equals(ValueAt(s, path)))
-            ? ModelOnlyReason.SiblingHoldsValue
-            : ModelOnlyReason.NoSource;
+    // An application with no registrationId is a group of one (the migrator's rule), so no sibling is in its
+    // registration, and two missing ids are not "the same" one.
+    private static List<BsonDocument> SameRegistration(
+        BsonDocument legacy,
+        IReadOnlyCollection<BsonDocument> siblings
+    )
+    {
+        var own = legacy.GetValue("registrationId", BsonNull.Value);
+        return own.IsBsonNull
+            ? []
+            : siblings.Where(s => own.Equals(s.GetValue("registrationId", BsonNull.Value))).ToList();
     }
 
     // RA-769's own rule: a blank string is answered from the exporter flag.

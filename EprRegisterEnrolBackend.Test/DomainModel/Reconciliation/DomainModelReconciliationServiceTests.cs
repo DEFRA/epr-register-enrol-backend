@@ -80,14 +80,14 @@ public class DomainModelReconciliationServiceTests
 
         var messages = _logger.Entries.Select(e => e.Message).ToList();
         messages.Should().Contain(m => m.Contains("modelOnlyExplained=1 modelOnlyUnexplained=1"));
-        messages
+        // One line for every field and reason (a burst of one line per pair breaks the logging README's rule).
+        var reasons = messages.Should().ContainSingle(m => m.Contains("model-only reasons:")).Subject;
+        reasons.Should().Contain("permitNumbers=NoSource:1").And.Contain("permitNumbers=SiblingHoldsValue:1");
+        var applications = messages.Should().ContainSingle(m => m.Contains("model-only applications ")).Subject;
+        applications
             .Should()
-            .Contain(m => m.Contains("model-only reason: field permitNumbers, reason NoSource, explained False, applications 1"));
-        messages
-            .Should()
-            .Contain(m => m.Contains("model-only reason: field permitNumbers, reason SiblingHoldsValue, explained True, applications 1"));
-        messages.Should().Contain($"DomainModelReconciliation model-only application {unexplained}: permitNumbers=NoSource");
-        messages.Should().Contain($"DomainModelReconciliation model-only application {explained}: permitNumbers=SiblingHoldsValue");
+            .Contain($"{unexplained}: permitNumbers=NoSource")
+            .And.Contain($"{explained}: permitNumbers=SiblingHoldsValue");
     }
 
     [Fact]
@@ -111,8 +111,37 @@ public class DomainModelReconciliationServiceTests
 
         service.Log(report);
 
-        _logger.Entries.Count(e => e.Message.Contains("model-only application ")).Should().Be(200);
+        var lines = _logger.Entries.Where(e => e.Message.Contains("model-only applications ") && !e.Message.Contains("not listed")).ToList();
+        // Packed: far fewer lines than applications, each well under the 16 KB split, and 200 applications in all.
+        lines.Count.Should().BeInRange(1, 10);
+        lines.Should().OnlyContain(e => e.Message.Length < 10_000);
+        lines.Sum(e => e.Message.Split("; ").Length).Should().Be(200);
         _logger.Entries.Should().Contain(e => e.Message.EndsWith("model-only applications not listed: 3"));
+    }
+
+    [Fact]
+    public void Log_ManyModelOnlyFields_PacksUnderTheSplitSizeAndCapsTheLines()
+    {
+        using var service = Service("test");
+        var fields = Enumerable.Range(0, 40).Select(i => new ModelOnlyPathReason($"someVeryLongFieldName{i}", "PreviousNumberOfSibling")).ToList();
+        var applications = Enumerable.Range(0, 150).Select(_ => new ModelOnlyApplication(ObjectId.GenerateNewId(), fields)).ToList();
+        var report = new ReconciliationReport(
+            150, 0, 150, 0, 0, 0,
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            []
+        )
+        {
+            ModelOnlyApplications = applications,
+        };
+
+        service.Log(report);
+
+        var lines = _logger.Entries.Where(e => e.Message.Contains("model-only applications ")).ToList();
+        lines.Count.Should().BeGreaterThan(1).And.BeLessThanOrEqualTo(21);
+        lines.Should().OnlyContain(e => e.Message.Length < 10_000);
+        _logger.Entries.Should().Contain(e => e.Message.Contains("model-only applications not listed:"));
     }
 
     private async Task WaitForLogsAsync(int count)

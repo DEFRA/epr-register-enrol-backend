@@ -152,7 +152,11 @@ public sealed class ApplicationReconciler(
                     legacyDocument,
                     projectedDocument,
                     await SiblingsAsync(id, legacy.OrganisationId, differences.ModelOnly, session, cancellationToken),
-                    differences.ModelOnly
+                    differences.ModelOnly,
+                    new ModelOnlyOrigin(
+                        sources.Organisation?.Source.System == SourceSystem.ReEx,
+                        sources.Registration?.Source.System == SourceSystem.ReEx
+                    )
                 )
                 : [];
         return new Comparison(differences, kinds, modelOnly);

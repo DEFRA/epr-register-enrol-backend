@@ -34,6 +34,116 @@ public sealed class ModelOnlyClassifierTests
         params BsonDocument[] siblings
     ) => ModelOnlyClassifier.Classify(legacy, projected, siblings, [path]).Single().Reason;
 
+    private static ModelOnlyReason ClassifyFrom(
+        ModelOnlyOrigin origin,
+        BsonDocument legacy,
+        BsonDocument projected,
+        string path,
+        params BsonDocument[] siblings
+    ) => ModelOnlyClassifier.Classify(legacy, projected, siblings, [path], origin).Single().Reason;
+
+    // Chris, PR 373: an application with no registrationId is a group of one (the migrator's rule), so a sibling
+    // that also has none is not in its registration.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARegistrationValueWhenTheApplicationHasNoRegistrationId_IsNotExplainedByAnotherWithNone(
+        bool explicitNull
+    )
+    {
+        var legacy = new BsonDocument { ["organisationId"] = Org };
+        var sibling = new BsonDocument { ["organisationId"] = Org, ["nation"] = "England" };
+        if (explicitNull)
+        {
+            legacy["registrationId"] = BsonNull.Value;
+            sibling["registrationId"] = BsonNull.Value;
+        }
+
+        var projected = new BsonDocument { ["organisationId"] = Org, ["nation"] = "England" };
+
+        Classify(legacy, projected, "nation", sibling).Should().Be(ModelOnlyReason.NoSource);
+    }
+
+    [Fact]
+    public void AnOrganisationValueStillHasItsSiblingsWhenTheApplicationHasNoRegistrationId()
+    {
+        var legacy = new BsonDocument { ["organisationId"] = Org };
+        var projected = new BsonDocument { ["companiesHouseNumber"] = "123" };
+        var sibling = Application("reg-2", ("companiesHouseNumber", "123"));
+
+        Classify(legacy, projected, "companiesHouseNumber", sibling)
+            .Should()
+            .Be(ModelOnlyReason.SiblingHoldsValue);
+    }
+
+    // Chris, PR 373: a value the entity took from a ReEx seed is told apart from one nothing accounts for.
+    [Fact]
+    public void AnOrganisationValueFromAReExSeededOrganisation_IsSeededFromReEx()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, ("companiesHouseNumber", "123"));
+
+        ClassifyFrom(new ModelOnlyOrigin(true, false), legacy, projected, "companiesHouseNumber")
+            .Should()
+            .Be(ModelOnlyReason.SeededFromReEx);
+    }
+
+    [Fact]
+    public void ARegistrationValueFromAReExSeededRegistration_IsSeededFromReEx()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, ("nation", "England"));
+
+        ClassifyFrom(new ModelOnlyOrigin(false, true), legacy, projected, "nation")
+            .Should()
+            .Be(ModelOnlyReason.SeededFromReEx);
+    }
+
+    [Fact]
+    public void ARegistrationValueWhenOnlyTheOrganisationWasSeededFromReEx_IsNotExplained()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, ("nation", "England"));
+
+        ClassifyFrom(new ModelOnlyOrigin(true, false), legacy, projected, "nation")
+            .Should()
+            .Be(ModelOnlyReason.NoSource);
+    }
+
+    [Fact]
+    public void AnOrganisationValueWhenOnlyTheRegistrationWasSeededFromReEx_IsNotExplained()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, ("companiesHouseNumber", "123"));
+
+        ClassifyFrom(new ModelOnlyOrigin(false, true), legacy, projected, "companiesHouseNumber")
+            .Should()
+            .Be(ModelOnlyReason.NoSource);
+    }
+
+    [Fact]
+    public void ASiblingHoldingTheValue_WinsOverAReExSeed()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, ("companiesHouseNumber", "123"));
+        var sibling = Application("reg-2", ("companiesHouseNumber", "123"));
+
+        ClassifyFrom(new ModelOnlyOrigin(true, true), legacy, projected, "companiesHouseNumber", sibling)
+            .Should()
+            .Be(ModelOnlyReason.SiblingHoldsValue);
+    }
+
+    [Fact]
+    public void APathInsideAList_IsNotExplainedEvenFromAReExSeed()
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration);
+
+        ClassifyFrom(new ModelOnlyOrigin(true, true), legacy, projected, "overseasSites.sites[].siteName")
+            .Should()
+            .Be(ModelOnlyReason.NoSource);
+    }
+
     [Fact]
     public void AnOrganisationValueASiblingHolds_IsExplained()
     {
@@ -168,6 +278,7 @@ public sealed class ModelOnlyClassifierTests
     [InlineData("SiblingHoldsValue", true)]
     [InlineData("PreviousNumberOfSibling", true)]
     [InlineData("DerivedFromFlag", true)]
+    [InlineData("SeededFromReEx", true)]
     [InlineData("NoSource", false)]
     public void OnlyNoSourceIsUnexplained(string reason, bool explained) =>
         ModelOnlyClassifier.IsExplained(Enum.Parse<ModelOnlyReason>(reason)).Should().Be(explained);
