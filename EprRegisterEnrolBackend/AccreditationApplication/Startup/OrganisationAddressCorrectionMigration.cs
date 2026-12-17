@@ -178,10 +178,12 @@ public class OrganisationAddressCorrectionMigration(
         foreach (var application in projected ? [] : plan.Applications)
         {
             await ReportAndApplyAsync(
-                "application",
-                application.Id,
-                $" ({application.Year} application {application.ApplicationReference ?? "(null)"}, status {application.Status})",
-                $"address \"{application.StoredAddress}\" -> \"{NewAddress}\", postcode \"{application.StoredPostcode}\" -> \"{NewPostcode}\"",
+                new Report(
+                    "application",
+                    application.Id,
+                    $" ({application.Year} application {application.ApplicationReference ?? "(null)"}, status {application.Status})",
+                    $"address \"{application.StoredAddress}\" -> \"{NewAddress}\", postcode \"{application.StoredPostcode}\" -> \"{NewPostcode}\""
+                ),
                 !application.NeedsWrite,
                 mode,
                 confirmedBy,
@@ -211,10 +213,12 @@ public class OrganisationAddressCorrectionMigration(
         if (plan.Organisation is { } organisation)
         {
             await ReportAndApplyAsync(
-                "domain model organisation",
-                organisation.Id,
-                "",
-                $"formatted address \"{organisation.StoredFormatted}\" -> \"{organisation.NewFormatted ?? organisation.StoredFormatted}\", registered address {organisation.StoredRegistered} -> {Describe(organisation.NewRegisteredAddress)}",
+                new Report(
+                    "domain model organisation",
+                    organisation.Id,
+                    "",
+                    $"formatted address \"{organisation.StoredFormatted}\" -> \"{organisation.NewFormatted ?? organisation.StoredFormatted}\", registered address {organisation.StoredRegistered} -> {Describe(organisation.NewRegisteredAddress)}"
+                ),
                 !organisation.NeedsWrite,
                 mode,
                 confirmedBy,
@@ -582,11 +586,10 @@ public class OrganisationAddressCorrectionMigration(
 
     // Logs one planned correction (or skip) and, when confirmedBy is set (an authorised apply run),
     // runs the guarded write.
+    private sealed record Report(string Record, ObjectId Id, string Details, string Change);
+
     private async Task ReportAndApplyAsync(
-        string record,
-        ObjectId id,
-        string details,
-        string change,
+        Report report,
         bool alreadyCorrect,
         string mode,
         string? confirmedBy,
@@ -601,9 +604,9 @@ public class OrganisationAddressCorrectionMigration(
                         + "(or holds no address); skipped",
                     mode,
                     OrgId,
-                    record,
-                    id,
-                    details,
+                    report.Record,
+                    report.Id,
+                    report.Details,
                     NewAddress
                 );
             return;
@@ -614,17 +617,17 @@ public class OrganisationAddressCorrectionMigration(
                 "RA-883 {Mode}: {OrgId} {Record} {Id}{Details}: {Change}",
                 mode,
                 OrgId,
-                record,
-                id,
-                details,
-                change
+                report.Record,
+                report.Id,
+                report.Details,
+                report.Change
             );
 
         if (confirmedBy is null)
             return;
 
         var written = await write();
-        LogApplied(record, id, change, written, confirmedBy);
+        LogApplied(report.Record, report.Id, report.Change, written, confirmedBy);
     }
 
     private void LogApplied(
