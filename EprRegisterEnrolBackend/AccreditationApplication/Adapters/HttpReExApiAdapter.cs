@@ -485,7 +485,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         );
     }
 
-    public async Task<ReExResult<HeldRegistration>> GetRegistrationByNumberAsync(
+    public async Task<ReExResult<ReExRegistration>> GetRegistrationByNumberAsync(
         string organisationId,
         string registrationNumber,
         CancellationToken cancellationToken = default
@@ -499,28 +499,34 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 organisationId,
                 orgResult.Error?.Message
             );
-            return ReExResult<HeldRegistration>.Fail(orgResult.Error!, orgResult.StatusCode);
+            return ReExResult<ReExRegistration>.Fail(orgResult.Error!, orgResult.StatusCode);
         }
 
         var org = orgResult.Value!;
-        var registration = (org.Registrations ?? []).FirstOrDefault(r =>
-            r.RegistrationNumber == registrationNumber && r.Id is not null
-        );
+        var numbered = (org.Registrations ?? []).Where(r => r.RegistrationNumber == registrationNumber).ToList();
+        var registration = numbered.FirstOrDefault(r => r.Id is not null);
         if (registration is null)
         {
-            logger.LogWarning(
-                "ReEx organisation {OrganisationId} holds no registration numbered {RegistrationNumber}",
-                organisationId,
-                registrationNumber
-            );
-            return ReExResult<HeldRegistration>.Fail(
+            if (numbered.Count == 0)
+                logger.LogWarning(
+                    "ReEx organisation {OrganisationId} holds no registration numbered {RegistrationNumber}",
+                    organisationId,
+                    registrationNumber
+                );
+            else
+                logger.LogWarning(
+                    "ReEx registration numbered {RegistrationNumber} in organisation {OrganisationId} has no id",
+                    registrationNumber,
+                    organisationId
+                );
+            return ReExResult<ReExRegistration>.Fail(
                 new ReExError(ReExErrorKind.NotFound, $"Registration {registrationNumber} not found"),
                 404
             );
         }
 
-        return ReExResult<HeldRegistration>.Success(
-            new HeldRegistration(
+        return ReExResult<ReExRegistration>.Success(
+            new ReExRegistration(
                 new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId, registration.Status),
                 registration.Id!,
                 registrationNumber,
@@ -535,7 +541,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         );
     }
 
-    // A material that isn't one of ours is left for the caller to refuse, as only it knows whether it needs one.
+    // RA-925: a material that isn't one of ours is left for the caller to refuse, as only it knows if it needs one.
     private MaterialType? MapMaterial(RegistrationBaseDto registration)
     {
         if (

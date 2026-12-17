@@ -464,14 +464,14 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    // A registration with no accreditation was never imported, so the domain model has no record of it: everything
-    // comes from ReEx.
+    // RA-925: a registration with no accreditation was never imported, so the domain model has no record of it:
+    // everything comes from ReEx.
     [Fact]
     public async Task ByNumber_RegistrationOnlyInReEx_ReturnsReExsRegistration()
     {
         using var baseFactory = Factory(expandEnabled: true);
         using var factory = baseFactory.WithReExRegistration(
-            new HeldRegistration(
+            new ReExRegistration(
                 new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"),
                 "reex-registration-1",
                 RegistrationNumber,
@@ -498,13 +498,13 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         body.GetProperty("reExOrganisationId").GetString().Should().Be("6b0043733a116db324a3dbaf");
     }
 
-    // The page can't be built without the material, and ReEx's is bad data from the master.
+    // RA-925: the page can't be built without the material, and ReEx's is bad data from the master.
     [Fact]
     public async Task ByNumber_ReExGivesNoMaterial_ReturnsInternalServerError()
     {
         using var baseFactory = Factory(expandEnabled: true);
         using var factory = baseFactory.WithReExRegistration(
-            new HeldRegistration(
+            new ReExRegistration(
                 new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"),
                 "reex-registration-1",
                 RegistrationNumber,
@@ -521,7 +521,7 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
     }
 
-    // The stub ReEx registry has no numbers of its own, so finds a number in the domain model.
+    // RA-925: the stub ReEx registry has no numbers of its own, so finds a number in the domain model.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

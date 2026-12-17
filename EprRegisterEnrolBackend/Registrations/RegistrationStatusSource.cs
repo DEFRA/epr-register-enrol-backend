@@ -27,33 +27,15 @@ public static class RegistrationStatusSource
         ReExResult<RegistrationHolder> holder,
         string organisationId,
         ILogger logger
-    ) => Resolve(current.ReExRegistrationId, holder, organisationId, logger);
-
-    /// <summary>
-    /// As the other overload, for a registration known only by its ReEx registration id: one the domain model has no
-    /// record of.
-    /// </summary>
-    public static ReExResult<RegistrationStatus> Resolve(
-        string? reExRegistrationId,
-        ReExResult<RegistrationHolder> holder,
-        string organisationId,
-        ILogger logger
     )
     {
         if (holder.IsSuccess)
-        {
-            return ReExRegistrationStatusMapper.Map(
-                holder.Value!.RegistrationStatus,
-                holder.Value.ReExOrganisationId,
-                reExRegistrationId,
-                logger
-            );
-        }
+            return Resolve(holder.Value!, current.ReExRegistrationId, logger);
 
         logger.LogError(
             "ReEx could not give the status of registration {RegistrationId} under organisation {OrganisationId} "
                 + "({ErrorKind})",
-            reExRegistrationId,
+            current.ReExRegistrationId,
             organisationId,
             holder.Error?.Kind
         );
@@ -62,4 +44,21 @@ public static class RegistrationStatusSource
             StatusCodes.Status503ServiceUnavailable
         );
     }
+
+    /// <summary>
+    /// RA-925: the status ReEx gives in <paramref name="holder"/>, from a lookup that has already succeeded, for the
+    /// registration with ReEx id <paramref name="reExRegistrationId"/>, which the domain model may have no record of.
+    /// Fails as the other overload does when ReEx's status is missing or isn't one of ReEx's (500).
+    /// </summary>
+    public static ReExResult<RegistrationStatus> Resolve(
+        RegistrationHolder holder,
+        string? reExRegistrationId,
+        ILogger logger
+    ) =>
+        ReExRegistrationStatusMapper.Map(
+            holder.RegistrationStatus,
+            holder.ReExOrganisationId,
+            reExRegistrationId,
+            logger
+        );
 }

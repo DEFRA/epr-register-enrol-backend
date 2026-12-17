@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Adapters;
 
-// The manage pages find a registration by its number in ReEx, as one with no accreditation was never imported.
+// RA-925: the manage pages find a registration by its number in ReEx, as one with no accreditation was never
+// imported.
 public partial class HttpReExApiAdapterTests
 {
     private static readonly RegistrationHolder TestRecyclingSolutions = new(
@@ -44,7 +45,7 @@ public partial class HttpReExApiAdapterTests
 
         result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
         result.Value.Should().Be(
-            new HeldRegistration(
+            new ReExRegistration(
                 TestRecyclingSolutions,
                 "reg-reprocessor-1",
                 "R25ER5000000912AL",
@@ -142,6 +143,31 @@ public partial class HttpReExApiAdapterTests
                 e.LogLevel == LogLevel.Warning
                 && e.Message.Contains("R25ER9999999999AL")
                 && e.Message.Contains("509193")
+            );
+    }
+
+    // RA-925: ReEx holds the number, but with no id the registration can't be answered for: not found, and logged
+    // as that, not as a number ReEx doesn't hold.
+    [Fact]
+    public async Task GetRegistrationByNumberAsync_RegistrationHasNoId_ReturnsNotFoundAndWarnsItHasNoId()
+    {
+        var logger = new CapturingLogger<HttpReExApiAdapter>();
+        var sut = BuildSut(OrganisationJsonWithReprocessor(registration => registration.Remove("id")), logger: logger);
+
+        var result = await sut.GetRegistrationByNumberAsync(
+            "509193",
+            "R25ER5000000912AL",
+            TestContext.Current.CancellationToken
+        );
+
+        result.IsNotFound.Should().BeTrue();
+        logger
+            .Entries.Should()
+            .ContainSingle(e =>
+                e.LogLevel == LogLevel.Warning
+                && e.Message.Contains("R25ER5000000912AL")
+                && e.Message.Contains("509193")
+                && e.Message.Contains("has no id")
             );
     }
 

@@ -132,8 +132,8 @@ public class RegistrationBaseDto
     public string? Status { get; init; }
 
     /// <summary>
-    /// The material the registration is for, lowercase as ReEx sends it (e.g. "plastic"); glass's recycling process
-    /// is <see cref="GlassRecyclingProcess"/>.
+    /// RA-925: the material the registration is for, lowercase as ReEx sends it (e.g. "plastic"); glass's recycling
+    /// process is <see cref="GlassRecyclingProcess"/>.
     /// </summary>
     public string? Material { get; init; }
 

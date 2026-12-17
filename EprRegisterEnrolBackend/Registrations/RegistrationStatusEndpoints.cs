@@ -3,8 +3,6 @@ using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.DomainModel.Entities;
-using EprRegisterEnrolBackend.ReEx;
-using EprRegisterEnrolBackend.Utils;
 using Microsoft.AspNetCore.Authorization;
 
 namespace EprRegisterEnrolBackend.Registrations;
@@ -27,10 +25,10 @@ public sealed record RegistrationStatusResponse(
 );
 
 /// <summary>
-/// RA-425: the registration status read by the frontend's material dashboard pages, from the domain model's
-/// current registration version. RA-885: the status itself is ReEx's, through
-/// <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application endpoints, which RA-644 is
-/// rewriting.
+/// RA-425: the registration status read by the frontend's material dashboard pages. The by-id route starts from the
+/// domain model's current registration version; RA-925: the by-number route reads ReEx only. RA-885: the status
+/// itself is ReEx's, through <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application
+/// endpoints, which RA-644 is rewriting.
 /// </summary>
 public static class RegistrationStatusEndpoints
 {
@@ -69,7 +67,7 @@ public static class RegistrationStatusEndpoints
         return await StatusAsync(current, organisationId, reEx, Logger(loggerFactory), cancellationToken);
     }
 
-    // RA-739: the frontend's manage page URLs carry the registration number, not the ReEx registration id. The
+    // RA-739: the frontend's manage page URLs carry the registration number, not the ReEx registration id. RA-925: the
     // registration is found by it in ReEx, under the URL's organisation, and everything returned is ReEx's: a
     // registration with no accreditation was never imported, so the domain model may have no record of it.
     //
@@ -131,12 +129,7 @@ public static class RegistrationStatusEndpoints
             return Results.NotFound();
         }
 
-        var status = RegistrationStatusSource.Resolve(
-            registration.RegistrationId,
-            ReExResult<RegistrationHolder>.Success(organisation, StatusCodes.Status200OK),
-            organisationId,
-            logger
-        );
+        var status = RegistrationStatusSource.Resolve(organisation, registration.RegistrationId, logger);
         if (!status.IsSuccess)
             return Results.StatusCode(status.StatusCode!.Value);
 
@@ -207,18 +200,8 @@ public static class RegistrationStatusEndpoints
             organisationName,
             current.Material,
             current.GlassRecyclingProcess,
-            current.WasteProcessingType == WasteProcessingKind.Exporter,
-            SiteAddress(current.Site?.Address),
+            RegistrationPageFields.IsExporter(current),
+            RegistrationPageFields.SiteAddress(current),
             reExOrganisationId
         );
-
-    // As an accreditation application's site address is (Line1, town, postcode). An address with nothing in it
-    // is no address, so null rather than "".
-    private static string? SiteAddress(PostalAddress? address)
-    {
-        var joined = address is null
-            ? ""
-            : AddressFormatting.Join(address.Line1, address.TownOrCity, address.Postcode);
-        return joined.Length == 0 ? null : joined;
-    }
 }
