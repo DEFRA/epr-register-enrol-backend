@@ -131,6 +131,12 @@ public class RegistrationBaseDto
     /// </summary>
     public string? Status { get; init; }
 
+    /// <summary>
+    /// The material the registration is for, lowercase as ReEx sends it (e.g. "plastic"); glass's recycling process
+    /// is <see cref="GlassRecyclingProcess"/>.
+    /// </summary>
+    public string? Material { get; init; }
+
     public NoticeAddressDto? NoticeAddress { get; init; }
     public List<WasteManagementPermitDto> WasteManagementPermits { get; init; } = [];
 

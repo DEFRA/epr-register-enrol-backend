@@ -51,6 +51,19 @@ public interface IReExApiAdapter
     );
 
     /// <summary>
+    /// The registration ReEx's organisation <paramref name="organisationId"/> holds under
+    /// <paramref name="registrationNumber"/>, with the organisation holding it and what a registration-only
+    /// operator's manage pages show of it, all from ReEx. The manage pages' URLs carry the number, and a registration
+    /// with no accreditation was never imported, so ReEx is the only place it is certain to be. Fails NotFound when
+    /// the organisation is unknown or holds no registration with the number.
+    /// </summary>
+    Task<ReExResult<HeldRegistration>> GetRegistrationByNumberAsync(
+        string organisationId,
+        string registrationNumber,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// RA-526: the Nation a single registration belongs to, derived from that
     /// registration's own <c>submittedToRegulator</c> via
     /// <see cref="EprRegisterEnrolBackend.AccreditationApplication.Models.RegulatorNationMapper"/>
@@ -98,6 +111,20 @@ public sealed record RegistrationHolder(
     string? ReExOrganisationId,
     int? OrganisationNumber,
     string? RegistrationStatus
+);
+
+/// <summary>
+/// A registration as ReEx holds it, found by its number. <c>Material</c> is null when ReEx's is missing or isn't one
+/// of ours; <c>SiteAddress</c> is a reprocessor's site, null for an exporter or when ReEx records none.
+/// </summary>
+public sealed record HeldRegistration(
+    RegistrationHolder Holder,
+    string RegistrationId,
+    string RegistrationNumber,
+    MaterialType? Material,
+    GlassRecyclingProcess? GlassRecyclingProcess,
+    bool IsExporter,
+    string? SiteAddress
 );
 
 public class ReExAccreditationDto

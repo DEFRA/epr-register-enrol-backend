@@ -177,25 +177,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             ? FormatAddress(reprocessor.Site?.Address)
             : null;
 
-        // ReEx returns glassRecyclingProcess as an array of 0 or 1 elements; take the first
-        // element defensively if ReEx ever returns more than one.
-        GlassRecyclingProcess? glassRecyclingProcess = null;
-        if (registration.GlassRecyclingProcess.Count > 0)
-        {
-            var rawGlassRecyclingProcess = registration.GlassRecyclingProcess[0];
-            if (
-                !GlassRecyclingProcessMap.TryGetValue(
-                    rawGlassRecyclingProcess,
-                    out var mappedGlassRecyclingProcess
-                )
-            )
-                logger.LogWarning(
-                    "Unrecognised GlassRecyclingProcess value: {Value}",
-                    rawGlassRecyclingProcess
-                );
-            else
-                glassRecyclingProcess = mappedGlassRecyclingProcess;
-        }
+        var glassRecyclingProcess = MapGlassRecyclingProcess(registration);
 
         var companyRegisteredAddress = FormatAddress(companyAddressSource);
 
@@ -502,6 +484,89 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             200
         );
     }
+
+    public async Task<ReExResult<HeldRegistration>> GetRegistrationByNumberAsync(
+        string organisationId,
+        string registrationNumber,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var orgResult = await reExClient.GetOrganisationsAsync(organisationId, cancellationToken);
+        if (!orgResult.IsSuccess)
+        {
+            logger.LogWarning(
+                "ReEx GetOrganisations failed for organisationId={OrganisationId}: {Error}",
+                organisationId,
+                orgResult.Error?.Message
+            );
+            return ReExResult<HeldRegistration>.Fail(orgResult.Error!, orgResult.StatusCode);
+        }
+
+        var org = orgResult.Value!;
+        var registration = (org.Registrations ?? []).FirstOrDefault(r =>
+            r.RegistrationNumber == registrationNumber && r.Id is not null
+        );
+        if (registration is null)
+        {
+            logger.LogWarning(
+                "ReEx organisation {OrganisationId} holds no registration numbered {RegistrationNumber}",
+                organisationId,
+                registrationNumber
+            );
+            return ReExResult<HeldRegistration>.Fail(
+                new ReExError(ReExErrorKind.NotFound, $"Registration {registrationNumber} not found"),
+                404
+            );
+        }
+
+        return ReExResult<HeldRegistration>.Success(
+            new HeldRegistration(
+                new RegistrationHolder(org.CompanyDetails?.Name, org.Id, org.OrgId, registration.Status),
+                registration.Id!,
+                registrationNumber,
+                MapMaterial(registration),
+                MapGlassRecyclingProcess(registration),
+                registration is ExporterRegistrationDto,
+                registration is ReprocessorRegistrationDto reprocessor
+                    ? NullIfEmpty(FormatAddress(reprocessor.Site?.Address))
+                    : null
+            ),
+            200
+        );
+    }
+
+    // A material that isn't one of ours is left for the caller to refuse, as only it knows whether it needs one.
+    private MaterialType? MapMaterial(RegistrationBaseDto registration)
+    {
+        if (
+            registration.Material is { } raw
+            && Enum.TryParse<MaterialType>(raw, ignoreCase: true, out var material)
+            && Enum.IsDefined(material)
+        )
+            return material;
+
+        logger.LogWarning(
+            "ReEx registration {RegistrationId} has a missing or unrecognised material: {Material}",
+            registration.Id,
+            ReExRegistrationStatusMapper.ForLog(registration.Material)
+        );
+        return null;
+    }
+
+    // ReEx returns glassRecyclingProcess as an array of 0 or 1 elements; take the first
+    // element defensively if ReEx ever returns more than one.
+    private GlassRecyclingProcess? MapGlassRecyclingProcess(RegistrationBaseDto registration)
+    {
+        if (registration.GlassRecyclingProcess is not [var rawGlassRecyclingProcess, ..])
+            return null;
+        if (GlassRecyclingProcessMap.TryGetValue(rawGlassRecyclingProcess, out var mapped))
+            return mapped;
+
+        logger.LogWarning("Unrecognised GlassRecyclingProcess value: {Value}", rawGlassRecyclingProcess);
+        return null;
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     public async Task<ReExResult<Nation>> GetNationAsync(
         string organisationId,

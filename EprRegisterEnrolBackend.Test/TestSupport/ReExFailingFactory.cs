@@ -24,13 +24,16 @@ internal static class ReExFailingFactory
         var reEx = Substitute.For<IReExApiAdapter>();
         reEx.GetRegistrationHolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ReExResult<RegistrationHolder>.Fail(new ReExError(kind), statusCode));
+        reEx.GetRegistrationByNumberAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ReExResult<HeldRegistration>.Fail(new ReExError(kind), statusCode));
         return factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton(reEx))
         );
     }
 
     /// <summary>
-    /// The host with ReEx saying <paramref name="holder"/> holds any registration it is asked about.
+    /// The host with ReEx saying <paramref name="holder"/> holds any registration it is asked about: by number, a
+    /// plastic reprocessor's, with no site address.
     /// </summary>
     public static WebApplicationFactory<Program> WithReExHolder(
         this WebApplicationFactory<Program> factory,
@@ -40,6 +43,37 @@ internal static class ReExFailingFactory
         var reEx = Substitute.For<IReExApiAdapter>();
         reEx.GetRegistrationHolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ReExResult<RegistrationHolder>.Success(holder, 200));
+        reEx.GetRegistrationByNumberAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+                ReExResult<HeldRegistration>.Success(
+                    new HeldRegistration(
+                        holder,
+                        "reex-registration-id",
+                        call.ArgAt<string>(1),
+                        MaterialType.Plastic,
+                        GlassRecyclingProcess: null,
+                        IsExporter: false,
+                        SiteAddress: null
+                    ),
+                    200
+                )
+            );
+        return factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton(reEx))
+        );
+    }
+
+    /// <summary>
+    /// The host with ReEx answering every lookup by number with <paramref name="registration"/>, and no other.
+    /// </summary>
+    public static WebApplicationFactory<Program> WithReExRegistration(
+        this WebApplicationFactory<Program> factory,
+        HeldRegistration registration
+    )
+    {
+        var reEx = Substitute.For<IReExApiAdapter>();
+        reEx.GetRegistrationByNumberAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ReExResult<HeldRegistration>.Success(registration, 200));
         return factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton(reEx))
         );
@@ -85,6 +119,21 @@ internal static class ReExFailingFactory
                     holder.StatusCode ?? 200
                 )
                 : holder;
+        }
+
+        public async Task<ReExResult<HeldRegistration>> GetRegistrationByNumberAsync(
+            string organisationId,
+            string registrationNumber,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var found = await inner.GetRegistrationByNumberAsync(organisationId, registrationNumber, cancellationToken);
+            return found.IsSuccess
+                ? ReExResult<HeldRegistration>.Success(
+                    found.Value! with { Holder = found.Value.Holder with { RegistrationStatus = rawStatus } },
+                    found.StatusCode ?? 200
+                )
+                : found;
         }
 
         public async Task<ReExResult<string?>> GetRawRegistrationStatusAsync(

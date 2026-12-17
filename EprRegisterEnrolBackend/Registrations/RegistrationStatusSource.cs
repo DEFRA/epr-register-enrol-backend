@@ -27,6 +27,17 @@ public static class RegistrationStatusSource
         ReExResult<RegistrationHolder> holder,
         string organisationId,
         ILogger logger
+    ) => Resolve(current.ReExRegistrationId, holder, organisationId, logger);
+
+    /// <summary>
+    /// As the other overload, for a registration known only by its ReEx registration id: one the domain model has no
+    /// record of.
+    /// </summary>
+    public static ReExResult<RegistrationStatus> Resolve(
+        string? reExRegistrationId,
+        ReExResult<RegistrationHolder> holder,
+        string organisationId,
+        ILogger logger
     )
     {
         if (holder.IsSuccess)
@@ -34,7 +45,7 @@ public static class RegistrationStatusSource
             return ReExRegistrationStatusMapper.Map(
                 holder.Value!.RegistrationStatus,
                 holder.Value.ReExOrganisationId,
-                current.ReExRegistrationId,
+                reExRegistrationId,
                 logger
             );
         }
@@ -42,7 +53,7 @@ public static class RegistrationStatusSource
         logger.LogError(
             "ReEx could not give the status of registration {RegistrationId} under organisation {OrganisationId} "
                 + "({ErrorKind})",
-            current.ReExRegistrationId,
+            reExRegistrationId,
             organisationId,
             holder.Error?.Kind
         );
