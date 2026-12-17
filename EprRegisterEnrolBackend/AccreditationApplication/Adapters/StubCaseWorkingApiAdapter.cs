@@ -187,7 +187,7 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
             );
         }
 
-        return Task.FromResult(new ResumeFromQueryResult(true));
+        return Task.FromResult(ResumeFromQueryResult.Resumed);
     }
 
     public Task<ResumeFromQueryResult> ResumeChangeRequestItemFromQueryAsync(
@@ -210,7 +210,7 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
             );
         }
 
-        return Task.FromResult(new ResumeFromQueryResult(true));
+        return Task.FromResult(ResumeFromQueryResult.Resumed);
     }
 
     public Task<WithdrawResult> WithdrawApplicationAsync(

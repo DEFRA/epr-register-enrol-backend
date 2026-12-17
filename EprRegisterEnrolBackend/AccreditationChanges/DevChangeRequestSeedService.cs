@@ -194,7 +194,7 @@ public class DevChangeRequestSeedService(
             DevExporterOrg.Material,
             null,
             RegisteredSiteMapper.ToSites(
-                DevExporterAccreditationSeedService.RegisteredOverseasSites(org, ObjectId.Empty)
+                DevExporterAccreditationSeedService.RegisteredOverseasSites(org, ObjectId.Empty, year)
             )
         );
 

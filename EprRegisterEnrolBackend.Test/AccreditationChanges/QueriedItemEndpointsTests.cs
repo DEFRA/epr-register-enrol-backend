@@ -7,7 +7,11 @@ using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.CdpUploader.Models;
 using EprRegisterEnrolBackend.DevSeed;
+using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
@@ -31,6 +35,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
 
     // Constant request and expected values, shared rather than allocated per call (CA1861).
     private static readonly string[] OperationCodeR3 = ["R3"];
+    private static readonly string[] OperationCodeR12 = ["R12"];
     private static readonly string[] OperationCodeR13 = ["R13"];
     private static readonly string[] BaselCodeB1010 = ["B1010"];
     private static readonly string[] NewFileIds = ["new-file"];
@@ -53,7 +58,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
                 Arg.Any<ChangeRequestQueryResponse>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(new ResumeFromQueryResult(true));
+            .Returns(ResumeFromQueryResult.Resumed);
         _client = _factory.CreateClient();
     }
 
@@ -796,13 +801,59 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Changed" }, Ct);
         _factory.MockCaseWorkingAdapter
             .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct)
-            .ReturnsForAnyArgs(new ResumeFromQueryResult(false));
+            .ReturnsForAnyArgs(ResumeFromQueryResult.Failed);
 
         var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         Item().Status.Should().Be(ChangeItemStatus.Queried);
         Item().Query!.QuerySubmissions.Should().BeEmpty();
+    }
+
+    // RA-884: a resubmit racing the regulator's determination. ManagementBe refuses the resume (409) because the
+    // determination is closing the query, whose close push has already moved the item on here.
+    private void ManagementBeRefusesTheResume(Func<Task>? meanwhile = null) =>
+        _factory.MockCaseWorkingAdapter
+            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct)
+            .ReturnsForAnyArgs(async _ =>
+            {
+                if (meanwhile is not null)
+                    await meanwhile();
+                return ResumeFromQueryResult.Refused;
+            });
+
+    private async Task CloseTheQueryByDetermination()
+    {
+        var request = await _factory.FakeChangeRequests.GetByCaseManagementWorkItemIdAsync(_workItemId, Ct);
+        request!.Sites.Single(s => s.CaseManagementWorkItemId == _workItemId).Status = ChangeItemStatus.DulyMade;
+        (await _factory.FakeChangeRequests.UpdateAsync(request, Ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Resubmit_RefusedBecauseADeterminationClosedTheQuery_Is409AndTheItemStaysClosed()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Changed" }, Ct);
+        ManagementBeRefusesTheResume(CloseTheQueryByDetermination);
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().Query!.QuerySubmissions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resubmit_RefusedWhileStillQueriedHere_Is503SoTheOperatorCanTryAgain()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Changed" }, Ct);
+        ManagementBeRefusesTheResume();
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        Item().Status.Should().Be(ChangeItemStatus.Queried);
     }
 
     [Theory]
@@ -1444,4 +1495,282 @@ public sealed class QueriedItemEndpointsTests : IDisposable
 
     private static List<string> Strings(JsonElement array) =>
         array.EnumerateArray().Select(e => e.GetString()!).ToList();
+
+    // ---------------------------------------------------------------- RA-884: query closed by determination
+
+    private static string StatusUrl(Guid workItemId) =>
+        "/" + ChangeRequestStatusEndpoints.Route.Replace("{workItemId}", workItemId.ToString());
+
+    // Case Management closes an open query when the regulator makes a determination: it pushes awaiting-decision.
+    private Task<HttpResponseMessage> PushStatus(string toStateId, DateTime occurredAt) =>
+        _client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new { toStateId, actionId = "close-query-for-determination", occurredAt },
+            Ct
+        );
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ItemIsBackUnderAssessmentAndNoLongerQueried()
+    {
+        await SeedQueried();
+
+        var response = await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().Query!.QueryNote.Should().Be("Please confirm the contact details.");
+        Item(_siblingWorkItemId).Status.Should().Be(ChangeItemStatus.Submitted);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ResubmitIs409AndTellsNobody()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "Rotterdam Renamed BV" }, Ct);
+        (await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        await _factory
+            .MockCaseWorkingAdapter.DidNotReceiveWithAnyArgs()
+            .ResumeChangeRequestItemFromQueryAsync(default!, default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_AnswersCanNoLongerBeChanged()
+    {
+        await SeedQueried();
+        (await PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await _client.PatchAsJsonAsync(ItemUrl("answers"), new { siteName = "X" }, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        Item().Answers.SiteName.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_TheRefusalThatFollowsIsApplied()
+    {
+        await SeedQueried();
+        var closedAt = DateTime.UtcNow.AddMinutes(1);
+        (await PushStatus("awaiting-decision", closedAt)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await PushStatus("rejected", closedAt.AddMinutes(1));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Rejected);
+    }
+
+    // ---------------------------------------------------------------- RA-884: unsent changes discarded on close
+
+    private Task<HttpResponseMessage> CloseQueryByDetermination() =>
+        PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1));
+
+    // A first round answered and sent, then a second query: what Case Management last received is the first answer.
+    private async Task SeedQueriedAgainAfterSendingContactName(string sent)
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { contactName = sent }, Ct);
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await RaiseQuery("And the address, please.")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsAnswersNotSent_AndKeepsTheAnswersCaseManagementLastReceived()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        await _client.PatchAsJsonAsync(
+            ItemUrl("answers"),
+            new { contactName = "Unsent Contact", siteName = "Unsent Name BV" },
+            Ct
+        );
+        await _client.PatchAsJsonAsync(
+            ItemUrl($"interim-sites/{InterimSite.SiteId}/answers"),
+            new { contactName = "Unsent Interim Contact" },
+            Ct
+        );
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().Answers.ContactName.Should().Be("Sent Contact");
+        Item().Answers.SiteName.Should().BeNull();
+        Item().Answers.InterimSites.Should().BeEmpty();
+        Item().SiteName.Should().Be("Rotterdam");
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsInterimSitesAddedAndRemovedInTheResponse()
+    {
+        await SeedQueriedWithAnAddedInterimSite();
+        (await _client.PostAsJsonAsync(
+            ItemUrl("interim-sites"),
+            new
+            {
+                country = "Spain",
+                siteName = "Valencia Interim",
+                addressLine1 = "1 Calle Mayor",
+                townOrCity = "Valencia",
+                contactName = "Ana Lopez",
+                contactEmail = "ana@example.com",
+                contactPhone = "+34 600 000 000",
+                operationCodes = OperationCodeR12,
+            },
+            Ct
+        )).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{InterimSite.SiteId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{AddedChangeId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var change = Item().InterimSiteChanges.Should().ContainSingle().Subject;
+        change.ChangeId.Should().Be(AddedChangeId);
+        change.Action.Should().Be(InterimSiteChangeAction.Add);
+        change.Proposed.Should().Be(AddedDetails);
+        Item().Query!.RemovedAdditions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_DiscardsBesFilesAddedInTheResponse_AndKeepsTheOnesSent()
+    {
+        SeedRequest(
+            bes: new BesEvidenceModel
+            {
+                BesEvidenceUploads = [new BesEvidenceFileModel { FileId = "old-file", Filename = "old.pdf", S3Key = "k" }],
+            }
+        );
+        await RaiseQuery();
+        (await AddFile("new-file", "new.pdf")).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().BesEvidence!.BesEvidenceUploads.Select(f => f.FileId).Should().Equal("old-file");
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_WithNothingChangedInTheResponse_LeavesTheItemAsItWas()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        var before = Item();
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().Should().BeEquivalentTo(
+            before,
+            o => o.Excluding(i => i.Status).Excluding(i => i.CaseManagementStatusUpdatedAt)
+        );
+    }
+
+    [Fact]
+    public async Task QueryClosedByDetermination_ThenApproved_GrantsOnlyTheAnswersCaseManagementSaw()
+    {
+        await SeedQueriedAgainAfterSendingContactName("Sent Contact");
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { contactName = "Unsent Contact" }, Ct);
+        var closedAt = DateTime.UtcNow.AddMinutes(1);
+        (await PushStatus("awaiting-decision", closedAt)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var approved = await _client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new
+            {
+                toStateId = "approved",
+                actionId = "confirm-contact-approved",
+                occurredAt = closedAt.AddMinutes(1),
+                effectiveDate = "2026-12-01",
+            },
+            Ct
+        );
+
+        approved.StatusCode.Should().Be(HttpStatusCode.OK);
+        var granted = (await _factory.FakePersistence.GetByIdAsync(Org, AppId))!
+            .OverseasSites!.Sites.Single(s => s.SiteId == QueriedSiteId);
+        granted.ContactName.Should().Be("Sent Contact");
+    }
+
+    // Review F11: only Case Management's close action closes the query. Another awaiting-decision push landing on an
+    // item still Queried here (an earlier push lost) must not discard the response Case Management did receive.
+    [Fact]
+    public async Task AwaitingDecisionByAnotherAction_OnAQueriedItem_LeavesTheQueryOpenAndTheResponseAsItIs()
+    {
+        await SeedQueried();
+        await _client.PatchAsJsonAsync(ItemUrl("answers"), new { contactName = "Answered" }, Ct);
+
+        var response = await _client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new { toStateId = "awaiting-decision", actionId = "submit-for-decision", occurredAt = DateTime.UtcNow.AddMinutes(1) },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Queried);
+        Item().Answers.ContactName.Should().Be("Answered");
+    }
+
+    private Task<HttpResponseMessage> AddInterimSiteInResponse(string siteName) =>
+        _client.PostAsJsonAsync(
+            ItemUrl("interim-sites"),
+            new
+            {
+                country = "Spain",
+                siteName,
+                addressLine1 = "1 Calle Mayor",
+                townOrCity = "Valencia",
+                contactName = "Ana Lopez",
+                contactEmail = "ana@example.com",
+                contactPhone = "+34 600 000 000",
+                operationCodes = OperationCodeR12,
+            },
+            Ct
+        );
+
+    // Review F13: a resubmit whose save was refused still reached Case Management, interim sites added and removed in
+    // it included, so the close keeps those and discards only what was changed after it.
+    [Fact]
+    public async Task QueryClosedByDetermination_AfterARefusedSave_KeepsTheInterimSiteChangesCaseManagementReceived()
+    {
+        await SeedQueriedWithAnAddedInterimSite();
+        (await AddInterimSiteInResponse("Valencia Sent")).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{InterimSite.SiteId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.DeleteAsync(ItemUrl($"interim-sites/{AddedChangeId}"), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        LoseTheSaveToAnotherTabThat(item => item.Answers.ContactName = "Y");
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var sent = Item().InterimSiteChanges.Select(c => c.ChangeId).ToList();
+        (await AddInterimSiteInResponse("Valencia Unsent")).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await CloseQueryByDetermination()).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Item().InterimSiteChanges.Select(c => c.ChangeId).Should().BeEquivalentTo(sent);
+        Item().InterimSiteChanges.Should().Contain(c => c.Action == InterimSiteChangeAction.Remove && c.InterimSiteId == InterimSite.SiteId);
+        Item().InterimSiteChanges.Should().ContainSingle(c => c.Action == InterimSiteChangeAction.Add);
+        Item().Query!.RemovedAdditions.Should().ContainSingle(c => c.ChangeId == AddedChangeId);
+        Item().Answers.ContactName.Should().BeNull();
+    }
+
+    // Review F10: a BES file sent by a refused save and deleted since has no copy left to put back, which is reported.
+    [Fact]
+    public async Task QueryClosedByDetermination_WhenASentBesFileWasDeletedSince_LogsAWarning()
+    {
+        await SeedQueried();
+        await AddFile("new-file", "new.pdf");
+        LoseTheSaveToAnotherTabThat(item => item.BesEvidence!.BesEvidenceUploads.Clear());
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var logs = new CapturingLoggerFactory();
+        using var client = _factory
+            .WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services => services.AddSingleton<ILoggerFactory>(logs))
+            )
+            .CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            StatusUrl(_workItemId),
+            new { toStateId = "awaiting-decision", actionId = "close-query-for-determination", occurredAt = DateTime.UtcNow.AddMinutes(1) },
+            Ct
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        var warning = logs.Entries.Should().ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.Contains("new-file")).Subject;
+        warning.Message.Should().Contain($"workItemId={_workItemId}");
+    }
 }

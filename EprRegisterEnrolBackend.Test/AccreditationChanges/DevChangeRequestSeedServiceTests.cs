@@ -404,7 +404,8 @@ public sealed class DevChangeRequestSeedServiceTests : IDisposable
         var sites = RegisteredSiteMapper.ToSites(
             DevExporterAccreditationSeedService.RegisteredOverseasSites(
                 DevExporterOrg.RegistrationOnly,
-                MongoDB.Bson.ObjectId.Empty
+                MongoDB.Bson.ObjectId.Empty,
+                2026
             )
         );
 

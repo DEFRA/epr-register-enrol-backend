@@ -42,7 +42,7 @@ public sealed class QueriedUpdateInterimSiteResponseTests : IDisposable
                 Arg.Any<ChangeRequestQueryResponse>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(new ResumeFromQueryResult(true));
+            .Returns(ResumeFromQueryResult.Resumed);
         _client = _factory.CreateClient();
     }
 

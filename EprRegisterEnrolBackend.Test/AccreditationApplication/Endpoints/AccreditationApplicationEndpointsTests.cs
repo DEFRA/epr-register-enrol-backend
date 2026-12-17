@@ -6831,7 +6831,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(false)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Failed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -6849,6 +6849,79 @@ public class AccreditationApplicationEndpointsTests
             "org-123",
             app.Id!.Value.ToString()
         );
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.Queried);
+    }
+
+    // RA-884: a resubmit racing the regulator's determination. ManagementBe refuses the resume (409) because the
+    // determination is closing the query, whose close push has already moved the application on here.
+    private AccreditationApplicationModel SeedQueriedForResubmit() =>
+        SeedApplication(
+            status: ApplicationStatus.Queried,
+            configure: a =>
+            {
+                a.CaseManagementWorkItemId = Guid.NewGuid();
+                a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                a.Query = new AccreditationApplicationQuery
+                {
+                    QueryNote = "clarify",
+                    QueriedSectionKeys = ["business-plan"],
+                };
+            }
+        );
+
+    private Task<HttpResponseMessage> PostResubmit(AccreditationApplicationModel app) =>
+        _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
+            new ResubmitRequest
+            {
+                FullName = "Jane",
+                Email = "jane@example.com",
+                Role = "Manager",
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+    private void ManagementBeRefusesTheResume(Action? meanwhile = null) =>
+        _factory
+            .MockCaseWorkingAdapter.ResumeFromQueryAsync(
+                Arg.Any<AccreditationApplicationModel>(),
+                Arg.Any<QuerySubmitterContactDetails>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(_ =>
+            {
+                meanwhile?.Invoke();
+                return Task.FromResult(ResumeFromQueryResult.Refused);
+            });
+
+    [Fact]
+    public async Task Resubmit_RefusedBecauseADeterminationClosedTheQuery_Is409AndLeavesTheApplicationAwaitingDecision()
+    {
+        Reset();
+        var app = SeedQueriedForResubmit();
+        // The determination's close push lands while the resume is in flight.
+        ManagementBeRefusesTheResume(() => app.ApplicationStatus = ApplicationStatus.AwaitingDecision);
+
+        var response = await PostResubmit(app);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var stored = await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString());
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+        stored.Query!.QuerySubmissions.Should().BeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Resubmit_RefusedWhileStillQueriedHere_Is502SoTheOperatorCanTryAgain()
+    {
+        Reset();
+        var app = SeedQueriedForResubmit();
+        ManagementBeRefusesTheResume();
+
+        var response = await PostResubmit(app);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+        var stored = await _factory.FakePersistence.GetByIdAsync("org-123", app.Id!.Value.ToString());
         stored!.ApplicationStatus.Should().Be(ApplicationStatus.Queried);
     }
 
@@ -6876,7 +6949,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -6936,7 +7009,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -7015,7 +7088,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -7093,7 +7166,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var addSite = ValidAddOrsRequest();
         addSite.Country = "Vietnam";
@@ -7980,7 +8053,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Do<IReadOnlyList<string>>(keys => sentKeys = keys),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -8041,7 +8114,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<IReadOnlyList<string>>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
@@ -8089,7 +8162,7 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Do<IReadOnlyList<string>>(keys => sentKeys = keys),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(Task.FromResult(new ResumeFromQueryResult(true)));
+            .Returns(Task.FromResult(ResumeFromQueryResult.Resumed));
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/resubmit",
