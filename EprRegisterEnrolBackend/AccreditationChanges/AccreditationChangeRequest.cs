@@ -749,8 +749,9 @@ public class ItemQuery
     public List<string> BesFileIdsSent { get; set; } = [];
 
     /// <summary>
-    /// RA-884 AC20: with <see cref="AnswersSent"/>, the ids of the interim site changes that send carried (interim
-    /// sites added and removed in the response, submitted additions removed), so a determination's close keeps them.
+    /// RA-884: a close by determination discards the operator's unsent query edits. With <see cref="AnswersSent"/>, the
+    /// ids of the interim site changes that send carried (interim sites added and removed in the response, submitted
+    /// additions removed), so a determination's close keeps them.
     /// </summary>
     [BsonGuidRepresentation(GuidRepresentation.Standard)]
     public List<Guid> InterimChangeIdsSent { get; set; } = [];

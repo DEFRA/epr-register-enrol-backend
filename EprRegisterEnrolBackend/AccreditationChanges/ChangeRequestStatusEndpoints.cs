@@ -458,7 +458,7 @@ public static class ChangeRequestStatusEndpoints
     {
         if (item is not ChangeRequestSite queried || !ClosesQueryByDetermination(queried, push))
             return;
-        // AC20: what the operator changed in response and never sent goes, so a grant applies only what the
+        // RA-884: what the operator changed in response and never sent goes, so a grant applies only what the
         // regulator saw.
         var notRestored = QueriedItemRules.DiscardUnsentResponse(queried);
         queried.Status = QueryClosedByDeterminationStatus;
@@ -472,7 +472,7 @@ public static class ChangeRequestStatusEndpoints
         QueriedItemRules.SentResponseNotRestored notRestored
     )
     {
-        // AC20: what was sent and has gone from the item since has no copy to put back, so the item may not be what
+        // RA-884: what was sent and has gone from the item since has no copy to put back, so the item may not be what
         // Case Management last received.
         if (!notRestored.IsEmpty)
             logger.LogWarning(

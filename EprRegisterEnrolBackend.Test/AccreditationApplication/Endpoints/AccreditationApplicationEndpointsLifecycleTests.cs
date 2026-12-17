@@ -1517,7 +1517,7 @@ public class AccreditationApplicationEndpointsLifecycleTests
         stored.BusinessPlan.SectionStatus.Should().Be(SectionStatus.Queried);
     }
 
-    // --- RA-884 AC20: the operator's unsent query changes are discarded when a determination closes the query ---
+    // --- RA-884: the operator's unsent query changes are discarded when a determination closes the query ---
 
     private static readonly DateTime SubmittedAt = new(2026, 3, 1, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime ResubmittedAt = new(2026, 4, 1, 9, 0, 0, DateTimeKind.Utc);

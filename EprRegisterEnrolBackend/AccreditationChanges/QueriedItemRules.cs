@@ -558,7 +558,7 @@ public static class QueriedItemRules
     }
 
     /// <summary>
-    /// RA-884 AC20: the query was closed by a determination, so the response the operator was making to it was never
+    /// RA-884: the query was closed by a determination, so the response the operator was making to it was never
     /// sent and the regulator never saw it. The item goes back to what case management last received: the answers when
     /// the query was raised (or, after a resubmit whose save was refused, the answers it sent), the interim sites added
     /// and removed and the submitted additions removed in that send (none without one), and no BES file added since
@@ -594,7 +594,7 @@ public static class QueriedItemRules
     }
 
     /// <summary>
-    /// RA-884 AC20: what case management received in a refused save's send that a discard could not put back on the
+    /// RA-884: what case management received in a refused save's send that a discard could not put back on the
     /// item, because it has gone from it since: BES files, and interim site changes by their change id.
     /// </summary>
     public sealed record SentResponseNotRestored(List<string> BesFileIds, List<Guid> InterimChangeIds)

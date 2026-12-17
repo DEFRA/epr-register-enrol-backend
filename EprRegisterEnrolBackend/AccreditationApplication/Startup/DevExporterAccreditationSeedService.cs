@@ -265,6 +265,10 @@ public class DevExporterAccreditationSeedService(
         string Coordinates
     );
 
+    // A seeded registered ORS's fixed entity id: 0f + org id + ORS id.
+    private static ObjectId SeededOrsEntityId(DevExporterOrg org, string? orsId) =>
+        ObjectId.Parse($"0f{org.OrgId:D19}{orsId}");
+
     // RA-000: an accreditation's registered ORS as its registration holds it, mapped as the migration maps a legacy
     // site, so its details match the accreditation's copy. Fixed entity id: 0f + org id + ORS id.
     private static OverseasSiteEntity RegisteredOverseasSite(
@@ -274,7 +278,7 @@ public class DevExporterAccreditationSeedService(
     )
     {
         var ors = LegacySiteMapper.NewOverseasSite(registrationEntityId, site);
-        ors.EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{site.OrsId}");
+        ors.EntityId = SeededOrsEntityId(org, site.OrsId);
         ors.Status = OverseasSiteStatus.Active;
         ors.Origin = SiteOrigin.ReEx;
         ors.InterimSites =
@@ -297,7 +301,7 @@ public class DevExporterAccreditationSeedService(
     ) =>
         new()
         {
-            EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{ors.OrsId}"),
+            EntityId = SeededOrsEntityId(org, ors.OrsId),
             RegistrationId = registrationEntityId,
             OrsId = ors.OrsId,
             SiteName = ors.SiteName,

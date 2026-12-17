@@ -224,26 +224,7 @@ public static class AccreditationApplicationSections
                 break;
             case OperatorSection.BusinessPlan:
                 var bp = application.BusinessPlan;
-                bp.Versions.Add(
-                    new BusinessPlanSnapshot
-                    {
-                        NewInfrastructurePercent = bp.NewInfrastructurePercent,
-                        PriceSupportPercent = bp.PriceSupportPercent,
-                        BusinessCollectionsPercent = bp.BusinessCollectionsPercent,
-                        CommunicationsPercent = bp.CommunicationsPercent,
-                        NewMarketsPercent = bp.NewMarketsPercent,
-                        NewUsesPercent = bp.NewUsesPercent,
-                        OtherPercent = bp.OtherPercent,
-                        NewInfrastructureDetail = bp.NewInfrastructureDetail,
-                        PriceSupportDetail = bp.PriceSupportDetail,
-                        BusinessCollectionsDetail = bp.BusinessCollectionsDetail,
-                        CommunicationsDetail = bp.CommunicationsDetail,
-                        NewMarketsDetail = bp.NewMarketsDetail,
-                        NewUsesDetail = bp.NewUsesDetail,
-                        OtherDetail = bp.OtherDetail,
-                        VersionedAt = versionedAt,
-                    }
-                );
+                bp.Versions.Add(BusinessPlanSnapshot.From(bp, versionedAt));
                 break;
             case OperatorSection.SamplingPlan:
                 application.SamplingPlan.Versions.Add(
@@ -273,7 +254,7 @@ public static class AccreditationApplicationSections
         }
     }
 
-    // RA-884 AC20: puts a queried section's content back to what was last sent to the Case Management
+    // RA-884: puts a queried section's content back to what was last sent to the Case Management
     // service, its newest snapshot (Submit and each resubmit snapshot exactly what they send), dropping
     // the operator's unsent changes when a determination closes the query. False, with nothing changed,
     // when there is no copy to go back to:
@@ -295,7 +276,7 @@ public static class AccreditationApplicationSections
             case OperatorSection.BusinessPlan:
                 if (Newest(application.BusinessPlan.Versions, v => v.VersionedAt) is not { } plan)
                     return false;
-                RestoreBusinessPlan(application.BusinessPlan, plan);
+                plan.ApplyTo(application.BusinessPlan);
                 return true;
             case OperatorSection.SamplingPlan:
                 if (Newest(application.SamplingPlan.Versions, v => v.VersionedAt) is not { } sampling)
@@ -309,27 +290,6 @@ public static class AccreditationApplicationSections
             default:
                 return false;
         }
-    }
-
-    private static void RestoreBusinessPlan(
-        AccreditationApplicationBusinessPlan bp,
-        BusinessPlanSnapshot sent
-    )
-    {
-        bp.NewInfrastructurePercent = sent.NewInfrastructurePercent;
-        bp.PriceSupportPercent = sent.PriceSupportPercent;
-        bp.BusinessCollectionsPercent = sent.BusinessCollectionsPercent;
-        bp.CommunicationsPercent = sent.CommunicationsPercent;
-        bp.NewMarketsPercent = sent.NewMarketsPercent;
-        bp.NewUsesPercent = sent.NewUsesPercent;
-        bp.OtherPercent = sent.OtherPercent;
-        bp.NewInfrastructureDetail = sent.NewInfrastructureDetail;
-        bp.PriceSupportDetail = sent.PriceSupportDetail;
-        bp.BusinessCollectionsDetail = sent.BusinessCollectionsDetail;
-        bp.CommunicationsDetail = sent.CommunicationsDetail;
-        bp.NewMarketsDetail = sent.NewMarketsDetail;
-        bp.NewUsesDetail = sent.NewUsesDetail;
-        bp.OtherDetail = sent.OtherDetail;
     }
 
     private static bool RestoreOverseasSites(AccreditationApplicationModel application)
@@ -459,26 +419,10 @@ public static class AccreditationApplicationSections
                 };
                 return update.Push(a => a.Prns.Versions, prnsSnapshot);
             case OperatorSection.BusinessPlan:
-                var bp = content.BusinessPlan;
-                var businessPlanSnapshot = new BusinessPlanSnapshot
-                {
-                    NewInfrastructurePercent = bp.NewInfrastructurePercent,
-                    PriceSupportPercent = bp.PriceSupportPercent,
-                    BusinessCollectionsPercent = bp.BusinessCollectionsPercent,
-                    CommunicationsPercent = bp.CommunicationsPercent,
-                    NewMarketsPercent = bp.NewMarketsPercent,
-                    NewUsesPercent = bp.NewUsesPercent,
-                    OtherPercent = bp.OtherPercent,
-                    NewInfrastructureDetail = bp.NewInfrastructureDetail,
-                    PriceSupportDetail = bp.PriceSupportDetail,
-                    BusinessCollectionsDetail = bp.BusinessCollectionsDetail,
-                    CommunicationsDetail = bp.CommunicationsDetail,
-                    NewMarketsDetail = bp.NewMarketsDetail,
-                    NewUsesDetail = bp.NewUsesDetail,
-                    OtherDetail = bp.OtherDetail,
-                    VersionedAt = versionedAt,
-                };
-                return update.Push(a => a.BusinessPlan.Versions, businessPlanSnapshot);
+                return update.Push(
+                    a => a.BusinessPlan.Versions,
+                    BusinessPlanSnapshot.From(content.BusinessPlan, versionedAt)
+                );
             case OperatorSection.SamplingPlan:
                 var samplingPlanSnapshot = new SamplingPlanSnapshot
                 {

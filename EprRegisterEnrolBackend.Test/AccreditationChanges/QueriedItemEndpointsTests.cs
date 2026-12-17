@@ -1563,7 +1563,7 @@ public sealed class QueriedItemEndpointsTests : IDisposable
         Item().Status.Should().Be(ChangeItemStatus.Rejected);
     }
 
-    // ---------------------------------------------------------------- RA-884 AC20: unsent changes discarded on close
+    // ---------------------------------------------------------------- RA-884: unsent changes discarded on close
 
     private Task<HttpResponseMessage> CloseQueryByDetermination() =>
         PushStatus("awaiting-decision", DateTime.UtcNow.AddMinutes(1));

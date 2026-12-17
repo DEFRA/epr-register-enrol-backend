@@ -4539,7 +4539,7 @@ public static class AccreditationApplicationEndpoints
 
     // RA-884: each queried section goes back to the status its content gives it (Withdraw's rule),
     // and the outstanding section keys are cleared. The query note and earlier submissions stay as
-    // the record of the query. AC20: first, the operator's unsent changes to the queried sections are
+    // the record of the query. First, the operator's unsent changes to the queried sections are
     // discarded (the regulator never saw them): each goes back to what was last sent, where a copy of
     // that is kept (see AccreditationApplicationSections.RestoreLastSent).
     private static void CloseQueryByDetermination(
