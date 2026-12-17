@@ -3,6 +3,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Utils;
@@ -34,6 +35,10 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // (DevExporterOrg.RegistrationOnly) gets only its Approved registration and four Active domain-model ORS records
 // (RegisteredOverseasSites), for the registration-only manage pages; the frontend stub mirrors them. Org 50022
 // (DevExporterOrg.NoOverseasSites) gets only its Approved registration, with no ORS records, for the empty tabs.
+//
+// RA-000: every accredited exporter's registration also holds an Active domain-model ORS record for each ORS its
+// accreditation lists as registered only, as a ReEx import leaves them, since the manage page's Change on a registered
+// ORS opens an update page that finds the ORS among those records.
 //
 // RA-812: org 50050 (DevExporterOrg.WithdrawnOrs) has two accredited ORSs, each with a decided withdrawal in
 // DevChangeRequestSeedService: ORS 001's was granted, so it is seeded as that grant leaves it, and ORS 002's was
@@ -113,7 +118,7 @@ public class DevExporterAccreditationSeedService(
                     cancellationToken
                 );
             await SeedRegistrationAsync(ExporterRegistration(org, year), cancellationToken);
-            await SeedOverseasSitesAsync(org, cancellationToken);
+            await SeedOverseasSitesAsync(org, year, cancellationToken);
             if (org.Reprocessor is null)
                 continue;
             await SeedAccreditationAsync(ReprocessorAccreditation(org, year), cancellationToken);
@@ -182,9 +187,9 @@ public class DevExporterAccreditationSeedService(
 
     // RA-697: by ORS id, each left alone once it has a current version. Under the registration's current version,
     // which may not be the seeded one's entity.
-    private async Task SeedOverseasSitesAsync(DevExporterOrg org, CancellationToken cancellationToken)
+    private async Task SeedOverseasSitesAsync(DevExporterOrg org, int year, CancellationToken cancellationToken)
     {
-        if (!RegisteredOverseasSitesFor.ContainsKey(org))
+        if (!RegisteredOverseasSitesFor.ContainsKey(org) && !SitesFor.ContainsKey(org))
             return;
         var registration = await registrations.FindCurrentByReExRegistrationIdAsync(
             org.RegistrationId.ToString(),
@@ -193,7 +198,7 @@ public class DevExporterAccreditationSeedService(
         if (registration is null)
             return;
         var seeded = 0;
-        foreach (var site in RegisteredOverseasSites(org, registration.EntityId))
+        foreach (var site in RegisteredOverseasSites(org, registration.EntityId, year))
         {
             var existing = await overseasSites.Versions.FindCurrentAsync(
                 Builders<OverseasSiteEntity>.Filter.Eq(x => x.RegistrationId, registration.EntityId)
@@ -217,7 +222,8 @@ public class DevExporterAccreditationSeedService(
     }
 
     // RA-697: the registered ORSs of an org with no accreditation, which are domain-model records rather than an
-    // accreditation's sites.
+    // accreditation's sites; and RA-683's, for an org whose records differ from its accreditation's copies. Every other
+    // accredited org's are derived from its accreditation (RegisteredOverseasSites).
     private static readonly Dictionary<DevExporterOrg, Func<ObjectId, List<OverseasSiteEntity>>> RegisteredOverseasSitesFor =
         new()
         {
@@ -226,11 +232,28 @@ public class DevExporterAccreditationSeedService(
         };
 
     /// <summary>
-    /// RA-697: the org's Active domain-model ORSs under <paramref name="registrationEntityId"/>; none for an org
-    /// whose ORSs come from its accreditation.
+    /// RA-697: the org's Active domain-model ORSs under <paramref name="registrationEntityId"/>. RA-000: an accredited
+    /// org without its own list gets one for each ORS its <paramref name="year"/> accreditation lists as registered
+    /// only, as a ReEx import leaves them: the manage page gives each of those a Change link, and the update page finds
+    /// the ORS among these records.
     /// </summary>
-    internal static List<OverseasSiteEntity> RegisteredOverseasSites(DevExporterOrg org, ObjectId registrationEntityId) =>
-        RegisteredOverseasSitesFor.TryGetValue(org, out var sites) ? sites(registrationEntityId) : [];
+    internal static List<OverseasSiteEntity> RegisteredOverseasSites(
+        DevExporterOrg org,
+        ObjectId registrationEntityId,
+        int year
+    )
+    {
+        if (RegisteredOverseasSitesFor.TryGetValue(org, out var sites))
+            return sites(registrationEntityId);
+        return SitesFor.TryGetValue(org, out var accreditationSites)
+            ?
+            [
+                .. accreditationSites(year)
+                    .Where(site => !site.Selected && !site.IsNewSite)
+                    .Select(site => RegisteredOverseasSite(org, registrationEntityId, site)),
+            ]
+            : [];
+    }
 
     // A seeded Active ORS under the registration, on a fixed entity id: 0f + org id + ORS id.
     private sealed record SeededOrs(
@@ -242,6 +265,34 @@ public class DevExporterAccreditationSeedService(
         string Coordinates
     );
 
+    // A seeded registered ORS's fixed entity id: 0f + org id + ORS id.
+    private static ObjectId SeededOrsEntityId(DevExporterOrg org, string? orsId) =>
+        ObjectId.Parse($"0f{org.OrgId:D19}{orsId}");
+
+    // RA-000: an accreditation's registered ORS as its registration holds it, mapped as the migration maps a legacy
+    // site, so its details match the accreditation's copy. Fixed entity id: 0f + org id + ORS id.
+    private static OverseasSiteEntity RegisteredOverseasSite(
+        DevExporterOrg org,
+        ObjectId registrationEntityId,
+        OverseasSiteModel site
+    )
+    {
+        var ors = LegacySiteMapper.NewOverseasSite(registrationEntityId, site);
+        ors.EntityId = SeededOrsEntityId(org, site.OrsId);
+        ors.Status = OverseasSiteStatus.Active;
+        ors.Origin = SiteOrigin.ReEx;
+        ors.InterimSites =
+        [
+            .. site.InterimSites.Select(interim =>
+            {
+                var entry = LegacySiteMapper.ToInterimSite(interim, interim.SiteNumber);
+                entry.Status = LegacySiteMapper.InterimStatus(interim, InterimSiteStatus.Active);
+                return entry;
+            }),
+        ];
+        return ors;
+    }
+
     private static OverseasSiteEntity RegisteredOverseasSite(
         DevExporterOrg org,
         ObjectId registrationEntityId,
@@ -250,7 +301,7 @@ public class DevExporterAccreditationSeedService(
     ) =>
         new()
         {
-            EntityId = ObjectId.Parse($"0f{org.OrgId:D19}{ors.OrsId}"),
+            EntityId = SeededOrsEntityId(org, ors.OrsId),
             RegistrationId = registrationEntityId,
             OrsId = ors.OrsId,
             SiteName = ors.SiteName,

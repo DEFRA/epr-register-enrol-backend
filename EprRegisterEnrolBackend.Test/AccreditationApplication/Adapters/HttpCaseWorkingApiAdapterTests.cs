@@ -3640,4 +3640,53 @@ public class HttpCaseWorkingApiAdapterTests
 
         site.GetProperty("interimSites").GetArrayLength().Should().Be(0);
     }
+
+    // RA-884: ManagementBe refuses a resume (409) once the regulator's determination has closed the query, or while that
+    // close is being written. Told apart from any other failure so the caller can answer "no longer queried".
+    private static HttpCaseWorkingApiAdapter AdapterAnswering(HttpStatusCode status)
+    {
+        var handler = new CapturingHttpMessageHandler(status, new { title = "Could not resume" });
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        httpClientFactory.CreateClient("DefaultClient").Returns(new HttpClient(handler));
+        return new HttpCaseWorkingApiAdapter(
+            httpClientFactory,
+            Options.Create(new CaseWorkingApiConfig { Url = TestUrl }),
+            EnabledNullLogger<HttpCaseWorkingApiAdapter>.Instance
+        );
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, true)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    public async Task ResumeFromQueryAsync_ReportsAManagementBeConflictAsRefused(HttpStatusCode status, bool refused)
+    {
+        var app = CreateTestApplication();
+        app.CaseManagementWorkItemId = Guid.NewGuid();
+
+        var result = await AdapterAnswering(status)
+            .ResumeFromQueryAsync(app, QueryContact(), ["business-plan"], TestContext.Current.CancellationToken);
+
+        result.Should().Be(refused ? ResumeFromQueryResult.Refused : ResumeFromQueryResult.Failed);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, true)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    public async Task ResumeChangeRequestItemFromQueryAsync_ReportsAManagementBeConflictAsRefused(
+        HttpStatusCode status,
+        bool refused
+    )
+    {
+        var result = await AdapterAnswering(status)
+            .ResumeChangeRequestItemFromQueryAsync(
+                QueriedItem(Guid.NewGuid()),
+                QueryContact(),
+                QueryResponse(),
+                TestContext.Current.CancellationToken
+            );
+
+        result.Should().Be(refused ? ResumeFromQueryResult.Refused : ResumeFromQueryResult.Failed);
+    }
 }

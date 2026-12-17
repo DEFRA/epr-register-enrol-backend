@@ -44,7 +44,7 @@ public sealed class QueriedUpdateItemEndpointsTests : IDisposable
                 Arg.Any<ChangeRequestQueryResponse>(),
                 Arg.Any<CancellationToken>()
             )
-            .Returns(new ResumeFromQueryResult(true));
+            .Returns(ResumeFromQueryResult.Resumed);
         _client = _factory.CreateClient();
         SeedRequest();
     }

@@ -63,6 +63,29 @@ public static class CaseManagementStatusMapping
     public const ApplicationStatus QueryPushStatus = ApplicationStatus.Queried;
 
     /// <summary>
+    /// RA-884: Case Management's action id (management-be <c>StandardWorkflow.CloseQueryForDeterminationActionId</c>)
+    /// for closing an open query when the regulator makes a determination: queried → awaiting-decision. Only this
+    /// action closes the query (<see cref="ClosesQueryForDetermination"/>); another awaiting-decision push landing on
+    /// something still Queried here (an earlier push lost) must not discard a response Case Management received.
+    /// </summary>
+    public const string CloseQueryForDeterminationActionId = "close-query-for-determination";
+
+    /// <summary>
+    /// RA-884: Case Management's action id for duly making an item whilst its query is open: a queried → queried
+    /// self-loop, so its push (<c>toStateId</c> "queried") sets no status. It carries the duly make's payment date.
+    /// </summary>
+    public const string DulyMakeWhilstQueriedActionId = "duly-make-during-query";
+
+    /// <summary>RA-884: whether a status push is Case Management closing an open query for a determination.</summary>
+    public static bool ClosesQueryForDetermination(StatusChangedFromCaseManagementRequest request) =>
+        string.Equals(request.ActionId, CloseQueryForDeterminationActionId, StringComparison.Ordinal)
+        && ForStatusPush(request.ToStateId) == ApplicationStatus.AwaitingDecision;
+
+    /// <summary>RA-884: whether a status push is Case Management duly making an item whilst its query is open.</summary>
+    public static bool IsDulyMakeWhilstQueried(StatusChangedFromCaseManagementRequest request) =>
+        string.Equals(request.ActionId, DulyMakeWhilstQueriedActionId, StringComparison.Ordinal);
+
+    /// <summary>
     /// The 400 <c>detail</c> for a status push that names no <c>toStateId</c>. Both push receivers
     /// (the accreditation application's and the change request item's) answer it.
     /// </summary>

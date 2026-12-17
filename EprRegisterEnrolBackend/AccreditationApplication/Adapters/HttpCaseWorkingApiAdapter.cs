@@ -855,7 +855,7 @@ public class HttpCaseWorkingApiAdapter(
                 "Cannot resume-from-query: applicationId={ApplicationId} has no CaseManagementWorkItemId.",
                 application.ApplicationId
             );
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
 
         var url = _config.Url;
@@ -865,7 +865,7 @@ public class HttpCaseWorkingApiAdapter(
                 "CaseWorking API URL is not configured. Cannot resume-from-query for workItemId={WorkItemId}.",
                 workItemId
             );
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
 
         var body = new ResumeFromQueryRequest
@@ -921,15 +921,15 @@ public class HttpCaseWorkingApiAdapter(
                     endpoint,
                     responseBody
                 );
-                return new ResumeFromQueryResult(false);
+                return Refusal(response.StatusCode);
             }
 
-            return new ResumeFromQueryResult(true);
+            return ResumeFromQueryResult.Resumed;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, FailedToReachManagementBe, endpoint);
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
     }
 
@@ -946,7 +946,7 @@ public class HttpCaseWorkingApiAdapter(
                 "Cannot resume-from-query: change request item {ItemId} has no CaseManagementWorkItemId.",
                 item.ItemId
             );
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
 
         var url = _config.Url;
@@ -956,7 +956,7 @@ public class HttpCaseWorkingApiAdapter(
                 "CaseWorking API URL is not configured. Cannot resume-from-query for workItemId={WorkItemId}.",
                 workItemId
             );
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
 
         var body = new ResumeItemFromQueryBody
@@ -1028,17 +1028,22 @@ public class HttpCaseWorkingApiAdapter(
             {
                 var responseBody = await result.Content.ReadAsStringAsync(cancellationToken);
                 LogManagementBeError(LogLevel.Error, (int)result.StatusCode, endpoint, responseBody);
-                return new ResumeFromQueryResult(false);
+                return Refusal(result.StatusCode);
             }
 
-            return new ResumeFromQueryResult(true);
+            return ResumeFromQueryResult.Resumed;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, FailedToReachManagementBe, endpoint);
-            return new ResumeFromQueryResult(false);
+            return ResumeFromQueryResult.Failed;
         }
     }
+
+    // RA-884: ManagementBe's 409 on a resume means the item is no longer queried there (a determination is closing or
+    // has closed the query) or another write raced it; the caller checks its own state to tell which.
+    private static ResumeFromQueryResult Refusal(HttpStatusCode status) =>
+        status == HttpStatusCode.Conflict ? ResumeFromQueryResult.Refused : ResumeFromQueryResult.Failed;
 
     public async Task<CardPaymentNoticeResult> RecordCardPaymentAsync(
         Guid workItemId,

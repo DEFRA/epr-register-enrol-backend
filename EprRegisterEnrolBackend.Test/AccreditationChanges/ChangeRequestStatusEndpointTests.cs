@@ -116,7 +116,8 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         string toStateId,
         DateTime occurredAt,
         DateOnly? effectiveDate,
-        Guid? workItemId = null
+        Guid? workItemId = null,
+        string actionId = "some-action"
     ) =>
         _client.PostAsJsonAsync(
             StatusUrl(workItemId ?? _workItemId),
@@ -124,7 +125,7 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
             {
                 toStateId,
                 toStateDisplayName = toStateId,
-                actionId = "some-action",
+                actionId,
                 actionDisplayName = "Some action",
                 occurredAt,
                 effectiveDate,
@@ -335,6 +336,45 @@ public sealed class ChangeRequestStatusEndpointTests : IDisposable
         (await Push("rejected", Watermark.AddMinutes(5))).StatusCode.Should().Be(HttpStatusCode.OK);
 
         Item().Status.Should().Be(ChangeItemStatus.Rejected);
+    }
+
+    // RA-884: a determination made whilst the item is queried closes the query. Case Management pushes
+    // awaiting-decision, which takes a Queried item back to DulyMade (a determination needs it duly made), so the
+    // approval that follows is granted. On an item that isn't Queried, awaiting-decision still changes no status
+    // (UnmappedState_LeavesTheStatusButAdvancesTheWatermark).
+    [Fact]
+    public async Task AwaitingDecision_OnAQueriedItem_ClosesTheQueryAndTheApprovalThatFollowsIsGranted()
+    {
+        SeedSubmittedRequest(ChangeItemStatus.Queried, Watermark);
+        var closedAt = Watermark.AddMinutes(5);
+
+        var closed = await Push("awaiting-decision", closedAt, null, actionId: "close-query-for-determination");
+
+        closed.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.DulyMade);
+        Item().CaseManagementStatusUpdatedAt.Should().Be(closedAt);
+        Item(_siblingWorkItemId).Status.Should().Be(ChangeItemStatus.Submitted);
+
+        var approved = await Push("approved", closedAt.AddMinutes(1));
+
+        approved.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Approved);
+        Item().ValidFrom.Should().Be(AccreditedFrom);
+    }
+
+    // Review F11: only Case Management's close action closes the query; another awaiting-decision push landing on an
+    // item still Queried here (an earlier push lost) leaves it Queried.
+    [Fact]
+    public async Task AwaitingDecisionByAnotherAction_OnAQueriedItem_LeavesItQueried()
+    {
+        SeedSubmittedRequest(ChangeItemStatus.Queried, Watermark);
+        var occurredAt = Watermark.AddMinutes(5);
+
+        var response = await Push("awaiting-decision", occurredAt, null, actionId: "submit-for-decision");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Item().Status.Should().Be(ChangeItemStatus.Queried);
+        Item().CaseManagementStatusUpdatedAt.Should().Be(occurredAt);
     }
 
     // ---------------------------------------------------------------- grant (RA-495 task 007)

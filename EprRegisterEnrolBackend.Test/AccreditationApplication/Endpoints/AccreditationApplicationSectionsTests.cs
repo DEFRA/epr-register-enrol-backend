@@ -336,6 +336,67 @@ public class AccreditationApplicationSectionsTests
         snapshot.VersionedAt.Should().Be(versionedAt);
     }
 
+    // Guards the single business-plan field mapping: a field added to the snapshot (or the
+    // model) but missed by snapshot or restore fails one of these two tests.
+    [Fact]
+    public void RestoreLastSent_BusinessPlan_RoundTripsEverySnapshotField()
+    {
+        var sent = new BusinessPlanSnapshot
+        {
+            VersionedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        };
+        var seed = 0;
+        foreach (var property in BusinessPlanContentProperties(typeof(BusinessPlanSnapshot)))
+            property.SetValue(sent, DistinctValue(property.PropertyType, ++seed));
+        var application = CreateApplication();
+        application.BusinessPlan.Versions.Add(sent);
+
+        AccreditationApplicationSections
+            .RestoreLastSent(application, OperatorSection.BusinessPlan)
+            .Should()
+            .BeTrue();
+        AccreditationApplicationSections.SnapshotSection(
+            application,
+            OperatorSection.BusinessPlan,
+            sent.VersionedAt
+        );
+
+        application.BusinessPlan.Versions[^1].Should().BeEquivalentTo(sent);
+    }
+
+    [Fact]
+    public void BusinessPlanSnapshot_HasTheSameContentFieldsAsTheBusinessPlan()
+    {
+        BusinessPlanContentProperties(typeof(AccreditationApplicationBusinessPlan))
+            .Select(p => (p.Name, p.PropertyType))
+            .Should()
+            .BeEquivalentTo(
+                BusinessPlanContentProperties(typeof(BusinessPlanSnapshot))
+                    .Select(p => (p.Name, p.PropertyType))
+            );
+    }
+
+    private static IEnumerable<System.Reflection.PropertyInfo> BusinessPlanContentProperties(
+        Type type
+    ) =>
+        type.GetProperties()
+            .Where(p =>
+                p.Name
+                    is not nameof(BusinessPlanSnapshot.VersionedAt)
+                        and not nameof(AccreditationApplicationBusinessPlan.SectionStatus)
+                        and not nameof(AccreditationApplicationBusinessPlan.Versions)
+            );
+
+    private static object DistinctValue(Type type, int seed) =>
+        (Nullable.GetUnderlyingType(type) ?? type) switch
+        {
+            var t when t == typeof(int) => seed,
+            var t when t == typeof(string) => $"value {seed}",
+            var t => throw new NotSupportedException(
+                $"Add a distinct test value for business-plan field type {t.Name}."
+            ),
+        };
+
     [Fact]
     public void SnapshotSection_CalledTwice_AppendsRatherThanOverwrites()
     {
