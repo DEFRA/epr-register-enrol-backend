@@ -15,6 +15,8 @@ public sealed class DomainModelReconciliationService(
     ILogger<DomainModelReconciliationService> logger
 ) : BackgroundService
 {
+    private const int MaxModelOnlyApplicationLines = 200;
+
     internal Func<string?> CdpEnvironment { get; init; } =
         TestOrganisationsConfig.ReadCdpEnvironment;
     internal TimeSpan Interval { get; init; } = TimeSpan.FromHours(6);
@@ -78,7 +80,7 @@ public sealed class DomainModelReconciliationService(
             MongoErrors.Describe(ex)
         );
 
-    private void Log(ReconciliationReport report)
+    internal void Log(ReconciliationReport report)
     {
         if (logger.IsEnabled(LogLevel.Information))
         {
@@ -109,6 +111,36 @@ public sealed class DomainModelReconciliationService(
                 "DomainModelReconciliation value only in the model, no legacy value to explain it: field {Field}, applications {Applications}",
                 field,
                 applications
+            );
+        }
+
+        foreach (var (field, reason, applications) in report.ModelOnlyReasons.Select(r => (r.Field, r.Reason, r.Applications)))
+        {
+            logger.LogWarning(
+                "DomainModelReconciliation model-only reason: field {Field}, reason {Reason}, explained {Explained}, applications {Applications}",
+                field,
+                reason,
+                reason != nameof(ModelOnlyReason.NoSource),
+                applications
+            );
+        }
+
+        // RA-905: which application, which field, and why, so a NoSource can be traced to one document. Ids and paths
+        // only; capped so one bad run cannot flood the log.
+        foreach (var application in report.ModelOnlyApplications.Take(MaxModelOnlyApplicationLines))
+        {
+            logger.LogWarning(
+                "DomainModelReconciliation model-only application {ApplicationId}: {Fields}",
+                application.Id,
+                string.Join(", ", application.Fields.Select(f => $"{f.Field}={f.Reason}"))
+            );
+        }
+
+        if (report.ModelOnlyApplications.Count > MaxModelOnlyApplicationLines)
+        {
+            logger.LogWarning(
+                "DomainModelReconciliation model-only applications not listed: {Count}",
+                report.ModelOnlyApplications.Count - MaxModelOnlyApplicationLines
             );
         }
 
