@@ -10,10 +10,12 @@ using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
+using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolBackend.Test.Registrations;
@@ -464,6 +466,76 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-925: a registration with no accreditation was never imported, so the domain model has no record of it:
+    // everything comes from ReEx.
+    [Fact]
+    public async Task ByNumber_RegistrationOnlyInReEx_ReturnsReExsRegistration()
+    {
+        using var baseFactory = Factory(expandEnabled: true);
+        using var factory = baseFactory.WithReExRegistration(
+            new ReExRegistration(
+                new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"),
+                "reex-registration-1",
+                RegistrationNumber,
+                MaterialType.Glass,
+                GlassRecyclingProcess.Remelt,
+                IsExporter: false,
+                "Green Works, Leeds, LS10 1AB"
+            )
+        );
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await Json(response);
+        body.GetProperty("registrationId").GetString().Should().Be("reex-registration-1");
+        body.GetProperty("registrationNumber").GetString().Should().Be(RegistrationNumber);
+        body.GetProperty("status").GetString().Should().Be("Approved");
+        body.GetProperty("organisationName").GetString().Should().Be("Delta Green Ltd");
+        body.GetProperty("materialType").GetString().Should().Be("Glass");
+        body.GetProperty("glassRecyclingProcess").GetString().Should().Be("glass_re_melt");
+        body.GetProperty("isExporter").GetBoolean().Should().BeFalse();
+        body.GetProperty("siteAddress").GetString().Should().Be("Green Works, Leeds, LS10 1AB");
+        body.GetProperty("reExOrganisationId").GetString().Should().Be("6b0043733a116db324a3dbaf");
+    }
+
+    // RA-925: the page can't be built without the material, and ReEx's is bad data from the master. The 500 is
+    // logged as an error, so prod has a record of the bad data behind it.
+    [Fact]
+    public async Task ByNumber_ReExGivesNoMaterial_ReturnsInternalServerErrorAndLogsAnError()
+    {
+        var logs = new CapturingLoggerFactory();
+        using var baseFactory = Factory(expandEnabled: true);
+        using var loggingFactory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
+        );
+        using var factory = loggingFactory.WithReExRegistration(
+            new ReExRegistration(
+                new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"),
+                "reex-registration-1",
+                RegistrationNumber,
+                Material: null,
+                GlassRecyclingProcess: null,
+                IsExporter: false,
+                SiteAddress: null
+            )
+        );
+        using var client = FrontendClient(factory);
+
+        var response = await client.GetAsync(HeldByNumberPath, Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        logs.Entries.Should()
+            .ContainSingle(e =>
+                e.LogLevel == LogLevel.Error && e.Category == nameof(RegistrationStatusEndpoints)
+            )
+            .Which.Message.Should()
+            .Contain(RegistrationNumber)
+            .And.Contain("no material");
+    }
+
+    // RA-925: the stub ReEx registry has no numbers of its own, so finds a number in the domain model.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -3,7 +3,6 @@ using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Auth;
 using EprRegisterEnrolBackend.DomainModel.Entities;
-using EprRegisterEnrolBackend.Utils;
 using Microsoft.AspNetCore.Authorization;
 
 namespace EprRegisterEnrolBackend.Registrations;
@@ -26,10 +25,10 @@ public sealed record RegistrationStatusResponse(
 );
 
 /// <summary>
-/// RA-425: the registration status read by the frontend's material dashboard pages, from the domain model's
-/// current registration version. RA-885: the status itself is ReEx's, through
-/// <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application endpoints, which RA-644 is
-/// rewriting.
+/// RA-425: the registration status read by the frontend's material dashboard pages. The by-id route starts from the
+/// domain model's current registration version; RA-925: the by-number route reads ReEx only. RA-885: the status
+/// itself is ReEx's, through <see cref="RegistrationStatusSource"/>. Kept out of the accreditation-application
+/// endpoints, which RA-644 is rewriting.
 /// </summary>
 public static class RegistrationStatusEndpoints
 {
@@ -68,20 +67,20 @@ public static class RegistrationStatusEndpoints
         return await StatusAsync(current, organisationId, reEx, Logger(loggerFactory), cancellationToken);
     }
 
-    // RA-739: the frontend's manage page URLs carry the registration number, not the ReEx registration id. Only the
-    // current version's number matches, so a superseded number is a 404. ReEx is then asked with that version's
-    // ReEx registration id, so a number another organisation holds is a 404 too.
+    // RA-739: the frontend's manage page URLs carry the registration number, not the ReEx registration id. RA-925: the
+    // registration is found by it in ReEx, under the URL's organisation, and everything returned is ReEx's: a
+    // registration with no accreditation was never imported, so the domain model may have no record of it.
     //
     // The URL's organisationId is the organisation's number, never ReEx's id. It is 404 unless it is a number, and
     // unless it is the number of the organisation ReEx finds holding the registration; the same when ReEx records no
     // number or id for that organisation, as there is then nothing to resolve. The response carries ReEx's id for
     // the organisation, for the frontend's other calls. It is 503 when ReEx cannot answer: without the organisation
-    // there is neither the id nor the check that the pair belongs together. RA-885: the status is ReEx's, from the
-    // same answer, through RegistrationStatusSource (500 when ReEx's status is missing or unrecognised).
+    // there is neither the id nor the check that the pair belongs together. RA-885: the status is ReEx's, through
+    // RegistrationStatusSource (500 when ReEx's status is missing or unrecognised), and so is a 500 for a material
+    // that is missing or isn't one of ours, without which no page can be built.
     private static async Task<IResult> GetStatusByNumber(
         string registrationNumber,
         string? organisationId,
-        RegistrationVersionStore store,
         IReExApiAdapter reEx,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken
@@ -99,30 +98,24 @@ public static class RegistrationStatusEndpoints
         )
             return Results.NotFound();
 
-        var current = await store.FindCurrentByRegistrationNumberAsync(
-            registrationNumber,
-            cancellationToken
-        );
-        if (current?.ReExRegistrationId is not { } registrationId)
-            return Results.NotFound();
-
-        var holder = await reEx.GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
-        if (holder.IsNotFound)
+        var found = await reEx.GetRegistrationByNumberAsync(organisationId, registrationNumber, cancellationToken);
+        if (found.IsNotFound)
             return Results.NotFound();
         var logger = Logger(loggerFactory);
-        if (!holder.IsSuccess)
+        if (!found.IsSuccess)
         {
             logger.LogError(
                 "ReEx could not say who holds registration {RegistrationNumber} under organisation number "
                     + "{OrganisationNumber} ({ErrorKind})",
                 registrationNumber,
                 organisationNumber,
-                holder.Error?.Kind
+                found.Error?.Kind
             );
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
-        var organisation = holder.Value!;
+        var registration = found.Value!;
+        var organisation = registration.Holder;
         if (organisation.OrganisationNumber != organisationNumber || organisation.ReExOrganisationId is null)
         {
             logger.LogWarning(
@@ -136,12 +129,31 @@ public static class RegistrationStatusEndpoints
             return Results.NotFound();
         }
 
-        var status = RegistrationStatusSource.Resolve(current, holder, organisationId, logger);
+        var status = RegistrationStatusSource.Resolve(organisation, registration.RegistrationId, logger);
         if (!status.IsSuccess)
             return Results.StatusCode(status.StatusCode!.Value);
 
+        if (registration.Material is not { } material)
+        {
+            logger.LogError(
+                "ReEx gives registration {RegistrationNumber} no material we know, so its pages cannot be built",
+                registrationNumber
+            );
+            return Results.StatusCode(StatusCodes.Status500InternalServerError);
+        }
+
         return Results.Ok(
-            Response(current, registrationId, status.Value, organisation.Name, organisation.ReExOrganisationId)
+            new RegistrationStatusResponse(
+                registration.RegistrationId,
+                registration.RegistrationNumber,
+                status.Value,
+                organisation.Name,
+                material,
+                registration.GlassRecyclingProcess,
+                registration.IsExporter,
+                registration.SiteAddress,
+                organisation.ReExOrganisationId
+            )
         );
     }
 
@@ -188,18 +200,8 @@ public static class RegistrationStatusEndpoints
             organisationName,
             current.Material,
             current.GlassRecyclingProcess,
-            current.WasteProcessingType == WasteProcessingKind.Exporter,
-            SiteAddress(current.Site?.Address),
+            RegistrationPageFields.IsExporter(current),
+            RegistrationPageFields.SiteAddress(current),
             reExOrganisationId
         );
-
-    // As an accreditation application's site address is (Line1, town, postcode). An address with nothing in it
-    // is no address, so null rather than "".
-    private static string? SiteAddress(PostalAddress? address)
-    {
-        var joined = address is null
-            ? ""
-            : AddressFormatting.Join(address.Line1, address.TownOrCity, address.Postcode);
-        return joined.Length == 0 ? null : joined;
-    }
 }

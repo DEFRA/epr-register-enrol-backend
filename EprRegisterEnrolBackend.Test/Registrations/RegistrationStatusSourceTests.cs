@@ -88,4 +88,28 @@ public sealed class RegistrationStatusSourceTests
         result.StatusCode.Should().Be(500);
         _logger.Entries.Should().ContainSingle(e => e.LogLevel == LogLevel.Error && e.Message.Contains("reg-1"));
     }
+
+    // RA-925: a registration found by number in ReEx, which the domain model may have no record of, gets ReEx's status
+    // from the holder ReEx already gave.
+    [Fact]
+    public void ByReExRegistrationId_ReExAnswered_GivesReExsStatus()
+    {
+        var result = RegistrationStatusSource.Resolve(Holder("approved").Value!, "reg-1", _logger);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().Be(RegistrationStatus.Approved);
+        _logger.Entries.Should().BeEmpty();
+    }
+
+    // RA-925: as for a registration the domain model holds, a status ReEx doesn't have is bad data from the master.
+    [Fact]
+    public void ByReExRegistrationId_ReExStatusUnrecognised_FailsWithInternalServerError_AndLogsAnError()
+    {
+        var result = RegistrationStatusSource.Resolve(Holder("suspended").Value!, "reg-1", _logger);
+
+        result.StatusCode.Should().Be(500);
+        _logger.Entries.Should().ContainSingle(e =>
+            e.LogLevel == LogLevel.Error && e.Message.Contains("reg-1") && e.Message.Contains("reex-org-1")
+        );
+    }
 }
