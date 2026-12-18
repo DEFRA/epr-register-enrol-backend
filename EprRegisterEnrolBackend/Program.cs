@@ -232,6 +232,14 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     );
     builder.Services.AddHostedService<OrganisationNameCorrectionMigration>();
 
+    // RA-883: one-off correction of organisation 500038's registered address on its applications and
+    // its domain model organisation. Off by default; Enabled alone is a dry run (logs, writes
+    // nothing) - see the class comment.
+    builder.Services.Configure<OrganisationAddressCorrectionOptions>(
+        builder.Configuration.GetSection(OrganisationAddressCorrectionOptions.SectionName)
+    );
+    builder.Services.AddHostedService<OrganisationAddressCorrectionMigration>();
+
     // RA-816: one-off re-read from ReEx of the status of registrations stored as Created.
     // Off by default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
     builder.Services.Configure<RegistrationStatusBackfillOptions>(
