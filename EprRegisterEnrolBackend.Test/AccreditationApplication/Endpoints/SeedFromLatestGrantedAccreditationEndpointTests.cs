@@ -354,4 +354,49 @@ public class SeedFromLatestGrantedAccreditationEndpointTests
             .AccreditationReference.Should()
             .Be(NumberFor(Year), "last year's number carried on to this year");
     }
+
+    // RA-928: when ReEx holds neither last year nor the year it was seeded from, seeding fails.
+    [Fact]
+    public async Task When_ReEx_holds_neither_last_year_nor_the_year_the_approval_was_seeded_from_seeding_fails()
+    {
+        HeldHere(Year - 1, configure: a => a.SourceYear = Year - 2);
+
+        var response = await PostSeed();
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _factory.FakePersistence.GetByOrganisationAsync(OrganisationId))
+            .Should()
+            .ContainSingle("only the earlier approval is held");
+    }
+
+    // RA-928: an approval seeded from last year itself has no earlier year to ask ReEx for.
+    [Fact]
+    public async Task When_the_approval_was_seeded_from_last_year_ReEx_is_not_asked_again()
+    {
+        HeldHere(Year - 1, configure: a => a.SourceYear = Year - 1);
+
+        var response = await PostSeed();
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await _factory
+            .MockReExAdapter.Received(1)
+            .GetAccreditationAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<MaterialType>(),
+                Arg.Any<int>()
+            );
+    }
+
+    // RA-928: a renewal seeded that way renews again: last year's approval was itself seeded from
+    // the year ReEx still holds, as was the one before it.
+    [Fact]
+    public async Task An_approval_seeded_by_the_fallback_seeds_the_next_renewal_from_the_same_year()
+    {
+        HeldHere(Year - 2, configure: a => a.SourceYear = Year - 3);
+        HeldHere(Year - 1, configure: a => a.SourceYear = Year - 3);
+        ReExHolds(Year - 3);
+
+        ShouldBeSeededFrom(await Created(await PostSeed()), Year - 3);
+    }
 }

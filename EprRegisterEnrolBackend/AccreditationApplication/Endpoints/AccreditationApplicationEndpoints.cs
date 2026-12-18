@@ -747,6 +747,7 @@ public static class AccreditationApplicationEndpoints
             && latestGranted?.SourceYear is { } grantedSourceYear
             && grantedSourceYear < lastYear
         )
+        {
             return (
                 await reExAdapter.GetAccreditationAsync(
                     organisationId,
@@ -757,6 +758,7 @@ public static class AccreditationApplicationEndpoints
                 grantedSourceYear,
                 latestGranted
             );
+        }
         return (result, lastYear, latestGranted);
     }
 
