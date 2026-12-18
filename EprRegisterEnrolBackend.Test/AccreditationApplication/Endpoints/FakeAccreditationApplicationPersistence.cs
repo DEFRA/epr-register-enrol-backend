@@ -413,6 +413,14 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
                 .ToList()
         );
 
+    public Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAsync(
+        int orgId,
+        CancellationToken cancellationToken = default
+    ) =>
+        Task.FromResult<IReadOnlyList<AccreditationApplicationModel>>(
+            _store.Where(a => a.OrgId == orgId).Select(ShallowCopy).ToList()
+        );
+
     public Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAndYearAsync(
         int orgId,
         int year,
