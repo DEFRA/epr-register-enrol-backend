@@ -5,13 +5,15 @@ using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.ReEx;
+using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Utils;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
 public class StubReExApiAdapter(
     FakeOrganisationPersistence fakeOrgs,
-    ILogger<StubReExApiAdapter> logger
+    ILogger<StubReExApiAdapter> logger,
+    RegistrationVersionStore? registrations = null
 ) : IReExApiAdapter
 {
     private static readonly (string Country, bool IsEu, bool IsOecd)[] StubSiteData =
@@ -422,6 +424,42 @@ public class StubReExApiAdapter(
         }
 
         return ReExResult<string?>.Success("approved", 200);
+    }
+
+    // RA-925: the stub's registry has no registration numbers of its own: the seeds number a registration for the
+    // year they run in, in the domain model. So the stub finds the number there, then answers as
+    // GetRegistrationHolderAsync does, with the rest of the registration as the domain model holds it.
+    public async Task<ReExResult<ReExRegistration>> GetRegistrationByNumberAsync(
+        string organisationId,
+        string registrationNumber,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var current = registrations is null
+            ? null
+            : await registrations.FindCurrentByRegistrationNumberAsync(registrationNumber, cancellationToken);
+        if (current?.ReExRegistrationId is not { } registrationId)
+            return ReExResult<ReExRegistration>.Fail(
+                new ReExError(ReExErrorKind.NotFound, $"Registration {registrationNumber} not found"),
+                404
+            );
+
+        var holder = await GetRegistrationHolderAsync(organisationId, registrationId, cancellationToken);
+        if (!holder.IsSuccess)
+            return ReExResult<ReExRegistration>.Fail(holder.Error!, holder.StatusCode);
+
+        return ReExResult<ReExRegistration>.Success(
+            new ReExRegistration(
+                holder.Value!,
+                registrationId,
+                registrationNumber,
+                current.Material,
+                current.GlassRecyclingProcess,
+                RegistrationPageFields.IsExporter(current),
+                RegistrationPageFields.SiteAddress(current)
+            ),
+            200
+        );
     }
 
     public async Task<ReExResult<Nation>> GetNationAsync(
