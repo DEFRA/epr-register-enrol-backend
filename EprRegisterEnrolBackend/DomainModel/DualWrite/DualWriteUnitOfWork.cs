@@ -59,11 +59,7 @@ public sealed class DualWriteUnitOfWork(
                 ex.Rule,
                 applicationId
             );
-            return Results.Problem(
-                statusCode: StatusCodes.Status409Conflict,
-                title: "The change breaks a rule of the domain model.",
-                extensions: new Dictionary<string, object?> { ["rule"] = ex.Rule.ToString() }
-            );
+            return DomainRuleProblem.Create(ex.Rule);
         }
         catch (Exception ex)
         {
