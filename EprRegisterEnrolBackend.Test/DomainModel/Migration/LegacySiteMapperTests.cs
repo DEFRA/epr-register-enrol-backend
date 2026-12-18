@@ -98,6 +98,34 @@ public class LegacySiteMapperTests
     }
 
     [Fact]
+    public void ProposedChanges_OrsStoredWithOverLongCoordinates_SameAsApplicationCopy_IsNull()
+    {
+        // RA-914: the application's copy trims to 10 d.p. as it is set; an ORS stored before that rule still holds the
+        // longer text, which must not count as a proposed change (or an OrsDetailsDiffer conflict).
+        const string overLong = "51.123456789012345, -0.123456789012345";
+        var ors = LegacySiteMapper.NewOverseasSite(RegistrationId, Site());
+        ors.Coordinates = overLong;
+        var site = Site();
+        site.Coordinates = overLong;
+
+        Assert.Null(LegacySiteMapper.ProposedChanges(ors, site));
+    }
+
+    [Fact]
+    public void ProposedChanges_OrsStoredWithOverLongCoordinates_ApplicationCopyMoved_HoldsTheTrimmedCopy()
+    {
+        var ors = LegacySiteMapper.NewOverseasSite(RegistrationId, Site());
+        ors.Coordinates = "51.123456789012345, -0.123456789012345";
+        var site = Site();
+        site.Coordinates = "52.123456789012345, -0.123456789012345";
+
+        var changes = LegacySiteMapper.ProposedChanges(ors, site)!;
+
+        Assert.Equal(["coordinates"], changes.Names);
+        Assert.Equal("52.1234567890, -0.1234567890", changes["coordinates"].AsString);
+    }
+
+    [Fact]
     public void ProposedChanges_HoldsOnlyTheFieldsThatDiffer()
     {
         var ors = LegacySiteMapper.NewOverseasSite(RegistrationId, Site());
