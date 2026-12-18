@@ -81,6 +81,7 @@ public class SeedFromLatestGrantedAccreditationEndpointTests
                             MaterialType = MaterialType.Plastic,
                             Year = year,
                             OrganisationName = "Lapsed Ltd",
+                            RegistrationReference = "R26ER0001239999PL",
                             OverseasSites = [],
                         },
                         200
@@ -268,5 +269,51 @@ public class SeedFromLatestGrantedAccreditationEndpointTests
         var response = await PostSeed();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+    }
+
+    // RA-928: last year's accreditation approved here was seeded from the year before, and ReEx,
+    // which keeps one accreditation per registration, still holds only that year. The renewal
+    // seeds from the year last year's was seeded from.
+    [Fact]
+    public async Task When_ReEx_has_no_last_year_approved_here_seeds_from_the_year_that_approval_was_seeded_from()
+    {
+        HeldHere(Year - 1, configure: a => a.SourceYear = Year - 2);
+        ReExHolds(Year - 2);
+
+        ShouldBeSeededFrom(await Created(await PostSeed()), Year - 2);
+    }
+
+    // RA-928: seeded that way, it still renews last year's number approved here, not the older
+    // one ReEx holds.
+    [Fact]
+    public async Task Seeded_from_the_year_before_last_it_is_a_continuous_renewal_of_last_years_approval()
+    {
+        HeldHere(Year - 1, configure: a => a.SourceYear = Year - 2);
+        ReExHolds(Year - 2);
+        var seeded = await PostSeed();
+        seeded.StatusCode.Should().Be(HttpStatusCode.Created);
+        var applicationId = (
+            await seeded.Content.ReadFromJsonAsync<JsonElement>(
+                TestContext.Current.CancellationToken
+            )
+        )
+            .GetProperty("applicationId")
+            .GetString();
+
+        var response = await _client.PostAsync(
+            $"/api/v1/accreditation-applications/{OrganisationId}/{applicationId}/accreditation-number",
+            content: null,
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (
+            await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+                JsonOptions,
+                TestContext.Current.CancellationToken
+            )
+        )!
+            .AccreditationReference.Should()
+            .Be("A29ER0001230042PL");
     }
 }
