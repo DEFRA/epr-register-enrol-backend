@@ -21,6 +21,7 @@ public sealed class DomainModelReconciliationService(
     // Well under the 16 KB at which the container runtime splits a line (README, logging from one-off jobs).
     private const int MaxLineCharacters = 8000;
     private const string RecordSeparator = "; ";
+    private const int MoreFieldsReserve = 30;
 
     internal Func<string?> CdpEnvironment { get; init; } =
         TestOrganisationsConfig.ReadCdpEnvironment;
@@ -131,34 +132,72 @@ public sealed class DomainModelReconciliationService(
         }
     }
 
-    // RA-905: one line for every field and reason. A line per pair would be a burst of Warning lines.
-    private void LogModelOnlyReasons(IReadOnlyList<ModelOnlyReasonCount> reasons)
-    {
-        if (reasons.Count == 0)
-        {
-            return;
-        }
-
-        logger.LogWarning(
-            "DomainModelReconciliation model-only reasons: {Reasons}",
-            string.Join(", ", reasons.Select(r => $"{r.Field}={r.Reason}:{r.Applications}"))
+    // RA-905: every field and reason, folded into as few lines as fit. A line per pair would be a burst of Warning lines.
+    private void LogModelOnlyReasons(IReadOnlyList<ModelOnlyReasonCount> reasons) =>
+        LogPacked(
+            reasons.Select(r => $"{r.Field}={r.Reason}:{r.Applications}").ToList(),
+            ", ",
+            "DomainModelReconciliation model-only reasons {First}-{Last} of {Total}: {Records}",
+            "DomainModelReconciliation model-only reasons not listed: {Count}"
         );
-    }
 
     // RA-905: which application, which field and why, so a NoSource can be traced to one document. Ids, paths and
     // reason names only. Several applications to a line, as the README asks of a job that logs a lot, and capped in
     // applications and in lines so one bad run cannot flood the log; what is left out is counted.
-    private void LogModelOnlyApplications(IReadOnlyList<ModelOnlyApplication> applications)
+    private void LogModelOnlyApplications(IReadOnlyList<ModelOnlyApplication> applications) =>
+        LogPacked(
+            applications.Take(MaxListedApplications).Select(Record).ToList(),
+            RecordSeparator,
+            "DomainModelReconciliation model-only applications {First}-{Last} of {Total}: {Records}",
+            "DomainModelReconciliation model-only applications not listed: {Count}",
+            applications.Count
+        );
+
+    // One application's fields, cut to what a line holds when there are too many, and saying how many were left out.
+    private static string Record(ModelOnlyApplication application)
+    {
+        var prefix = $"{application.Id}: ";
+        var parts = application.Fields.Select(f => $"{f.Field}={f.Reason}").ToList();
+        var whole = prefix + string.Join(", ", parts);
+        if (whole.Length <= MaxLineCharacters)
+        {
+            return whole;
+        }
+
+        var kept = new System.Text.StringBuilder(prefix);
+        var shown = 0;
+        foreach (var part in parts)
+        {
+            if (kept.Length + part.Length + 2 + MoreFieldsReserve > MaxLineCharacters)
+            {
+                break;
+            }
+
+            kept.Append(shown > 0 ? ", " : string.Empty).Append(part);
+            shown++;
+        }
+
+        return $"{kept}, +{parts.Count - shown} more fields";
+    }
+
+    // Packs the records into lines of at most MaxLineCharacters, at most MaxDetailLines of them, and counts what was left
+    // out. The limit is hard: a record longer than a whole line is cut to fit.
+    private void LogPacked(
+        IReadOnlyList<string> records,
+        string separator,
+        string lineTemplate,
+        string leftOutTemplate,
+        int? total = null
+    )
     {
         var lines = new List<(int First, int Count, string Text)>();
         var current = new System.Text.StringBuilder();
         var first = 0;
         var count = 0;
-        for (var i = 0; i < Math.Min(applications.Count, MaxListedApplications); i++)
+        for (var i = 0; i < records.Count; i++)
         {
-            var record =
-                $"{applications[i].Id}: {string.Join(", ", applications[i].Fields.Select(f => $"{f.Field}={f.Reason}"))}";
-            if (count > 0 && current.Length + record.Length + RecordSeparator.Length > MaxLineCharacters)
+            var record = records[i].Length <= MaxLineCharacters ? records[i] : records[i][..(MaxLineCharacters - 3)] + "...";
+            if (count > 0 && current.Length + record.Length + separator.Length > MaxLineCharacters)
             {
                 lines.Add((first, count, current.ToString()));
                 current.Clear();
@@ -166,12 +205,7 @@ public sealed class DomainModelReconciliationService(
                 count = 0;
             }
 
-            if (count > 0)
-            {
-                current.Append(RecordSeparator);
-            }
-
-            current.Append(record);
+            current.Append(count > 0 ? separator : string.Empty).Append(record);
             count++;
         }
 
@@ -183,22 +217,14 @@ public sealed class DomainModelReconciliationService(
         var listed = 0;
         foreach (var (start, size, text) in lines.Take(MaxDetailLines))
         {
-            logger.LogWarning(
-                "DomainModelReconciliation model-only applications {First}-{Last} of {Total}: {Records}",
-                start + 1,
-                start + size,
-                applications.Count,
-                text
-            );
+            logger.LogWarning(lineTemplate, start + 1, start + size, total ?? records.Count, text);
             listed += size;
         }
 
-        if (applications.Count > listed)
+        var all = total ?? records.Count;
+        if (all > listed)
         {
-            logger.LogWarning(
-                "DomainModelReconciliation model-only applications not listed: {Count}",
-                applications.Count - listed
-            );
+            logger.LogWarning(leftOutTemplate, all - listed);
         }
     }
 }

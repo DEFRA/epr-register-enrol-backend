@@ -133,6 +133,50 @@ public sealed class ModelOnlyClassifierTests
             .Be(ModelOnlyReason.SiblingHoldsValue);
     }
 
+    // Chris, PR 373 (approval note): every field the projection takes from the Registration is registration-level.
+    [Theory]
+    [InlineData("siteAddress")]
+    [InlineData("registrationReference")]
+    [InlineData("isExporter")]
+    [InlineData("materialType")]
+    public void ARegistrationFieldOnlyAnotherRegistrationHolds_IsNotExplained(string field)
+    {
+        var value = field == "isExporter" ? (BsonValue)true : "x";
+        var legacy = Application(Registration);
+        var projected = Application(Registration, (field, value));
+        var sibling = Application("reg-2", (field, value));
+
+        Classify(legacy, projected, field, sibling).Should().Be(ModelOnlyReason.NoSource);
+    }
+
+    [Theory]
+    [InlineData("siteAddress")]
+    [InlineData("registrationReference")]
+    public void ARegistrationFieldASiblingInTheSameRegistrationHolds_IsExplained(string field)
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, (field, "x"));
+        var sibling = Application(Registration, (field, "x"));
+
+        Classify(legacy, projected, field, sibling).Should().Be(ModelOnlyReason.SiblingHoldsValue);
+    }
+
+    [Theory]
+    [InlineData("siteAddress")]
+    [InlineData("registrationReference")]
+    public void ARegistrationFieldIsSeededFromReExOnlyWhenTheRegistrationWas(string field)
+    {
+        var legacy = Application(Registration);
+        var projected = Application(Registration, (field, "x"));
+
+        ClassifyFrom(new ModelOnlyOrigin(false, true), legacy, projected, field)
+            .Should()
+            .Be(ModelOnlyReason.SeededFromReEx);
+        ClassifyFrom(new ModelOnlyOrigin(true, false), legacy, projected, field)
+            .Should()
+            .Be(ModelOnlyReason.NoSource);
+    }
+
     [Fact]
     public void APathInsideAList_IsNotExplainedEvenFromAReExSeed()
     {

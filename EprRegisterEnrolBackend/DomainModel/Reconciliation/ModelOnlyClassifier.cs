@@ -36,15 +36,19 @@ internal sealed record ModelOnlyFinding(string Path, ModelOnlyReason Reason);
 /// </summary>
 internal static class ModelOnlyClassifier
 {
-    // Held once per registration in the model, so only an application of the same registration can explain them.
-    // Every other field is held once per organisation.
+    // Held once per registration in the model, so only an application of the same registration can explain them: every
+    // field ApplicationProjection takes from the Registration. Every other field is held once per organisation.
     private static readonly HashSet<string> s_registrationFields =
     [
+        "siteAddress",
         "permitNumbers",
-        "nation",
-        "glassRecyclingProcess",
-        "previousRegistrationNumbers",
+        "isExporter",
         "wasteProcessingType",
+        "nation",
+        "materialType",
+        "glassRecyclingProcess",
+        "registrationReference",
+        "previousRegistrationNumbers",
     ];
 
     public static bool IsExplained(ModelOnlyReason reason) => reason != ModelOnlyReason.NoSource;

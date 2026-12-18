@@ -81,7 +81,7 @@ public class DomainModelReconciliationServiceTests
         var messages = _logger.Entries.Select(e => e.Message).ToList();
         messages.Should().Contain(m => m.Contains("modelOnlyExplained=1 modelOnlyUnexplained=1"));
         // One line for every field and reason (a burst of one line per pair breaks the logging README's rule).
-        var reasons = messages.Should().ContainSingle(m => m.Contains("model-only reasons:")).Subject;
+        var reasons = messages.Should().ContainSingle(m => m.Contains("model-only reasons 1-2 of 2:")).Subject;
         reasons.Should().Contain("permitNumbers=NoSource:1").And.Contain("permitNumbers=SiblingHoldsValue:1");
         var applications = messages.Should().ContainSingle(m => m.Contains("model-only applications ")).Subject;
         applications
@@ -142,6 +142,57 @@ public class DomainModelReconciliationServiceTests
         lines.Count.Should().BeGreaterThan(1).And.BeLessThanOrEqualTo(21);
         lines.Should().OnlyContain(e => e.Message.Length < 10_000);
         _logger.Entries.Should().Contain(e => e.Message.Contains("model-only applications not listed:"));
+    }
+
+    // Chris, PR 373 (approval note): the line size is a hard limit, not a target.
+    [Fact]
+    public void Log_OneApplicationWithMoreFieldsThanALineHolds_IsCutToTheLimitAndSaysSo()
+    {
+        using var service = Service("test");
+        var fields = Enumerable.Range(0, 600).Select(i => new ModelOnlyPathReason($"someVeryLongFieldName{i}", "SiblingHoldsValue")).ToList();
+        var report = new ReconciliationReport(
+            1, 0, 1, 0, 0, 0,
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            []
+        )
+        {
+            ModelOnlyApplications = [new ModelOnlyApplication(ObjectId.GenerateNewId(), fields)],
+        };
+
+        service.Log(report);
+
+        var line = _logger.Entries.Single(e => e.Message.Contains("model-only applications ")).Message;
+        line.Length.Should().BeLessThan(10_000);
+        line.Should().MatchRegex(@"\+\d+ more fields");
+    }
+
+    [Fact]
+    public void Log_ManyFieldAndReasonPairs_AreFoldedUnderTheSameLimitWithTheRestCounted()
+    {
+        using var service = Service("test");
+        var reasons = Enumerable
+            .Range(0, 3000)
+            .Select(i => new ModelOnlyReasonCount($"overseasSites.sites[].someVeryLongFieldName{i}", "NoSource", 1))
+            .ToList();
+        var report = new ReconciliationReport(
+            1, 0, 1, 0, 0, 0,
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            new Dictionary<string, long>(),
+            []
+        )
+        {
+            ModelOnlyReasons = reasons,
+        };
+
+        service.Log(report);
+
+        var lines = _logger.Entries.Where(e => e.Message.Contains("model-only reasons")).ToList();
+        lines.Count.Should().BeInRange(2, 21);
+        lines.Should().OnlyContain(e => e.Message.Length < 10_000);
+        _logger.Entries.Should().Contain(e => e.Message.Contains("model-only reasons not listed:"));
     }
 
     private async Task WaitForLogsAsync(int count)
