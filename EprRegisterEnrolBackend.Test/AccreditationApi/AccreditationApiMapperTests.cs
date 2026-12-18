@@ -931,6 +931,16 @@ public class AccreditationApiMapperTests
         json.GetProperty("selected").GetBoolean().Should().BeTrue();
     }
 
+    // RA-914: a site saved with more than 10 d.p. before they were trimmed goes out cut to 10 d.p.
+    [Fact]
+    public void OverseasSites_SavedWithMoreThanTenDecimalPlaces_GoOutTrimmed()
+    {
+        var site = Site(s => s.Coordinates = "53.55111111111111, 9.99377777777777");
+
+        OverseasSite(site).GetProperty("coordinates").GetString().Should().Be("53.5511111111, 9.9937777777");
+        RegistrationSite(site).GetProperty("coordinates").GetString().Should().Be("53.5511111111, 9.9937777777");
+    }
+
     [Fact]
     public void RegistrationOverseasSite_LeavesOutWhatTheApplicationDoesNotNeedToShare()
     {

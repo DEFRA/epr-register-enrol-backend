@@ -114,7 +114,9 @@ public static class UpdateOverseasSiteRules
         Locked(ChangeRequestRules.Country, body.Country is not null && !SameText(body.Country, site.Country));
         Locked(
             ChangeRequestRules.Coordinates,
-            body.Coordinates is not null && !SameText(body.Coordinates, site.Coordinates)
+            // RA-914: the body arrives trimmed to 10 d.p., so a held value with more is compared trimmed too.
+            body.Coordinates is not null
+                && !SameText(body.Coordinates, CoordinatesValidation.TrimToMaxDecimalPlaces(site.Coordinates))
         );
         Locked(
             ChangeRequestRules.OperationCodes,

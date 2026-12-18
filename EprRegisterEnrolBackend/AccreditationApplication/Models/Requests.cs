@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using EprRegisterEnrolBackend.Utils;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Models;
 
@@ -106,7 +107,7 @@ public record AddOverseasSiteRequest : IOverseasSiteRequestFields
     public string? AddressLine2 { get; set; }
     public required string TownOrCity { get; set; }
     public required string Country { get; set; }
-    public string? Coordinates { get; set; }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public required string ContactName { get; set; }
     public required string ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
@@ -125,7 +126,7 @@ public record PromoteOverseasSiteRequest : IOverseasSiteRequestFields
     public string? AddressLine2 { get; set; }
     public required string TownOrCity { get; set; }
     public required string Country { get; set; }
-    public string? Coordinates { get; set; }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public required string ContactName { get; set; }
     public required string ContactEmail { get; set; }
     public string? ContactPhone { get; set; }

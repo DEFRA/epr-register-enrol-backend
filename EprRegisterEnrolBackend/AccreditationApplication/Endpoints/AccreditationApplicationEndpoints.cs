@@ -2070,11 +2070,13 @@ public static class AccreditationApplicationEndpoints
     // three ways: (1) Selected/RegisteredNowAccredited are deliberately left untouched - the site
     // is already selected/accredited, this isn't a promotion; (2) OperationCodes go through the
     // same application/material-type-aware ValidateOperationCodesForSite check
-    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) a
-    // BES-evidence invalidation on Country/ConditionsOfExport change (gap 5), and an audit record
-    // of any operation-code change (gap 3, matching PatchRecyclingOperations' regulator-driven
-    // audit trail). RA-486 removed the old gap 1 orphaned-interim-site guard - the ORS's
-    // OperationCodes and any attached interim site are independent now.
+    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) BES
+    // evidence is kept on a Country/ConditionsOfExport change - a Completed BES section is reopened,
+    // via ReopenBesEvidenceIfIncomplete, only when a selected site now needs evidence and has none
+    // (RA-915) - and an audit record of any operation-code change (gap 3, matching
+    // PatchRecyclingOperations' regulator-driven audit trail). RA-486 removed the old gap 1
+    // orphaned-interim-site guard - the ORS's OperationCodes and any attached interim site are
+    // independent now.
     private static async Task<IResult> UpdateOverseasSite(
         string organisationId,
         string applicationId,
@@ -2169,6 +2171,21 @@ public static class AccreditationApplicationEndpoints
         return result;
     }
 
+    // RA-915: editing, promoting or reverting a site never removes its BES evidence (it used to be
+    // cleared whenever the country or conditions-of-export answer changed, even Türkiye→Turkey or a
+    // first answer). Instead the BES section is worked out again from what's uploaded: a Completed
+    // section goes back to InProgress only when some selected site now needs evidence and doesn't
+    // have it, by the same rule that gates marking it Completed (IsBesEvidenceComplete). Any other
+    // status (NotStarted, InProgress, Queried) is left alone.
+    private static void ReopenBesEvidenceIfIncomplete(AccreditationApplicationModel application)
+    {
+        if (
+            application.BesEvidence?.SectionStatus == SectionStatus.Completed
+            && !SectionStatusService.IsBesEvidenceComplete(application.OverseasSites)
+        )
+            application.BesEvidence.SectionStatus = SectionStatus.InProgress;
+    }
+
     // UpdateOverseasSite's read-check-write, inside the unit of work's callback. Reports a failure,
     // or the edited site with the operation codes it had before, for the audit record.
     private static async Task<(
@@ -2217,12 +2234,6 @@ public static class AccreditationApplicationEndpoints
         )
             return (codesError, null, null);
 
-        // Gap 5: BES evidence is tied to Country/ConditionsOfExport - either changing makes any
-        // previously uploaded evidence and a Completed section status stale.
-        var besEvidenceInvalidated =
-            site.Country != request.Country
-            || site.ConditionsOfExport != request.ConditionsOfExport;
-
         // Snapshot current fields (undo target) before overwriting - same as PromoteOverseasSite.
         site.PreviousSites.Add(SnapshotSiteFields(site));
 
@@ -2234,14 +2245,8 @@ public static class AccreditationApplicationEndpoints
         // Deliberately NOT setting Selected/RegisteredNowAccredited here, unlike Promote - this is
         // an in-place edit of an already-selected/accredited site, not a promotion.
 
-        if (besEvidenceInvalidated)
-        {
-            site.BesEvidence?.BesEvidenceUploads.Clear();
-            if (application.BesEvidence?.SectionStatus == SectionStatus.Completed)
-                application.BesEvidence.SectionStatus = SectionStatus.InProgress;
-        }
-
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         var updated = await persistence.UpdateAsync(application, session);
@@ -2332,6 +2337,7 @@ public static class AccreditationApplicationEndpoints
         site.RegisteredNowAccredited = true;
 
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         if (application.ApplicationStatus == ApplicationStatus.Saved)
@@ -2402,6 +2408,7 @@ public static class AccreditationApplicationEndpoints
         site.RegisteredNowAccredited = false;
 
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         var updated = await persistence.UpdateAsync(application, session);
@@ -3342,8 +3349,9 @@ public static class AccreditationApplicationEndpoints
         // RA-470 gap 6: OverseasSites/BesEvidence are exporter-only sections (both are null for a
         // non-exporter application, see AccreditationApplicationModel), so these two checks are
         // gated on IsExporter - a non-exporter must not be blocked by sections it never has. This
-        // is what gives UpdateOverseasSite's BES-evidence InProgress reset (gap 5) real teeth:
-        // without it, that reset would only change a task-list label, never actually block submit.
+        // is what gives the BES-evidence InProgress reset on a site edit/promote/revert (RA-915,
+        // ReopenBesEvidenceIfIncomplete) real teeth: without it, that reset would only change a
+        // task-list label, never actually block submit.
         if (
             application.Prns.SectionStatus != SectionStatus.Completed
             || application.BusinessPlan.SectionStatus != SectionStatus.Completed
