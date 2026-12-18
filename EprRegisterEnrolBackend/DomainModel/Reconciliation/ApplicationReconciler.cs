@@ -110,7 +110,7 @@ public sealed class ApplicationReconciler(
                 return;
             }
 
-            tally.Record(id, comparison.Found, comparison.ConflictKinds);
+            tally.Record(id, comparison.Found, comparison.ConflictKinds, comparison.ModelOnly);
         }
         // One document that cannot be read or projected is a finding for the report, not a reason to lose the report.
         catch (Exception ex)
@@ -123,7 +123,8 @@ public sealed class ApplicationReconciler(
 
     private sealed record Comparison(
         DocumentDifferences Found,
-        IReadOnlyCollection<MigrationConflictKind> ConflictKinds
+        IReadOnlyCollection<MigrationConflictKind> ConflictKinds,
+        IReadOnlyList<ModelOnlyFinding> ModelOnly
     );
 
     // Null when the application has not been migrated. Conflicts are only looked up for an application that differs.
@@ -140,18 +141,64 @@ public sealed class ApplicationReconciler(
             return null;
         }
 
-        var differences = Differences(legacy, sources);
+        var (differences, legacyDocument, projectedDocument) = Differences(legacy, sources);
         IReadOnlyCollection<MigrationConflictKind> kinds =
             differences.Paths.Count > 0
                 ? await conflicts.KindsForApplicationAsync(id, session, cancellationToken)
                 : [];
-        return new Comparison(differences, kinds);
+        var modelOnly =
+            differences.ModelOnly.Count > 0
+                ? ModelOnlyClassifier.Classify(
+                    legacyDocument,
+                    projectedDocument,
+                    await SiblingsAsync(id, legacy.OrganisationId, differences.ModelOnly, session, cancellationToken),
+                    differences.ModelOnly,
+                    new ModelOnlyOrigin(
+                        sources.Organisation?.Source.System == SourceSystem.ReEx,
+                        sources.Registration?.Source.System == SourceSystem.ReEx
+                    )
+                )
+                : [];
+        return new Comparison(differences, kinds, modelOnly);
     }
 
-    private static DocumentDifferences Differences(
-        AccreditationApplicationModel legacy,
-        ApplicationSources sources
+    // RA-905: the organisation's other applications, read only for an application with a model-only value, and only the
+    // fields that could explain it. The same snapshot as the comparison, so a live write cannot change the answer.
+    private async Task<List<BsonDocument>> SiblingsAsync(
+        ObjectId id,
+        string organisationId,
+        IEnumerable<string> modelOnlyPaths,
+        IClientSessionHandle session,
+        CancellationToken cancellationToken
     )
+    {
+        var fields = modelOnlyPaths
+            .Select(path => path.Split('.')[0].Replace("[]", string.Empty, StringComparison.Ordinal))
+            .Concat(["registrationId", "registrationReference", "previousRegistrationNumbers"])
+            .Distinct()
+            .ToList();
+        var projection = Builders<BsonDocument>.Projection.Include("_id");
+        foreach (var field in fields)
+        {
+            projection = projection.Include(field);
+        }
+
+        var filter = Builders<BsonDocument>.Filter;
+        return await clientFactory
+            .GetCollection<BsonDocument>(DomainModelCollections.LegacyApplications)
+            .Find(
+                session,
+                filter.Eq("organisationId", organisationId) & filter.Ne("_id", id)
+            )
+            .Project(projection)
+            .ToListAsync(cancellationToken);
+    }
+
+    private static (
+        DocumentDifferences Differences,
+        BsonDocument Legacy,
+        BsonDocument Projected
+    ) Differences(AccreditationApplicationModel legacy, ApplicationSources sources)
     {
         NormaliseSites(legacy, sources);
         var projected = ApplicationProjection.ToLegacy(sources);
@@ -164,13 +211,12 @@ public sealed class ApplicationReconciler(
             site.WithdrawnInterimSiteIds.Sort();
         }
 
-        var differences = BsonDifferences.Compare(
-            legacy.ToBsonDocument(),
-            projected.ToBsonDocument()
-        );
+        var legacyDocument = legacy.ToBsonDocument();
+        var projectedDocument = projected.ToBsonDocument();
+        var differences = BsonDifferences.Compare(legacyDocument, projectedDocument);
         differences.Paths.ExceptWith(s_ignored);
         differences.ModelOnly.IntersectWith(differences.Paths);
-        return differences;
+        return (differences, legacyDocument, projectedDocument);
     }
 
     // What the migration does on purpose: promote a pre-RA-603 singular interim site, renumber once (Q30b), and turn
@@ -228,6 +274,11 @@ public sealed class ApplicationReconciler(
         private long _acceptedConflicts;
         private long _unreadable;
         private readonly Dictionary<string, long> _unreadableKinds = [];
+        private readonly Dictionary<(string Field, ModelOnlyReason Reason), long> _modelOnlyReasons =
+            [];
+        private readonly List<ModelOnlyApplication> _modelOnlyApplications = [];
+        private long _modelOnlyExplained;
+        private long _modelOnlyUnexplained;
 
         public long Applications { get; set; }
         public long NotMigrated { get; set; }
@@ -235,7 +286,8 @@ public sealed class ApplicationReconciler(
         public void Record(
             ObjectId id,
             DocumentDifferences differences,
-            IReadOnlyCollection<MigrationConflictKind> conflictKinds
+            IReadOnlyCollection<MigrationConflictKind> conflictKinds,
+            IReadOnlyList<ModelOnlyFinding> modelOnlyFindings
         )
         {
             var paths = differences.Paths;
@@ -265,6 +317,39 @@ public sealed class ApplicationReconciler(
 
             _withDifferences++;
             Sample(id);
+            RecordModelOnlyReasons(id, modelOnlyFindings);
+        }
+
+        // RA-905: an application is explained only when every value only the model holds has a reason; one NoSource
+        // makes it unexplained.
+        private void RecordModelOnlyReasons(ObjectId id, IReadOnlyList<ModelOnlyFinding> findings)
+        {
+            if (findings.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var finding in findings)
+            {
+                var key = (finding.Path, finding.Reason);
+                _modelOnlyReasons[key] = _modelOnlyReasons.GetValueOrDefault(key) + 1;
+            }
+
+            if (findings.All(f => ModelOnlyClassifier.IsExplained(f.Reason)))
+            {
+                _modelOnlyExplained++;
+            }
+            else
+            {
+                _modelOnlyUnexplained++;
+            }
+
+            _modelOnlyApplications.Add(
+                new ModelOnlyApplication(
+                    id,
+                    findings.Select(f => new ModelOnlyPathReason(f.Path, f.Reason.ToString())).ToList()
+                )
+            );
         }
 
         public void RecordUnreadable(ObjectId id, Exception ex)
@@ -309,6 +394,22 @@ public sealed class ApplicationReconciler(
                 _differences,
                 _modelOnly,
                 _sample
-            );
+            )
+            {
+                ModelOnlyExplained = _modelOnlyExplained,
+                ModelOnlyUnexplained = _modelOnlyUnexplained,
+                ModelOnlyReasons =
+                [
+                    .. _modelOnlyReasons
+                        .OrderBy(r => r.Key.Field, StringComparer.Ordinal)
+                        .ThenBy(r => r.Key.Reason)
+                        .Select(r => new ModelOnlyReasonCount(
+                            r.Key.Field,
+                            r.Key.Reason.ToString(),
+                            r.Value
+                        )),
+                ],
+                ModelOnlyApplications = _modelOnlyApplications,
+            };
     }
 }
