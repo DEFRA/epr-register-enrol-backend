@@ -4434,6 +4434,42 @@ public static class AccreditationApplicationEndpoints
         return result;
     }
 
+    // RA-927: Case Management issues the accreditation number before it pushes "approved", so an
+    // approval for an application with no number is refused (409, nothing written) rather than
+    // leaving an Approved application with no number, which the manage pages would show as the
+    // current accreditation with a blank number. Same rule and response as the dual-write sync
+    // (DomainRule.AccreditationNumberMissing, built by DomainRuleProblem), so Case Management gets
+    // one answer whichever write path runs. Logged at Error, not at the dual-write path's Warning:
+    // there a rule break is a refused write from any caller, but here Case Management has approved
+    // an application it should already have numbered, so the two services disagree and someone
+    // needs to investigate (the existing "5xx and Errors" alert reports it).
+    private static IResult? GuardApprovalNeedsAccreditationNumber(
+        ILogger logger,
+        AccreditationApplicationModel application,
+        ApplicationStatus? mappedStatus,
+        Guid workItemId,
+        string? correlationId
+    )
+    {
+        if (
+            mappedStatus != ApplicationStatus.Approved
+            || !string.IsNullOrWhiteSpace(application.AccreditationReference)
+        )
+            return null;
+
+        logger.LogError(
+            "StatusChangedFromCaseManagement: approved push refused, rule {Rule}: the application holds no accreditation number for workItemId={WorkItemId} applicationId={ApplicationId} correlationId={CorrelationId}",
+            DomainRule.AccreditationNumberMissing,
+            workItemId,
+            application.Id,
+            correlationId ?? "(absent)"
+        );
+        return DomainRuleProblem.Create(
+            DomainRule.AccreditationNumberMissing,
+            "The application holds no accreditation number, so it cannot be approved."
+        );
+    }
+
     private sealed record CaseManagementStatusPush(
         Guid WorkItemId,
         StatusChangedFromCaseManagementRequest Request,
@@ -4519,6 +4555,16 @@ public static class AccreditationApplicationEndpoints
                 false
             );
         }
+
+        var numberResult = GuardApprovalNeedsAccreditationNumber(
+            logger,
+            application,
+            mappedStatus,
+            workItemId,
+            correlationId
+        );
+        if (numberResult is not null)
+            return (numberResult, false);
 
         // RA-884: a determination made whilst a query is open closes the query. Case Management
         // pushes its close action (to awaiting-decision) for it; landing on a Queried application,

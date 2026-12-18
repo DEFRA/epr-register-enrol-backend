@@ -196,4 +196,105 @@ public class AccreditationApplicationEndpointsCaseManagementLoggingTests
         entry.Message.Should().Contain("actionId=sla-extend");
         entry.Message.Should().Contain("correlationId=(absent)");
     }
+
+    // RA-927: Case Management issues the accreditation number before it pushes "approved", so an
+    // approval landing on an application with no number is refused with 409 naming the rule the
+    // dual-write sync applies, logged at Error with the ids, and nothing is written. Before, it was
+    // applied, leaving an Approved application with no number that the manage pages showed as the
+    // current accreditation with a blank number.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task StatusChangedFromCaseManagement_ApprovedWithoutAccreditationNumber_Returns409AndLogsErrorAndWritesNothing(
+        string? accreditationReference
+    )
+    {
+        _factory.FakePersistence.Clear();
+        _factory.LogCapture.Clear();
+        var workItemId = Guid.NewGuid();
+        var watermark = DateTime.UtcNow.AddMinutes(-5);
+        var application = new AccreditationApplicationModel
+        {
+            Id = ObjectId.GenerateNewId(),
+            OrganisationId = "org-123",
+            Year = 2027,
+            MaterialType = MaterialType.Steel,
+            ApplicationStatus = ApplicationStatus.AwaitingDecision,
+            AccreditationReference = accreditationReference,
+            CaseManagementWorkItemId = workItemId,
+            CaseManagementStatusUpdatedAt = watermark,
+        };
+        _factory.FakePersistence.Seed(application);
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/case-management/{workItemId}/status",
+            new StatusChangedFromCaseManagementRequest
+            {
+                ToStateId = "approved",
+                ActionId = "confirm-applicant-contact",
+                OccurredAt = DateTime.UtcNow,
+                EffectiveDate = new DateOnly(2027, 3, 1),
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
+            .Should()
+            .Contain("\"rule\":\"AccreditationNumberMissing\"");
+        var entry = _factory
+            .LogCapture.Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Error)
+            .Subject;
+        entry.Message.Should().Contain("StatusChangedFromCaseManagement: approved push refused");
+        entry.Message.Should().Contain("AccreditationNumberMissing");
+        entry.Message.Should().Contain($"applicationId={application.Id}");
+        entry.Message.Should().Contain($"workItemId={workItemId}");
+        entry.Message.Should().Contain("correlationId=(absent)");
+        var stored = await _factory.FakePersistence.GetByCaseManagementWorkItemIdAsync(workItemId);
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.AwaitingDecision);
+        stored.AccreditedFrom.Should().BeNull();
+        stored.CaseManagementStatusUpdatedAt.Should().Be(watermark);
+    }
+
+    [Fact]
+    public async Task StatusChangedFromCaseManagement_ApprovedWithAccreditationNumber_IsAppliedWithNoError()
+    {
+        _factory.FakePersistence.Clear();
+        _factory.LogCapture.Clear();
+        var workItemId = Guid.NewGuid();
+        _factory.FakePersistence.Seed(
+            new AccreditationApplicationModel
+            {
+                Id = ObjectId.GenerateNewId(),
+                OrganisationId = "org-123",
+                Year = 2027,
+                MaterialType = MaterialType.Steel,
+                ApplicationStatus = ApplicationStatus.AwaitingDecision,
+                AccreditationReference = "A27ER5000270001ST",
+                CaseManagementWorkItemId = workItemId,
+                CaseManagementStatusUpdatedAt = DateTime.UtcNow.AddMinutes(-5),
+            }
+        );
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/case-management/{workItemId}/status",
+            new StatusChangedFromCaseManagementRequest
+            {
+                ToStateId = "approved",
+                ActionId = "confirm-applicant-contact",
+                OccurredAt = DateTime.UtcNow,
+                EffectiveDate = new DateOnly(2027, 3, 1),
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.FakePersistence.GetByCaseManagementWorkItemIdAsync(workItemId);
+        stored!.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        stored.AccreditedFrom.Should().Be(new DateOnly(2027, 3, 1));
+        _factory.LogCapture.Entries.Should().NotContain(e => e.LogLevel == LogLevel.Error);
+    }
 }
