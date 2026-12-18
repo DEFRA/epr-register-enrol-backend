@@ -30,14 +30,7 @@ public static class RegistrationStatusSource
     )
     {
         if (holder.IsSuccess)
-        {
-            return ReExRegistrationStatusMapper.Map(
-                holder.Value!.RegistrationStatus,
-                holder.Value.ReExOrganisationId,
-                current.ReExRegistrationId,
-                logger
-            );
-        }
+            return Resolve(holder.Value!, current.ReExRegistrationId, logger);
 
         logger.LogError(
             "ReEx could not give the status of registration {RegistrationId} under organisation {OrganisationId} "
@@ -51,4 +44,21 @@ public static class RegistrationStatusSource
             StatusCodes.Status503ServiceUnavailable
         );
     }
+
+    /// <summary>
+    /// RA-925: the status ReEx gives in <paramref name="holder"/>, from a lookup that has already succeeded, for the
+    /// registration with ReEx id <paramref name="reExRegistrationId"/>, which the domain model may have no record of.
+    /// Fails as the other overload does when ReEx's status is missing or isn't one of ReEx's (500).
+    /// </summary>
+    public static ReExResult<RegistrationStatus> Resolve(
+        RegistrationHolder holder,
+        string? reExRegistrationId,
+        ILogger logger
+    ) =>
+        ReExRegistrationStatusMapper.Map(
+            holder.RegistrationStatus,
+            holder.ReExOrganisationId,
+            reExRegistrationId,
+            logger
+        );
 }

@@ -664,6 +664,62 @@ public sealed class ApplicationReconcilerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_AModelOnlyValueANewerSiblingHolds_IsLabelledExplainedButStillADifference()
+    {
+        var older = Application(ApplicationStatus.Started, Day1, 2026, Site(1, "001", "Plant"));
+        older.PermitNumbers = [];
+        older.SubmitterContactDetails = null;
+        var newer = Application(
+            ApplicationStatus.Started,
+            Day1.AddDays(1),
+            2027,
+            Site(1, "001", "Plant")
+        );
+        await CreateAsync(older);
+        var id = await CreateAsync(newer);
+        await MigrateAsync(id);
+
+        var report = await _reconciler.RunAsync(Ct);
+
+        report.WithDifferences.Should().Be(1);
+        report.ModelOnlyExplained.Should().Be(1);
+        report.ModelOnlyUnexplained.Should().Be(0);
+        report
+            .ModelOnlyReasons.Should()
+            .Contain(r => r.Field == "permitNumbers" && r.Reason == "SiblingHoldsValue");
+        var application = report.ModelOnlyApplications.Should().ContainSingle().Subject;
+        application.Id.Should().Be(older.Id!.Value);
+        application.Fields.Should().OnlyContain(f => f.Reason == "SiblingHoldsValue");
+        report.ToLogLine().Should().Contain("modelOnlyExplained=1 modelOnlyUnexplained=0");
+    }
+
+    [Fact]
+    public async Task Run_AModelOnlyValueNoApplicationHolds_IsLabelledUnexplained()
+    {
+        var older = Application(ApplicationStatus.Started, Day1, 2026, Site(1, "001", "Plant"));
+        older.PermitNumbers = [];
+        var newer = Application(
+            ApplicationStatus.Started,
+            Day1.AddDays(1),
+            2027,
+            Site(1, "001", "Plant")
+        );
+        await CreateAsync(older);
+        var id = await CreateAsync(newer);
+        await MigrateAsync(id);
+        // Legacy loses the value everywhere after the model took it: nothing in legacy can account for it any more.
+        await EditLegacyAsync(id, new BsonDocument("permitNumbers", new BsonArray()));
+
+        var report = await _reconciler.RunAsync(Ct);
+
+        report.ModelOnlyUnexplained.Should().BeGreaterThan(0);
+        report.ModelOnlyExplained.Should().Be(0);
+        report
+            .ModelOnlyReasons.Should()
+            .Contain(r => r.Field == "permitNumbers" && r.Reason == "NoSource");
+    }
+
+    [Fact]
     public async Task Run_AValueOnlyInTheModel_IsNotAcceptedEvenWhenListedAsAConflict()
     {
         var older = Application(ApplicationStatus.Started, Day1, 2026, Site(1, "001", "Plant"));
