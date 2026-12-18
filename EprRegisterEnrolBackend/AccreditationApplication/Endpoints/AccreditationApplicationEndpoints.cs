@@ -4419,8 +4419,11 @@ public static class AccreditationApplicationEndpoints
     // approval for an application with no number is refused (409, nothing written) rather than
     // leaving an Approved application with no number, which the manage pages would show as the
     // current accreditation with a blank number. Same rule and response as the dual-write sync
-    // (DomainRule.AccreditationNumberMissing), so Case Management gets one answer whichever write
-    // path runs. Logged at Error: it means Case Management and this service disagree.
+    // (DomainRule.AccreditationNumberMissing, built by DomainRuleProblem), so Case Management gets
+    // one answer whichever write path runs. Logged at Error, not at the dual-write path's Warning:
+    // there a rule break is a refused write from any caller, but here Case Management has approved
+    // an application it should already have numbered, so the two services disagree and someone
+    // needs to investigate (the existing "5xx and Errors" alert reports it).
     private static IResult? GuardApprovalNeedsAccreditationNumber(
         ILogger logger,
         AccreditationApplicationModel application,
@@ -4442,14 +4445,9 @@ public static class AccreditationApplicationEndpoints
             application.Id,
             correlationId ?? "(absent)"
         );
-        return Results.Problem(
-            statusCode: StatusCodes.Status409Conflict,
-            title: "The change breaks a rule of the domain model.",
-            detail: "The application holds no accreditation number, so it cannot be approved.",
-            extensions: new Dictionary<string, object?>
-            {
-                ["rule"] = nameof(DomainRule.AccreditationNumberMissing),
-            }
+        return DomainRuleProblem.Create(
+            DomainRule.AccreditationNumberMissing,
+            "The application holds no accreditation number, so it cannot be approved."
         );
     }
 
