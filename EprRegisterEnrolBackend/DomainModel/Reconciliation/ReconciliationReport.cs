@@ -20,7 +20,29 @@ public sealed record ReconciliationReport(
     IReadOnlyList<ObjectId> SampleApplicationIds
 )
 {
+    /// <summary>
+    /// RA-905: applications whose every value only the model holds is accounted for by another application, or by the
+    /// exporter flag. Counted apart from <see cref="WithDifferences"/>, which they stay in: nothing is accepted.
+    /// </summary>
+    public long ModelOnlyExplained { get; init; }
+
+    /// <summary>RA-905: applications with at least one value only the model holds that nothing in legacy accounts for.</summary>
+    public long ModelOnlyUnexplained { get; init; }
+
+    /// <summary>RA-905: per field and reason, how many applications. Field paths and reason names only.</summary>
+    public IReadOnlyList<ModelOnlyReasonCount> ModelOnlyReasons { get; init; } = [];
+
+    /// <summary>RA-905: each application with a model-only value, with each field's reason. Ids and paths only.</summary>
+    public IReadOnlyList<ModelOnlyApplication> ModelOnlyApplications { get; init; } = [];
+
     public string ToLogLine() =>
         $"applications={Applications} matching={Matching} withDifferences={WithDifferences} acceptedConflicts={AcceptedConflicts} "
-        + $"notMigrated={NotMigrated} unreadable={Unreadable}";
+        + $"notMigrated={NotMigrated} unreadable={Unreadable} "
+        + $"modelOnlyExplained={ModelOnlyExplained} modelOnlyUnexplained={ModelOnlyUnexplained}";
 }
+
+public sealed record ModelOnlyReasonCount(string Field, string Reason, long Applications);
+
+public sealed record ModelOnlyPathReason(string Field, string Reason);
+
+public sealed record ModelOnlyApplication(ObjectId Id, IReadOnlyList<ModelOnlyPathReason> Fields);
