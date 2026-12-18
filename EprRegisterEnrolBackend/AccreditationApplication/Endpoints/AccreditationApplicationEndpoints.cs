@@ -702,6 +702,8 @@ public static class AccreditationApplicationEndpoints
     // Otherwise it's last year, as before: accreditations granted in ReEx (2026) have no
     // application held here, and ReEx not holding the earlier year (it keeps one accreditation per
     // registration) falls back to last year too, so nothing that seeded before stops seeding.
+    // RA-928: an approval held here (say last year's) was seeded from an earlier year, which may be
+    // the one ReEx still holds, so when ReEx has no last year it's asked for that source year.
     private static async Task<(
         ReExResult<ReExAccreditationDto> Result,
         int SourceYear,
@@ -740,6 +742,23 @@ public static class AccreditationApplicationEndpoints
             materialType,
             lastYear
         );
+        if (
+            result.IsNotFound
+            && latestGranted?.SourceYear is { } grantedSourceYear
+            && grantedSourceYear < lastYear
+        )
+        {
+            return (
+                await reExAdapter.GetAccreditationAsync(
+                    organisationId,
+                    registrationId,
+                    materialType,
+                    grantedSourceYear
+                ),
+                grantedSourceYear,
+                latestGranted
+            );
+        }
         return (result, lastYear, latestGranted);
     }
 
