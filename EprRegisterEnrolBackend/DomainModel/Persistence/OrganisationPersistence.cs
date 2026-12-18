@@ -110,7 +110,8 @@ public class OrganisationPersistence(
     /// RA-764: every organisation held under <paramref name="reExOrganisationId"/> or numbered
     /// <paramref name="organisationNumber"/>. A list, so a caller correcting one organisation can see (and refuse to
     /// act on) the two keys pointing at different documents.
-    /// RA-764 one-off; removed with OrganisationNameCorrectionMigration - do not use elsewhere.
+    /// One-off, used by OrganisationNameCorrectionMigration (RA-764) and OrganisationAddressCorrectionMigration
+    /// (RA-883); removed only once both are gone - do not use elsewhere.
     /// </summary>
     public async Task<IReadOnlyList<OrganisationEntity>> FindByReExOrganisationIdOrNumberAsync(
         string reExOrganisationId,
@@ -143,6 +144,34 @@ public class OrganisationPersistence(
             Builders<OrganisationEntity>.Filter.Eq(x => x.Id, organisationId)
                 & Builders<OrganisationEntity>.Filter.Eq(x => x.Name, expectedName),
             Builders<OrganisationEntity>.Update.Set(x => x.Name, newName),
+            cancellationToken: cancellationToken
+        );
+        return result.ModifiedCount == 1;
+    }
+
+    /// <summary>
+    /// RA-883: sets the organisation's formatted and structured registered address, only while its
+    /// formatted address still holds <paramref name="expectedFormatted"/> (the value read when the
+    /// change was planned), touching no other field. A null <paramref name="newFormatted"/> leaves the formatted
+    /// address unset, so an organisation that never held one is not given one. Returns whether it was changed.
+    /// RA-883 one-off; removed with OrganisationAddressCorrectionMigration - do not use elsewhere.
+    /// </summary>
+    public async Task<bool> CorrectRegisteredAddressAsync(
+        ObjectId organisationId,
+        string? expectedFormatted,
+        string? newFormatted,
+        PostalAddress? newRegisteredAddress,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var set = Builders<OrganisationEntity>.Update.Set(x => x.RegisteredAddress, newRegisteredAddress);
+        var result = await Collection.UpdateOneAsync(
+            Builders<OrganisationEntity>.Filter.Eq(x => x.Id, organisationId)
+                & Builders<OrganisationEntity>.Filter.Eq(
+                    x => x.FormattedRegisteredAddress,
+                    expectedFormatted
+                ),
+            newFormatted is null ? set : set.Set(x => x.FormattedRegisteredAddress, newFormatted),
             cancellationToken: cancellationToken
         );
         return result.ModifiedCount == 1;

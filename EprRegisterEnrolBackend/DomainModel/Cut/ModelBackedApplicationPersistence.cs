@@ -806,6 +806,22 @@ public sealed class ModelBackedApplicationPersistence(
             .ToList();
     }
 
+    // RA-883 one-off: every application of the organisation, in any year, projected from the model.
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAsync(
+        int orgId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var ofOrganisation = await OfOrganisationNumberAsync(orgId, cancellationToken);
+        if (ofOrganisation is null)
+        {
+            return [];
+        }
+
+        var results = await ProjectCurrentAsync(ofOrganisation, null, cancellationToken);
+        return results.Where(a => a.OrgId == orgId).OrderBy(a => a.Id).ToList();
+    }
+
     public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAndYearAsync(
         int orgId,
         int year,

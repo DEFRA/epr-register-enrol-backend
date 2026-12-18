@@ -739,6 +739,12 @@ public class AccreditationApplicationPersistence(
             .SortBy(a => a.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAsync(
+        int orgId,
+        CancellationToken cancellationToken = default
+    ) =>
+        await Collection.Find(a => a.OrgId == orgId).SortBy(a => a.Id).ToListAsync(cancellationToken);
+
     public async Task<
         IReadOnlyList<AccreditationApplicationModel>
     > GetByRegistrationReferencesAndYearAsync(

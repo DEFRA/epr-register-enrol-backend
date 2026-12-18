@@ -242,6 +242,17 @@ public interface IAccreditationApplicationPersistence
     );
 
     /// <summary>
+    /// RA-883: every application for ReEx organisation number <paramref name="orgId"/>, in any
+    /// year and whatever its status, in id order. Used by OrganisationAddressCorrectionMigration
+    /// to find every copy of the organisation's address it must correct.
+    /// RA-883 one-off; removed with OrganisationAddressCorrectionMigration - do not use elsewhere.
+    /// </summary>
+    Task<IReadOnlyList<AccreditationApplicationModel>> GetByOrgIdAsync(
+        int orgId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// RA-764: every application holding one of <paramref name="registrationReferences"/> and
     /// applying for <paramref name="year"/>, whatever its status, OrgId or ReEx organisation id, in
     /// id order. Used by OrganisationNameCorrectionMigration so a record under one of the
