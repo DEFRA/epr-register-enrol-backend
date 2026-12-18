@@ -10,10 +10,12 @@ using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.ReEx;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
+using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolBackend.Test.Registrations;
@@ -498,12 +500,17 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         body.GetProperty("reExOrganisationId").GetString().Should().Be("6b0043733a116db324a3dbaf");
     }
 
-    // RA-925: the page can't be built without the material, and ReEx's is bad data from the master.
+    // RA-925: the page can't be built without the material, and ReEx's is bad data from the master. The 500 is
+    // logged as an error, so prod has a record of the bad data behind it.
     [Fact]
-    public async Task ByNumber_ReExGivesNoMaterial_ReturnsInternalServerError()
+    public async Task ByNumber_ReExGivesNoMaterial_ReturnsInternalServerErrorAndLogsAnError()
     {
+        var logs = new CapturingLoggerFactory();
         using var baseFactory = Factory(expandEnabled: true);
-        using var factory = baseFactory.WithReExRegistration(
+        using var loggingFactory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
+        );
+        using var factory = loggingFactory.WithReExRegistration(
             new ReExRegistration(
                 new RegistrationHolder("Delta Green Ltd", "6b0043733a116db324a3dbaf", 50003, "approved"),
                 "reex-registration-1",
@@ -519,6 +526,13 @@ public sealed class RegistrationStatusEndpointTests(MongoIntegrationFixture fixt
         var response = await client.GetAsync(HeldByNumberPath, Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        logs.Entries.Should()
+            .ContainSingle(e =>
+                e.LogLevel == LogLevel.Error && e.Category == nameof(RegistrationStatusEndpoints)
+            )
+            .Which.Message.Should()
+            .Contain(RegistrationNumber)
+            .And.Contain("no material");
     }
 
     // RA-925: the stub ReEx registry has no numbers of its own, so finds a number in the domain model.
