@@ -7410,6 +7410,15 @@ public class AccreditationApplicationEndpointsTests
 
     // --- StatusChangedFromCaseManagement ---
 
+    // Case Management issues the accreditation number before it pushes "approved"; a push for an
+    // application with no number is refused (RA-927).
+    private static Action<AccreditationApplicationModel> ApprovableBy(Guid workItemId) =>
+        a =>
+        {
+            a.CaseManagementWorkItemId = workItemId;
+            a.AccreditationReference = "A26ER5000260001ST";
+        };
+
     [Theory]
     [InlineData("submitted", ApplicationStatus.Submitted)]
     [InlineData("duly-made", ApplicationStatus.DulyMade)]
@@ -7460,7 +7469,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         SeedApplication(
             status: fromStatus,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
 
         var request = new StatusChangedFromCaseManagementRequest
@@ -7500,7 +7509,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         var app = SeedApplication(
             status: ApplicationStatus.Submitted,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
         Task<HttpResponseMessage> Push(string? effectiveDate, DateTime occurredAt) =>
             _client.PostAsJsonAsync(
@@ -8018,7 +8027,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         SeedApplication(
             status: ApplicationStatus.AwaitingDecision,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
 
         var request = new StatusChangedFromCaseManagementRequest
