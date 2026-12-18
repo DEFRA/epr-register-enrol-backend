@@ -460,6 +460,22 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // RA-914: comparing against the trimmed held value still refuses coordinates that really changed.
+    [Fact]
+    public async Task Over_long_held_coordinates_changed_are_refused()
+    {
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.Coordinates = "54.35201234567891, 18.6466";
+        await StartUpdate(902501);
+        var before = SiteIn(await Json(await _client.GetAsync(Base, Ct)), 902501).GetRawText();
+
+        var refused = await Patch(902501, new { coordinates = "54.3530000000, 18.6466" });
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(refused)).GetProperty("errors").GetProperty("coordinates")[0].GetString()
+            .Should().Be("coordinates can't be changed for an approved overseas site.");
+        SiteIn(await Json(await _client.GetAsync(Base, Ct)), 902501).GetRawText().Should().Be(before);
+    }
+
     // AC02: an ORS with no stored coordinates shows a blank read-only input, which is posted back blank.
     [Fact]
     public async Task A_blank_locked_value_matches_a_missing_one()

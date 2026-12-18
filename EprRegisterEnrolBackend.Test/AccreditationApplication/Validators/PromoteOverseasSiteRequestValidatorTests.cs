@@ -173,6 +173,7 @@ public class PromoteOverseasSiteRequestValidatorTests
     [InlineData("51.5034")]
     [InlineData("51.503, -0.127")]
     [InlineData("51.5, -0.1275")]
+    [InlineData("51.12345678901234, -0.12")] // RA-914: trimmed latitude, longitude still under 4 d.p.
     public void CoordinatesOutsideTheAllowedDecimalPlaceRangeOrBadFormat_FailsValidation(
         string coordinates
     )
@@ -195,6 +196,7 @@ public class PromoteOverseasSiteRequestValidatorTests
     [Theory]
     [InlineData("91.0000, 0.0000")]
     [InlineData("0.0000, 181.0000")]
+    [InlineData("91.12345678901234, -0.1234")] // RA-914: trimmed to 91.1234567890, still out of range
     public void CoordinatesOutOfRange_FailsValidation(string coordinates)
     {
         var request = ValidRequest() with { Coordinates = coordinates };

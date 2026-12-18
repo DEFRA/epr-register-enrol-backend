@@ -2051,11 +2051,13 @@ public static class AccreditationApplicationEndpoints
     // three ways: (1) Selected/RegisteredNowAccredited are deliberately left untouched - the site
     // is already selected/accredited, this isn't a promotion; (2) OperationCodes go through the
     // same application/material-type-aware ValidateOperationCodesForSite check
-    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) a
-    // BES-evidence invalidation on Country/ConditionsOfExport change (gap 5), and an audit record
-    // of any operation-code change (gap 3, matching PatchRecyclingOperations' regulator-driven
-    // audit trail). RA-486 removed the old gap 1 orphaned-interim-site guard - the ORS's
-    // OperationCodes and any attached interim site are independent now.
+    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) BES
+    // evidence is kept on a Country/ConditionsOfExport change - a Completed BES section is reopened,
+    // via ReopenBesEvidenceIfIncomplete, only when a selected site now needs evidence and has none
+    // (RA-915) - and an audit record of any operation-code change (gap 3, matching
+    // PatchRecyclingOperations' regulator-driven audit trail). RA-486 removed the old gap 1
+    // orphaned-interim-site guard - the ORS's OperationCodes and any attached interim site are
+    // independent now.
     private static async Task<IResult> UpdateOverseasSite(
         string organisationId,
         string applicationId,
