@@ -4415,6 +4415,44 @@ public static class AccreditationApplicationEndpoints
         return result;
     }
 
+    // RA-927: Case Management issues the accreditation number before it pushes "approved", so an
+    // approval for an application with no number is refused (409, nothing written) rather than
+    // leaving an Approved application with no number, which the manage pages would show as the
+    // current accreditation with a blank number. Same rule and response as the dual-write sync
+    // (DomainRule.AccreditationNumberMissing), so Case Management gets one answer whichever write
+    // path runs. Logged at Error: it means Case Management and this service disagree.
+    private static IResult? GuardApprovalNeedsAccreditationNumber(
+        ILogger logger,
+        AccreditationApplicationModel application,
+        ApplicationStatus? mappedStatus,
+        Guid workItemId,
+        string? correlationId
+    )
+    {
+        if (
+            mappedStatus != ApplicationStatus.Approved
+            || !string.IsNullOrWhiteSpace(application.AccreditationReference)
+        )
+            return null;
+
+        logger.LogError(
+            "StatusChangedFromCaseManagement: approved push refused, rule {Rule}: the application holds no accreditation number for workItemId={WorkItemId} applicationId={ApplicationId} correlationId={CorrelationId}",
+            DomainRule.AccreditationNumberMissing,
+            workItemId,
+            application.Id,
+            correlationId ?? "(absent)"
+        );
+        return Results.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "The change breaks a rule of the domain model.",
+            detail: "The application holds no accreditation number, so it cannot be approved.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["rule"] = nameof(DomainRule.AccreditationNumberMissing),
+            }
+        );
+    }
+
     private sealed record CaseManagementStatusPush(
         Guid WorkItemId,
         StatusChangedFromCaseManagementRequest Request,
@@ -4500,6 +4538,16 @@ public static class AccreditationApplicationEndpoints
                 false
             );
         }
+
+        var numberResult = GuardApprovalNeedsAccreditationNumber(
+            logger,
+            application,
+            mappedStatus,
+            workItemId,
+            correlationId
+        );
+        if (numberResult is not null)
+            return (numberResult, false);
 
         // RA-884: a determination made whilst a query is open closes the query. Case Management
         // pushes its close action (to awaiting-decision) for it; landing on a Queried application,

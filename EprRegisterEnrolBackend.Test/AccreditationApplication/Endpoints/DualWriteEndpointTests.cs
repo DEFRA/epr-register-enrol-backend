@@ -1794,7 +1794,10 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
 
         var response = await StatusPushAsync(application, "approved");
 
-        // A rule, not a fault: a retry fails the same way, so it is a 409 naming the rule.
+        // A rule, not a fault: a retry fails the same way, so it is a 409 naming the rule. Since RA-927
+        // the status push refuses it before its legacy write, as a refusal rather than a rolled-back
+        // sync, so the ensure-migrated step commits the application as it stands, still Submitted,
+        // as for any other refused push; nothing is approved or accredited.
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains(
             nameof(DomainRule.AccreditationNumberMissing),
@@ -1804,8 +1807,11 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
             ApplicationStatus.Submitted,
             (await LegacyAsync(application))!.ApplicationStatus
         );
+        Assert.Equal(
+            ApplicationStatus.Submitted,
+            (await CurrentApplicationAsync(application))!.Status
+        );
         Assert.Empty(await CurrentAccreditationsAsync());
-        Assert.Empty(await CurrentSitesAsync());
     }
 
     [Fact]
