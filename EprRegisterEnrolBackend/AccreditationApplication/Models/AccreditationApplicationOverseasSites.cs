@@ -60,11 +60,7 @@ public class OverseasSiteModel : IOverseasSiteDetailsFields
 
     // RA-914: trimmed to 10 d.p. as it is set, so a site saved with more before that rule (there is no migration) is
     // trimmed when it is read, sent on or saved, and the selection save (PATCH .../overseas-sites) stores it trimmed.
-    public string? Coordinates
-    {
-        get;
-        set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value);
-    }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public string? ContactName { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }

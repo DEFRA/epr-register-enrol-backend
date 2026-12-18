@@ -873,12 +873,7 @@ public class NewOverseasSiteRequest
     public string? StateOrRegion { get; set; }
     public string? Postcode { get; set; }
     public string? Country { get; set; }
-    // RA-914: trimmed to 10 d.p. as it arrives, so validation and the saved value both see the trimmed one.
-    public string? Coordinates
-    {
-        get;
-        set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value);
-    }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public string? ContactName { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
@@ -922,12 +917,7 @@ public class ResubmitItemRequest
 public class PatchChangeRequestSiteRequest : IOverseasSiteDetailsFields
 {
     public string? Country { get; set; }
-    // RA-914: trimmed to 10 d.p. as it arrives, so validation and the saved value both see the trimmed one.
-    public string? Coordinates
-    {
-        get;
-        set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value);
-    }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public List<string>? OperationCodes { get; set; }
     public bool? ConditionsOfExport { get; set; }
 

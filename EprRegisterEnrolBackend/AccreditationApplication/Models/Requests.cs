@@ -107,12 +107,7 @@ public record AddOverseasSiteRequest : IOverseasSiteRequestFields
     public string? AddressLine2 { get; set; }
     public required string TownOrCity { get; set; }
     public required string Country { get; set; }
-    // RA-914: trimmed to 10 d.p. as it arrives, so validation and the saved value both see the trimmed one.
-    public string? Coordinates
-    {
-        get;
-        set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value);
-    }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public required string ContactName { get; set; }
     public required string ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
@@ -131,12 +126,7 @@ public record PromoteOverseasSiteRequest : IOverseasSiteRequestFields
     public string? AddressLine2 { get; set; }
     public required string TownOrCity { get; set; }
     public required string Country { get; set; }
-    // RA-914: trimmed to 10 d.p. as it arrives, so validation and the saved value both see the trimmed one.
-    public string? Coordinates
-    {
-        get;
-        set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value);
-    }
+    public string? Coordinates { get; set => field = CoordinatesValidation.TrimToMaxDecimalPlaces(value); }
     public required string ContactName { get; set; }
     public required string ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
