@@ -745,7 +745,7 @@ public static class AccreditationApplicationEndpoints
         if (
             result.IsNotFound
             && latestGranted?.SourceYear is { } grantedSourceYear
-            && grantedSourceYear != lastYear
+            && grantedSourceYear < lastYear
         )
             return (
                 await reExAdapter.GetAccreditationAsync(
