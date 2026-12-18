@@ -43,22 +43,29 @@ public static class CoordinatesValidation
         if (parts.Length != 2)
             return coordinates;
 
-        var latitude = TrimPart(parts[0].Trim());
-        var longitude = TrimPart(parts[1].Trim());
-        if (latitude is null || longitude is null || (!latitude.Value.Trimmed && !longitude.Value.Trimmed))
+        if (
+            TrimPart(parts[0].Trim()) is not { } latitude
+            || TrimPart(parts[1].Trim()) is not { } longitude
+            || (!latitude.Trimmed && !longitude.Trimmed)
+        )
             return coordinates;
 
-        return $"{latitude.Value.Value}, {longitude.Value.Value}";
+        return $"{latitude.Text}, {longitude.Text}";
     }
 
-    private static (string Value, bool Trimmed)? TrimPart(string part)
+    private static (string Text, bool Trimmed)? TrimPart(string part)
     {
         var point = part.IndexOf('.');
         if (point < 0)
             return null;
         var whole = part.StartsWith('-') ? part[1..point] : part[..point];
         var fraction = part[(point + 1)..];
-        if (whole.Length == 0 || fraction.Length == 0 || !whole.All(char.IsAsciiDigit) || !fraction.All(char.IsAsciiDigit))
+        if (
+            whole.Length == 0
+            || fraction.Length == 0
+            || !whole.All(char.IsAsciiDigit)
+            || !fraction.All(char.IsAsciiDigit)
+        )
             return null;
         return fraction.Length > MaxDecimalPlaces
             ? (part[..(point + 1 + MaxDecimalPlaces)], true)

@@ -1828,6 +1828,38 @@ public class AccreditationApplicationEndpointsTests
             a.OverseasSites = new AccreditationApplicationOverseasSites { Sites = [.. sites] }
         );
 
+    // RA-914: the selection save stores coordinates trimmed to 10 d.p. (cut, not rounded), as an edit of the site does.
+    [Fact]
+    public async Task PatchOverseasSites_CoordinatesOverTenDecimalPlaces_SavesThemTrimmed()
+    {
+        Reset();
+        var app = SeedApplicationWithSites(new OverseasSiteModel { SiteId = 1, SiteName = "Registered" });
+
+        // Raw JSON, so the value reaches the endpoint untrimmed.
+        var sites = await PatchSites(
+            app,
+            new
+            {
+                sites = new[]
+                {
+                    new
+                    {
+                        siteId = 1,
+                        siteName = "Registered",
+                        coordinates = "51.12345678901234,-0.12345678909999",
+                    },
+                },
+            }
+        );
+
+        sites.Should().ContainSingle().Which.Coordinates.Should().Be("51.1234567890, -0.1234567890");
+        (await StoredApplication(app))
+            .OverseasSites!.Sites.Should()
+            .ContainSingle()
+            .Which.Coordinates.Should()
+            .Be("51.1234567890, -0.1234567890");
+    }
+
     [Fact]
     public async Task PatchOverseasSites_ClientOmitsIsNewSite_DoesNotFlipRegisteredSiteToNew()
     {
@@ -5438,6 +5470,8 @@ public class AccreditationApplicationEndpointsTests
     [InlineData("France", "China", SectionStatus.Completed, SectionStatus.InProgress)]
     [InlineData("France", "Germany", SectionStatus.Completed, SectionStatus.Completed)]
     [InlineData("France", "China", SectionStatus.NotStarted, SectionStatus.NotStarted)]
+    // RA-903's Queried state is never touched, even when the edited site now needs evidence it lacks.
+    [InlineData("France", "China", SectionStatus.Queried, SectionStatus.Queried)]
     public async Task UpdateOverseasSite_SiteWithNoBesEvidence_SetsBesStatusFromWhetherItNowNeedsIt(
         string seededCountry,
         string country,
@@ -5465,12 +5499,14 @@ public class AccreditationApplicationEndpointsTests
         (await StoredApplication(app)).BesEvidence!.SectionStatus.Should().Be(expectedStatus);
     }
 
-    // RA-915: promote follows the same rule as an edit.
+    // RA-915: promote follows the same rule as an edit, and also leaves RA-903's Queried state alone.
     [Theory]
-    [InlineData("China", SectionStatus.InProgress)]
-    [InlineData("Germany", SectionStatus.Completed)]
-    public async Task PromoteOverseasSite_SetsCompletedBesStatusFromWhetherThePromotedSiteNeedsEvidence(
+    [InlineData("China", SectionStatus.Completed, SectionStatus.InProgress)]
+    [InlineData("Germany", SectionStatus.Completed, SectionStatus.Completed)]
+    [InlineData("China", SectionStatus.Queried, SectionStatus.Queried)]
+    public async Task PromoteOverseasSite_SetsBesStatusFromWhetherThePromotedSiteNeedsEvidence(
         string country,
+        SectionStatus seededStatus,
         SectionStatus expectedStatus
     )
     {
@@ -5483,7 +5519,7 @@ public class AccreditationApplicationEndpointsTests
             };
             a.BesEvidence = new AccreditationApplicationBesEvidence
             {
-                SectionStatus = SectionStatus.Completed,
+                SectionStatus = seededStatus,
             };
         });
 
