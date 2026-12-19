@@ -130,6 +130,24 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
+    /// RA-932: a Scotland (SEPA) exporter for fe-tests' resume-to-pay spec, which submits a charged in-year change
+    /// and comes back to pay it: SEPA takes no card payments, so the operator goes straight to bank transfer. Its own
+    /// org, kept out of <see cref="PaymentScenarios"/> so the manual payment test data script never resets it.
+    /// </summary>
+    internal static readonly DevExporterOrg ResumePayScotland = new()
+    {
+        OrgId = 50051,
+        Nation = Nation.Scotland,
+        Name = "Resume Pay Scotland Ltd",
+        TradingName = "Resume Pay Scotland",
+        Email = "info@resumepayscotland.example.com",
+        CompaniesHouseNumber = "XX050051",
+        AddressLine1 = "51 Leith Walk",
+        Town = "Edinburgh",
+        Postcode = "EH6 5AA",
+    };
+
+    /// <summary>
     /// RA-682: an Approved exporter for the in-year ORS update journey, kept apart from RA-492's org 50019 so the
     /// update spec's changes, grants and adds never alter what RA-492's specs see. Three accredited ORSs (one with
     /// two interim sites) to change, and two registered ones to add in the same request.
@@ -367,6 +385,7 @@ internal sealed class DevExporterOrg
         RegistrationOnly,
         NoOverseasSites,
         WithdrawnOrs,
+        ResumePayScotland,
         InYearUpdate,
         InYearMixed,
         OverCardLimit,
@@ -393,7 +412,10 @@ internal sealed class DevExporterOrg
     internal required string Postcode { get; init; }
     internal string RegisteredAddress => $"{AddressLine1}, {Town}, {Postcode}";
 
-    /// <summary>RA-600: the regulator's nation. England unless a payment scenario says otherwise.</summary>
+    /// <summary>
+    /// RA-600: the regulator's nation. England unless a payment scenario, or RA-932's
+    /// <see cref="ResumePayScotland"/>, says otherwise.
+    /// </summary>
     internal Nation Nation { get; init; } = Nation.England;
 
     /// <summary>The stub ReEx registry's nation and regulator code for <see cref="Nation"/>.</summary>

@@ -730,6 +730,10 @@ public class FakeOrganisationPersistence
             _store.Add(DevExporterOrganisation(DevExporterOrg.NoOverseasSites, []));
             // RA-812: decided ORS withdrawals, one granted and one refused.
             _store.Add(DevExporterOrganisation(DevExporterOrg.WithdrawnOrs, ["905001", "905002"]));
+            // RA-932: fe-tests' resume-to-pay spec's Scotland (SEPA) org.
+            _store.Add(
+                DevExporterOrganisation(DevExporterOrg.ResumePayScotland, ["905101", "905102", "905103", "905104"])
+            );
             // The in-year ORS update journey's org.
             _store.Add(
                 DevExporterOrganisation(
