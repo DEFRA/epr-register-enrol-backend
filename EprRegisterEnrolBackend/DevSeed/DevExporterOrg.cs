@@ -15,7 +15,7 @@ namespace EprRegisterEnrolBackend.DevSeed;
 /// <remarks>
 /// The frontend mirrors these ids and names in src/server/common/constants/test-orgs.js, and the numbers in its
 /// stub (stub-manage-accreditations.js), as do the fe-tests fixtures (test/fixtures/manage-exporter-org.js,
-/// in-year-change-org.js and, RA-765, reapply-orgs.js); keep all three in step.
+/// in-year-change-org.js, RA-765's reapply-orgs.js and RA-932's resume-pay-scotland-org.js); keep all three in step.
 /// </remarks>
 internal sealed class DevExporterOrg
 {
