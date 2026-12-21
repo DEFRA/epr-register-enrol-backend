@@ -7,11 +7,18 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
 public interface IReExApiAdapter
 {
+    /// <summary>
+    /// The registration's accreditation when it is valid from exactly <paramref name="year"/>.
+    /// RA-928: <paramref name="overseasSitesNotFound"/> says what an exporter's overseas-sites 404
+    /// does. A seed keeps the default, no sites; the RA-794 IsNewSite scanner passes
+    /// <see cref="OverseasSitesNotFound.Fail"/>.
+    /// </summary>
     Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year
+        int year,
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.NoSites
     );
 
     /// <summary>
@@ -20,7 +27,8 @@ public interface IReExApiAdapter
     /// keeps one accreditation per registration, so the year before may not be the one it holds.
     /// The result's <c>Year</c> is the accreditation's own validFrom year. Fails NotFound when its
     /// year is <paramref name="beforeYear"/> or later. <see cref="GetAccreditationAsync"/> is the
-    /// same lookup for exactly one year.
+    /// same lookup for exactly one year. Being a seed's lookup, an exporter's overseas-sites 404
+    /// gives no sites (<see cref="OverseasSitesNotFound.NoSites"/>).
     /// </summary>
     Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
         string organisationId,

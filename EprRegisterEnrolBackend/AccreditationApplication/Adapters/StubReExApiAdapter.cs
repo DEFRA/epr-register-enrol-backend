@@ -58,11 +58,13 @@ public class StubReExApiAdapter(
         int beforeYear
     ) => GetAccreditationAsync(organisationId, registrationId, materialType, beforeYear - 1);
 
+    // The stub calls no overseas-sites endpoint, so it has no 404 for overseasSitesNotFound to act on.
     public async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year
+        int year,
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.NoSites
     )
     {
         if (logger.IsEnabled(LogLevel.Information))

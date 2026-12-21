@@ -439,7 +439,7 @@ Seeding sequence (`HttpReExApiAdapter.GetAccreditationAsync`, or `GetAccreditati
 1. Fetch the organisation, locate the registration matching the requested `registrationId`, and derive whether it's a reprocessor or exporter registration.
 2. Resolve the company's registered-office address (see the `ROA` comments in the adapter for the address/postcode fallback rules) and the registration's Regulator Nation, derived from that registration's own `SubmittedToRegulator` via `RegulatorNationMapper` (see the `RA-526` comments in the adapter and on `ReExAccreditationDto.Nation`) — unrecognised or missing regulator codes default to England.
 3. Locate the accreditation linked to that registration and confirm its `validFrom` year is the requested year (`GetAccreditationBeforeAsync`: any year before the requested one). The returned `Year` is that `validFrom` year.
-4. For exporter registrations only, call the overseas-sites endpoint and map the result onto the seeded application.
+4. For exporter registrations only, call the overseas-sites endpoint and map the result onto the seeded application. A 404 means ReEx holds no sites: the seed goes on with none and logs a warning (RA-928). Any other failure fails the seed (502 or 503). The RA-794 IsNewSite scanner, which makes the same `GetAccreditationAsync` call, passes `OverseasSitesNotFound.Fail`, so for it a 404 fails the lookup.
 5. Map PRN issuance, business-plan, and contact-detail fields from the fetched organisation, together with the resolved address and Nation, into the returned `ReExAccreditationDto`.
 
 `IReExApiAdapter.GetLinkedDefraOrganisationAsync` and `GetOrganisationNumberAsync` reuse the same organisation `GET` above; no other epr-backend endpoint is called.

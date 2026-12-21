@@ -81,7 +81,13 @@ public sealed partial class ModelBackedApplicationPersistenceTests
         };
         var migrated = await MigratedAsync(application);
         var reEx = Substitute.For<IReExApiAdapter>();
-        reEx.GetAccreditationAsync(ReExOrganisationId, ReExRegistrationId, MaterialType.Plastic, 2026)
+        reEx.GetAccreditationAsync(
+                ReExOrganisationId,
+                ReExRegistrationId,
+                MaterialType.Plastic,
+                2026,
+                OverseasSitesNotFound.Fail
+            )
             .Returns(
                 ReExResult<ReExAccreditationDto>.Success(
                     new ReExAccreditationDto

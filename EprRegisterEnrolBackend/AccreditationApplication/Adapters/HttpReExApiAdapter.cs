@@ -55,13 +55,15 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year
+        int year,
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.NoSites
     ) =>
         GetAccreditationAsync(
             organisationId,
             registrationId,
             materialType,
-            new ValidFromYears(year, year)
+            new ValidFromYears(year, year),
+            overseasSitesNotFound
         );
 
     public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
@@ -74,7 +76,8 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             organisationId,
             registrationId,
             materialType,
-            new ValidFromYears(int.MinValue, beforeYear - 1)
+            new ValidFromYears(int.MinValue, beforeYear - 1),
+            OverseasSitesNotFound.NoSites
         );
 
     // RA-928: the years, inclusive, whose accreditation a lookup accepts, by its validFrom year.
@@ -90,7 +93,8 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        ValidFromYears years
+        ValidFromYears years,
+        OverseasSitesNotFound overseasSitesNotFound
     )
     {
         var orgResult = await reExClient.GetOrganisationsAsync(organisationId);
@@ -345,7 +349,29 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 CancellationToken.None
             );
 
-            if (!accreditationSitesResult.IsSuccess)
+            if (accreditationSitesResult.IsSuccess)
+            {
+                overseasSites = accreditationSitesResult
+                    .Value!.Select(kvp => MapOverseasSite(kvp.Key, kvp.Value))
+                    .ToList();
+            }
+            // RA-928: a 404 is ReEx holding no overseas sites for the accreditation, so a seed
+            // starts without them and the operator adds them on the application.
+            else if (
+                accreditationSitesResult.IsNotFound
+                && overseasSitesNotFound == OverseasSitesNotFound.NoSites
+            )
+            {
+                logger.LogWarning(
+                    "ReEx has no overseas sites for accreditationId={AccreditationId} "
+                        + "(registrationId={RegistrationId}, organisationId={OrganisationId}), "
+                        + "so the accreditation is used with none",
+                    accreditation.Id,
+                    registrationId,
+                    organisationId
+                );
+            }
+            else
             {
                 logger.LogError(
                     "Accreditation overseas sites call failed for accreditationId={AccreditationId}: {Error}",
@@ -357,10 +383,6 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                     accreditationSitesResult.StatusCode
                 );
             }
-
-            overseasSites = accreditationSitesResult
-                .Value!.Select(kvp => MapOverseasSite(kvp.Key, kvp.Value))
-                .ToList();
         }
 
         return ReExResult<ReExAccreditationDto>.Success(

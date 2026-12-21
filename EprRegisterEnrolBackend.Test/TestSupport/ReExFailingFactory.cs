@@ -150,8 +150,16 @@ internal static class ReExFailingFactory
             string organisationId,
             string registrationId,
             MaterialType materialType,
-            int year
-        ) => inner.GetAccreditationAsync(organisationId, registrationId, materialType, year);
+            int year,
+            OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.NoSites
+        ) =>
+            inner.GetAccreditationAsync(
+                organisationId,
+                registrationId,
+                materialType,
+                year,
+                overseasSitesNotFound
+            );
 
         public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
             string organisationId,

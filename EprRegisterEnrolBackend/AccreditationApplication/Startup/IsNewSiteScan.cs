@@ -127,6 +127,7 @@ public sealed class IsNewSiteScanner(
 
     // The seed's own call (AccreditationApplicationEndpoints: GetAccreditationAsync with the
     // previous year). A failure refuses this application's unproven sites, never corrects them.
+    // RA-928: unlike the seed, ReEx answering 404 for the overseas sites is such a failure.
     private async Task<ReExSiteLookup> LookUpReExAsync(AccreditationApplicationModel application)
     {
         if (string.IsNullOrWhiteSpace(application.OrganisationId))
@@ -138,7 +139,8 @@ public sealed class IsNewSiteScanner(
             application.OrganisationId,
             application.RegistrationId,
             application.MaterialType,
-            application.Year - 1
+            application.Year - 1,
+            OverseasSitesNotFound.Fail
         );
         if (result.IsSuccess && result.Value is { } accreditation)
             return ReExSiteLookup.Found(accreditation.OverseasSites);
