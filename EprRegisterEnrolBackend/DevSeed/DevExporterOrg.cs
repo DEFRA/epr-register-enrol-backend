@@ -163,8 +163,8 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
-    /// RA-600: an Approved exporter with enough registered ORSs (sixteen) that adding them all costs more than
-    /// GOV.UK Pay's card limit, so the request must be paid by bank transfer.
+    /// RA-600: an Approved exporter with enough registered ORSs (RA-934: 153, £50,184) that adding them all costs
+    /// more than GOV.UK Pay's £50,000 card limit, so the request must be paid by bank transfer.
     /// </summary>
     internal static readonly DevExporterOrg OverCardLimit = new()
     {
@@ -181,6 +181,7 @@ internal sealed class DevExporterOrg
     /// <summary>
     /// RA-600: an Approved exporter with twenty registered ORSs, so card and bank transfer journeys (declined,
     /// cancelled, failed, paid) can be run again and again without freeing sites in Case Management.
+    /// RA-934: and 153 more, to add all at once for a charge over the £50,000 card limit.
     /// </summary>
     internal static readonly DevExporterOrg PaymentJourneys = new()
     {
@@ -196,7 +197,8 @@ internal sealed class DevExporterOrg
 
     /// <summary>
     /// RA-600: manual test orgs, one per payment scenario, each named for its scenario. <c>Accredited</c> ORSs can be
-    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9049xx.
+    /// updated (no charge); <c>Registered</c> ones can be added (charged). Site ids 9030xx to 9049xx, and 9120xx to
+    /// 9121xx for 50035 (RA-934).
     /// </summary>
     internal static readonly IReadOnlyList<PaymentScenario> PaymentScenarios =
     [
@@ -205,7 +207,9 @@ internal sealed class DevExporterOrg
         new(Scenario(50032, "Pay Test C One Free Ltd"), Accredited: 1, Registered: 0),
         new(Scenario(50033, "Pay Test D Mixed Card Ltd"), Accredited: 3, Registered: 5),
         new(Scenario(50034, "Pay Test E Mixed Bank Ltd"), Accredited: 3, Registered: 5),
-        new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 20),
+        // RA-934: 153 registered (153 x £328 = £50,184), over the £50,000 card limit: too many for 9035xx, so
+        // 912001 (accredited) and 912002 to 912154 (registered).
+        new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 153, SiteIdBlock: 912000),
         // Nothing raised yet: the operator adds sites, submits and pays straight after the declaration.
         new(Scenario(50036, "Pay Test G Direct Card Ltd"), Accredited: 5, Registered: 5),
         new(Scenario(50037, "Pay Test H Direct Bank Ltd"), Accredited: 5, Registered: 5),
@@ -258,9 +262,13 @@ internal sealed class DevExporterOrg
         ),
     ];
 
-    internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered)
+    /// <summary>
+    /// Site ids follow <see cref="FirstSiteId"/>: by default the org's own block of 100 (9030xx for 50030), or
+    /// <paramref name="SiteIdBlock"/> for an org with too many sites to fit one.
+    /// </summary>
+    internal sealed record PaymentScenario(DevExporterOrg Org, int Accredited, int Registered, int? SiteIdBlock = null)
     {
-        internal int FirstSiteId => 900000 + ((Org.OrgId - 50000) * 100);
+        internal int FirstSiteId => SiteIdBlock ?? 900000 + ((Org.OrgId - 50000) * 100);
         internal IEnumerable<int> SiteIds => Enumerable.Range(FirstSiteId + 1, Accredited + Registered);
     }
 

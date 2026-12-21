@@ -559,6 +559,81 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         rotterdam.InterimSite!.SiteId.Should().Be(901915);
     }
 
+    // RA-934: adding 153 registered ORSs (153 x £328 = £50,184) is over GOV.UK Pay's £50,000 card limit.
+    private const int OverCardLimitSites = 153;
+
+    private static List<(int SiteId, string? OrsId)> Accredited(AccreditationApplicationModel application) =>
+        [.. application.OverseasSites!.Sites.Where(s => s.Selected).Select(s => (s.SiteId, s.OrsId))];
+
+    private static List<(int SiteId, string? OrsId)> Registered(AccreditationApplicationModel application) =>
+        [.. application.OverseasSites!.Sites.Where(s => !s.Selected && !s.IsNewSite).Select(s => (s.SiteId, s.OrsId))];
+
+    // <paramref name="count"/> sites, ids and ORS ids counting up together.
+    private static IEnumerable<(int SiteId, string? OrsId)> Block(int firstSiteId, int firstOrs, int count) =>
+        Enumerable
+            .Range(0, count)
+            .Select(i =>
+                (firstSiteId + i, (string?)(firstOrs + i).ToString("D3", System.Globalization.CultureInfo.InvariantCulture))
+            );
+
+    // RA-934: org 50044 keeps the ORSs fe-tests' payment journeys use (accredited 904401, registered 904402 to 904421,
+    // ORS 001 to 021) and gains a block of 153 registered ones (910001 to 910153, ORS 022 to 174) to go over the limit.
+    [Fact]
+    public async Task SeedAsync_PaymentJourneysExporterKeepsItsSitesAndHasA153SiteOverLimitBlock()
+    {
+        var seeded = await SeedOnce(organisationId: "50044");
+
+        Accredited(seeded).Should().Equal((904401, "001"));
+        Registered(seeded)
+            .Should()
+            .Equal([.. Block(904402, 2, 20), .. Block(910001, 22, OverCardLimitSites)]);
+    }
+
+    // RA-934: org 50043 keeps its sixteen registered ORSs (904302 to 904317, ORS 002 to 017) and gains 137 more
+    // (911001 to 911137, ORS 018 to 154), so adding all 153 is over the card limit.
+    [Fact]
+    public async Task SeedAsync_OverCardLimitExporterHas153RegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50043");
+
+        Accredited(seeded).Should().Equal((904301, "001"));
+        Registered(seeded)
+            .Should()
+            .HaveCount(OverCardLimitSites)
+            .And.Equal([.. Block(904302, 2, 16), .. Block(911001, 18, 137)]);
+    }
+
+    // RA-934: scenario org 50035 ("Pay Test F Over Limit") has one accredited ORS (912001) and 153 registered ones
+    // (912002 to 912154, ORS 002 to 154), which the umbrella repo's payment-test-data.sh submits.
+    [Fact]
+    public async Task SeedAsync_OverLimitPaymentScenarioHas153RegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50035");
+
+        Accredited(seeded).Should().Equal((912001, "001"));
+        Registered(seeded).Should().Equal(Block(912002, 2, OverCardLimitSites));
+    }
+
+    // RA-934: the over-limit blocks sit outside the orgs' own blocks of 100, so no two orgs share a site id.
+    [Fact]
+    public async Task SeedAsync_GivesNoTwoExportersTheSameSiteId()
+    {
+        var persistence = new FakeAccreditationApplicationPersistence();
+        await CreateSut(persistence).SeedAsync(Ct);
+
+        var siteIds = new List<int>();
+        foreach (var org in DevExporterOrg.All)
+            siteIds.AddRange(
+                (await persistence.GetByOrganisationAsync(org.OrganisationId))
+                    .Where(a => a.IsExporter && a.Year == 2026)
+                    .SelectMany(a => a.OverseasSites?.Sites ?? [])
+                    .Select(s => s.SiteId)
+                    .Distinct()
+            );
+
+        siteIds.Should().OnlyHaveUniqueItems();
+    }
+
     [Fact]
     public async Task SeedAsync_InterimSitesIncludeARemovedOneAndOneSiteServingTwoOrss()
     {
@@ -789,12 +864,16 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         (await ExporterRegistrationVersion()).Should().NotBeNull();
     }
 
-    // Guards drift: the stub ReEx registry's orgs 50018, 50019 and 50020 are the organisations,
+    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043 and 50044 are the organisations,
     // registrations and ORSs the seed writes.
     [Theory]
     [InlineData(50018)]
     [InlineData(50019)]
     [InlineData(50020)]
+    // RA-934: the over card limit orgs, with their extra blocks.
+    [InlineData(50043)]
+    [InlineData(50044)]
+    [InlineData(50035)]
     public async Task StubOrganisationStore_MatchesTheSeededExporter(int orgId)
     {
         var seeded = await SeedOnce(organisationId: orgId.ToString());
