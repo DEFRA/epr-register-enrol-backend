@@ -54,6 +54,12 @@ public static class AccreditationApplicationEndpoints
         }
 
         FrontendOnly(group.MapPost("{organisationId}/{registrationId}/{materialType}/seed", Seed));
+        FrontendOnly(
+            group.MapGet(
+                "{organisationId}/{registrationId}/{materialType}/reaccreditation-offer",
+                GetReaccreditationOffer
+            )
+        );
         FrontendOnly(group.MapGet("{organisationId}", GetList));
         FrontendOnly(group.MapGet("{organisationId}/{applicationId}", GetById));
         FrontendOnly(group.MapPatch("{organisationId}/{applicationId}/prns", PatchPrns));
@@ -761,6 +767,49 @@ public static class AccreditationApplicationEndpoints
         return registration?.GlassRecyclingProcess ?? latestGranted?.GlassRecyclingProcess;
     }
 
+    // The seed's and the offer's checks on the route's registration and material: 400 for a
+    // material we don't hold or a registration id the frontend sent unset.
+    private static IResult? RegistrationMaterialError(
+        string registrationId,
+        string materialType,
+        out MaterialType materialTypeEnum
+    )
+    {
+        if (!Enum.TryParse(materialType, ignoreCase: true, out materialTypeEnum))
+            return Results.BadRequest("Invalid material type.");
+
+        if (
+            string.IsNullOrWhiteSpace(registrationId)
+            || registrationId.Equals("undefined", StringComparison.OrdinalIgnoreCase)
+            || registrationId.Equals("null", StringComparison.OrdinalIgnoreCase)
+        )
+            return Results.BadRequest("Invalid registration id.");
+
+        return null;
+    }
+
+    // RA-928: the year the manage page offers to start or continue, by the rule the seed enforces
+    // (ReaccreditationOffers). 200 { "offer": null } when none.
+    private static async Task<IResult> GetReaccreditationOffer(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        ReaccreditationOffers offers
+    )
+    {
+        if (
+            RegistrationMaterialError(registrationId, materialType, out var materialTypeEnum)
+            is { } error
+        )
+            return error;
+
+        return Results.Ok(
+            new ReaccreditationOfferResponse(
+                await offers.FindAsync(organisationId, registrationId, materialTypeEnum)
+            )
+        );
+    }
+
     private static async Task<IResult> Seed(
         string organisationId,
         string registrationId,
@@ -770,15 +819,11 @@ public static class AccreditationApplicationEndpoints
     )
     {
         var (persistence, reExAdapter, validator, seedDualWriter, registrations, rule) = services;
-        if (!Enum.TryParse<MaterialType>(materialType, ignoreCase: true, out var materialTypeEnum))
-            return Results.BadRequest("Invalid material type.");
-
         if (
-            string.IsNullOrWhiteSpace(registrationId)
-            || registrationId.Equals("undefined", StringComparison.OrdinalIgnoreCase)
-            || registrationId.Equals("null", StringComparison.OrdinalIgnoreCase)
+            RegistrationMaterialError(registrationId, materialType, out var materialTypeEnum)
+            is { } error
         )
-            return Results.BadRequest("Invalid registration id.");
+            return error;
 
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid)
