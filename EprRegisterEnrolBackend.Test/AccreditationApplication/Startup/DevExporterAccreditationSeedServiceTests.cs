@@ -290,6 +290,32 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         accredited.ValidTo.Should().BeNull();
     }
 
+    // RA-932: org 50051, a Scotland (SEPA) exporter for fe-tests' resume-to-pay spec: one accredited ORS and three
+    // registered ones, each of which costs a charge to add.
+    [Fact]
+    public async Task SeedAsync_SeedsTheResumePayScotlandExporterInScotlandWithOneAccreditedAndThreeRegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50051");
+
+        seeded.Id.Should().Be(ObjectId.Parse("a20260000000000000050051"));
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.OrganisationName.Should().Be("Resume Pay Scotland Ltd");
+        seeded.Nation.Should().Be(Nation.Scotland);
+        seeded.MaterialType.Should().Be(MaterialType.Plastic);
+        seeded.RegistrationId.Should().Be("aaa000000000000000050051");
+        seeded.RegistrationReference.Should().Be("R26SX0500510001PL");
+        seeded.AccreditationReference.Should().Be("A26SX0500510001PL");
+        seeded.OverseasSites!.Sites.Select(s => (s.SiteId, s.OrsId, s.SiteName, s.Selected))
+            .Should()
+            .Equal(
+                (905101, "001", "Resume Site 01 (France)", true),
+                (905102, "002", "Resume Site 02 (Germany)", false),
+                (905103, "003", "Resume Site 03 (Spain)", false),
+                (905104, "004", "Resume Site 04 (Italy)", false)
+            );
+        seeded.OverseasSites.Sites.Should().OnlyContain(s => s.IsEu == true && s.IsOecd == true);
+    }
+
     // RA-495: the registered ORS already holds Clean BES evidence, which the add-ORS journey lists read-only.
     [Fact]
     public async Task SeedAsync_GivesTheNoChangeRequestsExportersRegisteredOrsBesEvidence()
@@ -861,7 +887,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         (await ExporterRegistrationVersion()).Should().NotBeNull();
     }
 
-    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043 and 50044 are the organisations,
+    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043, 50044 and 50051 are the organisations,
     // registrations and ORSs the seed writes.
     [Theory]
     [InlineData(50018)]
@@ -871,6 +897,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
     [InlineData(50043)]
     [InlineData(50044)]
     [InlineData(50035)]
+    [InlineData(50051)]
     public async Task StubOrganisationStore_MatchesTheSeededExporter(int orgId)
     {
         var seeded = await SeedOnce(organisationId: orgId.ToString());

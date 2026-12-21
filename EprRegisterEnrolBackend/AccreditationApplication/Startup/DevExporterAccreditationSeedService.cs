@@ -44,6 +44,9 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // DevChangeRequestSeedService: ORS 001's was granted, so it is seeded as that grant leaves it, and ORS 002's was
 // refused, so it stays accredited.
 //
+// RA-932: org 50051 (DevExporterOrg.ResumePayScotland), a Scotland (SEPA) exporter with one accredited ORS and three
+// registered ones, for fe-tests' resume-to-pay spec. Not a payment scenario, so payment-test-data.sh never resets it.
+//
 // RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
@@ -84,6 +87,7 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
             [DevExporterOrg.WithdrawnOrs] = WithdrawnOrsOverseasSites,
+            [DevExporterOrg.ResumePayScotland] = ResumePayScotlandOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
@@ -863,6 +867,11 @@ public class DevExporterAccreditationSeedService(
             firstOrs: 22
         ),
     ];
+
+    // RA-932 (org 50051, Scotland): one accredited ORS and three registered ones, all complete, EU and OECD, so each
+    // can be added (a charge) with nothing to answer and no BES evidence. Site ids 9051xx.
+    internal static List<OverseasSiteModel> ResumePayScotlandOverseasSites(int year) =>
+        ManyRegisteredSites(year, 905100, 4, "Resume Site", "Firth Estate");
 
     // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
     // Site ids follow <paramref name="firstSiteId"/> and ORS ids count up from <paramref name="firstOrs"/>, so a second
