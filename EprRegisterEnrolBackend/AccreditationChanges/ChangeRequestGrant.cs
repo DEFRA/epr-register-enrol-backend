@@ -35,7 +35,9 @@ internal static class ChangeRequestGrant
     /// <see cref="ChangeRequestUpdateGrant"/>.
     /// </summary>
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
-    /// <exception cref="InvalidOperationException">The domain model lacks the application, Accreditation or ORS.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The domain model lacks the application, Accreditation or ORS, or an interim site a queried answer changes.
+    /// </exception>
     public static async Task<IResult?> ApplyAsync(
         AccreditationChangeRequest changeRequest,
         ChangeRequestSite item,
@@ -379,7 +381,8 @@ internal static class ChangeRequestGrant
     }
 
     // RA-698: the ORS's interim sites as changed in answer to a query, each found by the number of the legacy interim
-    // site that now holds the change.
+    // site that now holds the change. RA-933: the legacy site keeps an interim site's old number until the cut, so the
+    // model's is found by its current number or the one the migration renumbered it from.
     private static void ApplyQueriedInterimSites(
         OverseasSiteEntity ors,
         ChangeRequestSiteAnswers answers,
@@ -388,10 +391,14 @@ internal static class ChangeRequestGrant
     {
         foreach (var change in answers.InterimSites)
         {
-            var legacy = site.InterimSites.Find(i => i.SiteId == change.SiteId);
-            var entry = legacy is null ? null : ors.InterimSites.Find(e => e.SiteNumber == legacy.SiteNumber);
-            if (entry is null)
+            // An answer for an interim site the legacy site no longer holds changed nothing there either.
+            if (site.InterimSites.Find(i => i.SiteId == change.SiteId) is not { } legacy)
                 continue;
+            var entry =
+                LegacySiteMapper.FindInterim(ors, legacy.SiteNumber)
+                ?? throw new InvalidOperationException(
+                    $"ORS {ors.OrsId} has no interim site {legacy.SiteNumber} in the domain model."
+                );
             entry.SiteName = change.SiteName ?? entry.SiteName;
             if (change.OperationCodes is { } operationCodes)
                 entry.OperationCodes = [.. operationCodes];
