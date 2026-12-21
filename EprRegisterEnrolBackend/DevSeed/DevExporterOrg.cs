@@ -15,7 +15,7 @@ namespace EprRegisterEnrolBackend.DevSeed;
 /// <remarks>
 /// The frontend mirrors these ids and names in src/server/common/constants/test-orgs.js, and the numbers in its
 /// stub (stub-manage-accreditations.js), as do the fe-tests fixtures (test/fixtures/manage-exporter-org.js,
-/// in-year-change-org.js and, RA-765, reapply-orgs.js); keep all three in step.
+/// in-year-change-org.js, RA-765's reapply-orgs.js and RA-932's resume-pay-scotland-org.js); keep all three in step.
 /// </remarks>
 internal sealed class DevExporterOrg
 {
@@ -127,6 +127,24 @@ internal sealed class DevExporterOrg
         AddressLine1 = "50 Harbour Road",
         Town = "Plymouth",
         Postcode = "PL1 3AA",
+    };
+
+    /// <summary>
+    /// RA-932: a Scotland (SEPA) exporter for fe-tests' resume-to-pay spec, which submits a charged in-year change
+    /// and comes back to pay it: SEPA takes no card payments, so the operator goes straight to bank transfer. Its own
+    /// org, kept out of <see cref="PaymentScenarios"/> so the manual payment test data script never resets it.
+    /// </summary>
+    internal static readonly DevExporterOrg ResumePayScotland = new()
+    {
+        OrgId = 50051,
+        Nation = Nation.Scotland,
+        Name = "Resume Pay Scotland Ltd",
+        TradingName = "Resume Pay Scotland",
+        Email = "info@resumepayscotland.example.com",
+        CompaniesHouseNumber = "XX050051",
+        AddressLine1 = "51 Leith Walk",
+        Town = "Edinburgh",
+        Postcode = "EH6 5AA",
     };
 
     /// <summary>
@@ -367,6 +385,7 @@ internal sealed class DevExporterOrg
         RegistrationOnly,
         NoOverseasSites,
         WithdrawnOrs,
+        ResumePayScotland,
         InYearUpdate,
         InYearMixed,
         OverCardLimit,
@@ -393,7 +412,10 @@ internal sealed class DevExporterOrg
     internal required string Postcode { get; init; }
     internal string RegisteredAddress => $"{AddressLine1}, {Town}, {Postcode}";
 
-    /// <summary>RA-600: the regulator's nation. England unless a payment scenario says otherwise.</summary>
+    /// <summary>
+    /// RA-600: the regulator's nation. England unless a payment scenario, or RA-932's
+    /// <see cref="ResumePayScotland"/>, says otherwise.
+    /// </summary>
     internal Nation Nation { get; init; } = Nation.England;
 
     /// <summary>The stub ReEx registry's nation and regulator code for <see cref="Nation"/>.</summary>
