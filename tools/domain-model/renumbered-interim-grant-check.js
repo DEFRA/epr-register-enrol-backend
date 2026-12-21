@@ -144,25 +144,27 @@ function checkAnswer(row, answer, legacySite, ors) {
     const legacyInterim = legacyInterims(legacySite).find(
         (i) => i.siteId === answer.siteId,
     );
-    const modelInterim =
-        legacyInterim && findModelInterim(ors, legacyInterim.siteNumber);
-    if (legacyInterim && !modelInterim) {
+    if (!legacyInterim) {
+        return;
+    }
+    const modelInterim = findModelInterim(ors, legacyInterim.siteNumber);
+    if (!modelInterim) {
         report.missing.push({ ...row, legacyNumber: legacyInterim.siteNumber });
-    } else if (
-        modelInterim &&
-        modelInterim.siteNumber !== legacyInterim.siteNumber
-    ) {
-        const differing = differingFields(answer, legacyInterim, modelInterim);
-        if (row.itemStatus === "Approved" && differing.length > 0) {
-            report.lost.push({
-                ...row,
-                legacyNumber: legacyInterim.siteNumber,
-                modelNumber: modelInterim.siteNumber,
-                differing: differing.join(","),
-            });
-        } else {
-            report.agreeing++;
-        }
+        return;
+    }
+    if (modelInterim.siteNumber === legacyInterim.siteNumber) {
+        return;
+    }
+    const differing = differingFields(answer, legacyInterim, modelInterim);
+    if (row.itemStatus === "Approved" && differing.length > 0) {
+        report.lost.push({
+            ...row,
+            legacyNumber: legacyInterim.siteNumber,
+            modelNumber: modelInterim.siteNumber,
+            differing: differing.join(","),
+        });
+    } else {
+        report.agreeing++;
     }
 }
 
