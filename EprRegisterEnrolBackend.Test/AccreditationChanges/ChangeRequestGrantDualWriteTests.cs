@@ -482,6 +482,35 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Equal(ChangeReason.ChangeRequestGranted, ors.LastChange.Reason);
     }
 
+    // RA-933: an interim site legacy gained after the group was migrated is in the model under no number. The grant
+    // leaves it, and the unit of work's sync adds it to the model with the queried change, so the push still succeeds.
+    [Fact]
+    public async Task Approved_QueriedChangeToAnInterimSiteTheModelLacks_IsAddedByTheSync()
+    {
+        var accreditation = await AccreditationAsync();
+        await MigrateAsync(accreditation);
+        var legacy = await Applications.GetByIdAsync(OrganisationId, accreditation.Id.ToString()!);
+        var registered = legacy!.OverseasSites!.Sites.Single(s => s.SiteId == 2);
+        registered.InterimSites = [Interim(7, "005", "Graz Transfer Hub")];
+        InterimSiteSync.SyncMirror(registered);
+        Assert.NotNull(await Applications.UpdateAsync(legacy));
+        Assert.Empty((await OrsAsync(GrantedOrsId)).InterimSites);
+        await SubmittedRequestAsync(
+            accreditation,
+            new ChangeRequestSiteAnswers
+            {
+                InterimSites = [new ChangeRequestInterimSiteAnswers { SiteId = 7, SiteName = "Graz Hub Renamed" }],
+            }
+        );
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var modelInterim = Assert.Single((await OrsAsync(GrantedOrsId)).InterimSites);
+        Assert.Equal("005", modelInterim.SiteNumber);
+        Assert.Equal("Graz Hub Renamed", modelInterim.SiteName);
+    }
+
     // RA-667: the Basel/OECD codes and rejected-loads arrangements an ORS lacked, supplied on the request, are written
     // to the legacy site (Code1-3, RepatriatedLoads) and the ORS alike.
     [Fact]

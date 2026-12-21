@@ -5,12 +5,13 @@
 // only when the model held that interim site under the legacy site's number. The migration renumbers an SN-000N (or
 // clashing) interim site into the model's numbers and records the old one in previousSiteNumbers, while legacy keeps the
 // old number until the cut, so the change reached legacy and silently missed the model. This lists, for each change
-// request item with queried interim site answers:
+// request item with queried interim site answers (not rejected or withdrawn):
 //   A. Approved items whose interim site the migration renumbered, where an answered field now differs between legacy
 //      and the model: the change was most likely lost and needs correcting in the model;
-//   B. items whose legacy interim site the model does not hold under any number: once RA-933 is deployed, granting an
-//      in-flight one fails (and rolls back) rather than skipping it, so it needs looking at before it is approved;
-//   C. counts only: renumbered sites that already agree, and items whose application or ORS is not in the model.
+//   B. items whose legacy interim site the model holds under no number: drift worth a look (the unit of work's sync adds
+//      it to the model, under its legacy number, on the application's next write);
+//   C. counts only: renumbered interim sites that agree or whose item is not yet approved, items with no accreditation
+//      application (registration-only), and items whose application or ORS is not in the model.
 //
 // find with projections only, no aggregate, so it is safe to run against production. It prints request ids, ORS ids,
 // interim site numbers and the names of the fields that differ: no names, addresses or contact details.
@@ -19,7 +20,14 @@ const changeRequests = db.getCollection("accreditationChangeRequests");
 const legacyApplications = db.getCollection("accreditationApplications");
 const applicationVersions = db.getCollection("applicationVersions");
 const overseasSiteVersions = db.getCollection("overseasSiteVersions");
-const FINISHED = ["Rejected", "Withdrawn"];
+const FINISHED = new Set(["Rejected", "Withdrawn"]);
+// AccreditationChangeRequest.IsAccreditationChangeType: the item kinds that belong to an accreditation application.
+const ACCREDITATION_CHANGE_TYPES = new Set([
+    "add-overseas-site",
+    "update-overseas-site",
+    "withdraw-overseas-site",
+    "upgrade-tonnage-band",
+]);
 // How many entries of each list to print; the counts are always complete.
 const SHOWN = 50;
 
@@ -42,21 +50,72 @@ const FIELDS = [
     ],
 ];
 
+const report = {
+    itemsChecked: 0,
+    lost: [],
+    missing: [],
+    agreeing: 0,
+    registrationOnly: 0,
+    notInModel: 0,
+};
+
+// The ids are stored as strings; one that is not a 24-character hex ObjectId names no application.
 function objectIdOrNull(value) {
-    try {
-        return value ? ObjectId(value) : null;
-    } catch (e) {
+    return /^[0-9a-f]{24}$/i.test(value ?? "") ? ObjectId(value) : null;
+}
+
+function normalise(value) {
+    return value === undefined || value === null ? "" : String(value);
+}
+
+// As AccreditationChangeRequest.AccreditationApplicationIdOf: the item's own, or for an accreditation item stored
+// before items carried one, the request's; never for a registered ORS update (an update of an unselected site).
+function accreditationApplicationIdOf(request, item) {
+    if (item.accreditationApplicationId) {
+        return item.accreditationApplicationId;
+    }
+    const changeType = item.changeType ?? "add-overseas-site";
+    const registeredUpdate =
+        changeType === "update-overseas-site" && item.selected === false;
+    return ACCREDITATION_CHANGE_TYPES.has(changeType) && !registeredUpdate
+        ? request.applicationId
+        : null;
+}
+
+// The legacy site the item is on, matched by site id and ORS id as the grant matches it (ChangeRequestGrant.IsItemSite).
+function findLegacySite(applicationId, item) {
+    const legacy = legacyApplications.findOne(
+        { _id: applicationId },
+        { "overseasSites.sites": 1 },
+    );
+    return (legacy?.overseasSites?.sites ?? []).find(
+        (s) => s.siteId === item.siteId && s.orsId === item.orsId,
+    );
+}
+
+// The item's ORS in the model: the application's current version names the registration.
+function findModelOrs(applicationId, item) {
+    const application = applicationVersions.findOne(
+        { entityId: applicationId, isCurrent: true },
+        { registrationId: 1 },
+    );
+    if (!application?.registrationId) {
         return null;
     }
+    return overseasSiteVersions.findOne(
+        {
+            registrationId: application.registrationId,
+            orsId: item.orsId,
+            isCurrent: true,
+        },
+        { orsId: 1, interimSites: 1 },
+    );
 }
 
 // The legacy site's interim sites, the pre-RA-603 singular one included.
 function legacyInterims(site) {
     const list = site.interimSites ?? [];
-    if (list.length === 0 && site.interimSite) {
-        return [site.interimSite];
-    }
-    return list;
+    return list.length === 0 && site.interimSite ? [site.interimSite] : list;
 }
 
 // As LegacySiteMapper.FindInterim: by the current number, or the one the migration renumbered it from.
@@ -68,21 +127,84 @@ function findModelInterim(ors, siteNumber) {
     );
 }
 
-function normalise(value) {
-    return value === undefined || value === null ? "" : String(value);
+// The answered fields whose value differs between the legacy interim site and the model's.
+function differingFields(answer, legacyInterim, modelInterim) {
+    return FIELDS.filter(
+        ([name, ofLegacy, ofModel]) =>
+            answer[name] !== undefined &&
+            answer[name] !== null &&
+            normalise(ofLegacy(legacyInterim)) !==
+                normalise(ofModel(modelInterim)),
+    ).map(([name]) => name);
 }
 
-const lost = [];
-const missing = [];
-let agreeing = 0;
-let notInModel = 0;
-let itemsChecked = 0;
+// Records one queried interim site answer under A, B or C. An answer for an interim site legacy no longer holds
+// changed nothing there either, and one on a site the migration did not renumber was always found: neither is counted.
+function checkAnswer(row, answer, legacySite, ors) {
+    const legacyInterim = legacyInterims(legacySite).find(
+        (i) => i.siteId === answer.siteId,
+    );
+    const modelInterim =
+        legacyInterim && findModelInterim(ors, legacyInterim.siteNumber);
+    if (legacyInterim && !modelInterim) {
+        report.missing.push({ ...row, legacyNumber: legacyInterim.siteNumber });
+    } else if (
+        modelInterim &&
+        modelInterim.siteNumber !== legacyInterim.siteNumber
+    ) {
+        const differing = differingFields(answer, legacyInterim, modelInterim);
+        if (row.itemStatus === "Approved" && differing.length > 0) {
+            report.lost.push({
+                ...row,
+                legacyNumber: legacyInterim.siteNumber,
+                modelNumber: modelInterim.siteNumber,
+                differing: differing.join(","),
+            });
+        } else {
+            report.agreeing++;
+        }
+    }
+}
+
+function checkItem(request, item) {
+    report.itemsChecked++;
+    const applicationId = objectIdOrNull(
+        accreditationApplicationIdOf(request, item),
+    );
+    if (!applicationId) {
+        report.registrationOnly++;
+        return;
+    }
+    const legacySite = findLegacySite(applicationId, item);
+    const ors = legacySite && findModelOrs(applicationId, item);
+    if (!ors) {
+        report.notInModel++;
+        return;
+    }
+    const row = {
+        requestId: request._id,
+        itemStatus: item.status,
+        orsId: item.orsId,
+    };
+    for (const answer of item.answers.interimSites) {
+        checkAnswer(row, answer, legacySite, ors);
+    }
+}
+
+function hasOpenInterimAnswers(item) {
+    return (
+        (item.answers?.interimSites ?? []).length > 0 &&
+        !FINISHED.has(item.status)
+    );
+}
 
 changeRequests
     .find(
         { "sites.answers.interimSites.0": { $exists: true } },
         {
             applicationId: 1,
+            "sites.changeType": 1,
+            "sites.selected": 1,
             "sites.siteId": 1,
             "sites.orsId": 1,
             "sites.status": 1,
@@ -90,107 +212,29 @@ changeRequests
             "sites.answers.interimSites": 1,
         },
     )
-    .forEach((request) => {
-        for (const item of request.sites ?? []) {
-            const answers = item.answers?.interimSites ?? [];
-            if (answers.length === 0 || FINISHED.includes(item.status)) {
-                continue;
-            }
-            itemsChecked++;
-            const applicationId = objectIdOrNull(
-                item.accreditationApplicationId ?? request.applicationId,
-            );
-            const legacy =
-                applicationId &&
-                legacyApplications.findOne(
-                    { _id: applicationId },
-                    { "overseasSites.sites": 1 },
-                );
-            const legacySite = (legacy?.overseasSites?.sites ?? []).find(
-                (s) => s.siteId === item.siteId,
-            );
-            const application =
-                applicationId &&
-                applicationVersions.findOne(
-                    { entityId: applicationId, isCurrent: true },
-                    { registrationId: 1 },
-                );
-            const ors =
-                application?.registrationId &&
-                overseasSiteVersions.findOne(
-                    {
-                        registrationId: application.registrationId,
-                        orsId: item.orsId,
-                        isCurrent: true,
-                    },
-                    { orsId: 1, interimSites: 1 },
-                );
-            if (!legacySite || !ors) {
-                notInModel++;
-                continue;
-            }
-
-            for (const answer of answers) {
-                const legacyInterim = legacyInterims(legacySite).find(
-                    (i) => i.siteId === answer.siteId,
-                );
-                if (!legacyInterim) {
-                    // An answer for an interim site legacy no longer holds changed nothing there either.
-                    continue;
-                }
-                const modelInterim = findModelInterim(
-                    ors,
-                    legacyInterim.siteNumber,
-                );
-                const row = {
-                    requestId: request._id,
-                    itemStatus: item.status,
-                    orsId: item.orsId,
-                    legacyNumber: legacyInterim.siteNumber,
-                };
-                if (!modelInterim) {
-                    missing.push(row);
-                    continue;
-                }
-                if (modelInterim.siteNumber === legacyInterim.siteNumber) {
-                    // Not renumbered: the grant always found these.
-                    continue;
-                }
-                const differing = FIELDS.filter(
-                    ([name, ofLegacy, ofModel]) =>
-                        answer[name] !== undefined &&
-                        answer[name] !== null &&
-                        normalise(ofLegacy(legacyInterim)) !==
-                            normalise(ofModel(modelInterim)),
-                ).map(([name]) => name);
-                if (item.status === "Approved" && differing.length > 0) {
-                    lost.push({
-                        ...row,
-                        modelNumber: modelInterim.siteNumber,
-                        differing: differing.join(","),
-                    });
-                } else {
-                    agreeing++;
-                }
-            }
-        }
-    });
+    .forEach((request) =>
+        (request.sites ?? [])
+            .filter(hasOpenInterimAnswers)
+            .forEach((item) => checkItem(request, item)),
+    );
 
 print(
-    `Items with queried interim site answers checked (not rejected or withdrawn): ${itemsChecked}`,
+    `Items with queried interim site answers checked (not rejected or withdrawn): ${report.itemsChecked}`,
 );
 print(
-    `\nA. Approved, renumbered interim site, answered field differs between legacy and the model: ${lost.length}`,
+    `\nA. Approved, renumbered interim site, answered field differs between legacy and the model: ${report.lost.length}`,
 );
-lost.slice(0, SHOWN).forEach((r) =>
-    print(
-        `  request ${r.requestId}  ORS ${r.orsId}  interim ${r.legacyNumber} -> ${r.modelNumber}  differs: ${r.differing}`,
-    ),
-);
+report.lost
+    .slice(0, SHOWN)
+    .forEach((r) =>
+        print(
+            `  request ${r.requestId}  ORS ${r.orsId}  interim ${r.legacyNumber} -> ${r.modelNumber}  differs: ${r.differing}`,
+        ),
+    );
 print(
-    `\nB. Legacy interim site not in the model under any number (a grant fails once RA-933 is deployed): ${missing.length}`,
+    `\nB. Legacy interim site in the model under no number (the sync adds it on the next write): ${report.missing.length}`,
 );
-missing
+report.missing
     .slice(0, SHOWN)
     .forEach((r) =>
         print(
@@ -198,13 +242,16 @@ missing
         ),
     );
 print(
-    `\nC. Renumbered interim sites that agree, or whose item is not yet approved: ${agreeing}`,
+    `\nC. Renumbered interim sites that agree, or whose item is not yet approved: ${report.agreeing}`,
 );
 print(
-    `   Items whose legacy site, application or ORS is not in the model (not migrated): ${notInModel}`,
+    `   Items with no accreditation application (registration-only): ${report.registrationOnly}`,
 );
 print(
-    lost.length + missing.length === 0
-        ? "\nNOTHING TO FIX"
-        : "\nREVIEW THE LISTS ABOVE",
+    `   Items whose legacy site, application or ORS is not in the model (not migrated): ${report.notInModel}`,
+);
+print(
+    report.lost.length === 0
+        ? "\nNOTHING LOST (A is empty)"
+        : "\nCORRECT THE MODEL FOR EACH ROW IN A",
 );

@@ -325,10 +325,10 @@ public class ChangeRequestGrantQueryAnswersTests
             );
     }
 
-    // RA-933: a legacy interim site the model does not hold under any number is drift a grant cannot apply, so it
-    // fails (rolling back the grant) rather than leaving the model without the change.
+    // RA-933: a legacy interim site the model holds under no number is left for the unit of work's sync to add (see
+    // ChangeRequestGrantDualWriteTests), and no other interim site takes its change.
     [Fact]
-    public void ApplyToOrs_LegacyInterimSiteMissingFromTheModel_Throws()
+    public void ApplyToOrs_LegacyInterimSiteMissingFromTheModel_IsLeftForTheSync()
     {
         var site = LegacySite();
         var answers = new ChangeRequestSiteAnswers
@@ -337,13 +337,21 @@ public class ChangeRequestGrantQueryAnswersTests
         };
         var ors = new OverseasSiteEntity
         {
-            OrsId = "002",
-            InterimSites = [new InterimSiteEntry { SiteNumber = "004", PreviousSiteNumbers = ["SN-0104"] }],
+            InterimSites =
+            [
+                new InterimSiteEntry
+                {
+                    SiteNumber = "004",
+                    PreviousSiteNumbers = ["SN-0104"],
+                    SiteName = "Other",
+                },
+            ],
         };
 
         var act = () => ChangeRequestGrant.ApplySuppliedAnswers(ors, answers, site);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*003*");
+        act.Should().NotThrow();
+        ors.InterimSites.Single().SiteName.Should().Be("Other");
     }
 
     // An answer for an interim site the legacy site no longer holds changed nothing there either, so the model has
