@@ -26,7 +26,7 @@ public class TestOrganisationReExApiAdapter(
         string registrationId,
         MaterialType materialType,
         int year,
-        OverseasSitesNotFound overseasSitesNotFound
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.Fail
     ) =>
         For(organisationId)
             .GetAccreditationAsync(

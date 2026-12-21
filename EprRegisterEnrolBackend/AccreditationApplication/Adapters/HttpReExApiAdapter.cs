@@ -56,7 +56,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         string registrationId,
         MaterialType materialType,
         int year,
-        OverseasSitesNotFound overseasSitesNotFound
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.Fail
     ) =>
         GetAccreditationAsync(
             organisationId,
@@ -108,17 +108,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         var orgResult = await reExClient.GetOrganisationsAsync(organisationId);
         if (!orgResult.IsSuccess)
         {
-            if (orgResult.IsNotFound)
-                logger.LogWarning(
-                    "ReEx organisation not found for organisationId={OrganisationId}",
-                    organisationId
-                );
-            else
-                logger.LogError(
-                    "ReEx GetOrganisations failed for organisationId={OrganisationId}: {Error}",
-                    organisationId,
-                    orgResult.Error?.Message
-                );
+            LogOrganisationLookupFailure(orgResult, organisationId);
             return ReExResult<ReExAccreditationDto>.Fail(orgResult.Error!, orgResult.StatusCode);
         }
 
@@ -145,19 +135,13 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         // first; address is a fallback. If neither has anything mappable, this organisation's
         // company details are unusable and the seed must abort rather than silently persist an
         // application with no company address at all.
-        RegisteredAddressDto? companyAddressSource;
-        bool isUkRegisteredAddress;
-        if (HasMappableFields(org.CompanyDetails?.RegisteredAddress))
-        {
-            companyAddressSource = org.CompanyDetails!.RegisteredAddress;
-            isUkRegisteredAddress = true;
-        }
-        else if (HasMappableFields(org.CompanyDetails?.Address))
-        {
-            companyAddressSource = org.CompanyDetails!.Address;
-            isUkRegisteredAddress = false;
-        }
-        else
+        if (
+            !TryGetCompanyAddress(
+                org,
+                out var companyAddressSource,
+                out var isUkRegisteredAddress
+            )
+        )
         {
             logger.LogError(
                 "Could not map registeredAddress nor address from companyDetails for org={OrganisationId} reg={RegistrationId} registrationNumber={RegistrationNumber}",
@@ -289,39 +273,12 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         }
 
         if (!years.Contains(validFrom.Year))
-        {
-            // Year stays numeric: a lookup for an earlier year logs its latest year apart.
-            if (years.IsExact)
-                logger.LogWarning(
-                    "Accreditation year mismatch: requested={Year} validFrom={ValidFromYear} (accreditationId={AccreditationId})",
-                    years.Latest,
-                    validFrom.Year,
-                    accreditationId
-                );
-            else
-                logger.LogWarning(
-                    "Accreditation year mismatch: requested={LatestYear} or earlier validFrom={ValidFromYear} (accreditationId={AccreditationId})",
-                    years.Latest,
-                    validFrom.Year,
-                    accreditationId
-                );
-            return ReExResult<ReExAccreditationDto>.Fail(
-                new ReExError(ReExErrorKind.NotFound, $"No accreditation for year {years}"),
-                404
-            );
-        }
+            return AccreditationYearMismatch(years, validFrom.Year, accreditationId);
 
         // Map PRNs
         var prnIssuance = accreditation.PrnIssuance;
 
-        PlannedTonnageBand? plannedTonnageBand = null;
-        if (prnIssuance?.TonnageBand is { } rawBand)
-        {
-            if (!TonnageBandMap.TryGetValue(rawBand, out var mapped))
-                logger.LogWarning("Unrecognised TonnageBand value: {Value}", rawBand);
-            else
-                plannedTonnageBand = mapped;
-        }
+        var plannedTonnageBand = MapPlannedTonnageBand(prnIssuance);
 
         var authorisers =
             prnIssuance
@@ -333,74 +290,20 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 .ToList()
             ?? [];
 
-        // Map business plan
-        var businessPlan = new ReExBusinessPlanDto();
-        foreach (var entry in prnIssuance?.IncomeBusinessPlan ?? [])
-        {
-            if (entry.UsageDescription is null || entry.PercentIncomeSpent is null)
-                continue;
+        var businessPlan = MapBusinessPlan(prnIssuance);
 
-            if (BusinessPlanMap.TryGetValue(entry.UsageDescription, out var setter))
-                setter(businessPlan, entry.PercentIncomeSpent.Value);
-            else
-                logger.LogWarning(
-                    "Unrecognised IncomeBusinessPlan usageDescription: {Desc}",
-                    entry.UsageDescription
-                );
-        }
-
-        // RA-580-1: only ORS-A (accreditation-scoped overseas-sites) is called. ReEx's real
-        // implementation of ORS-R (registration-scoped) and ORS-A always return the same site
-        // membership — both resolve from the registration's own overseas-site map — so calling
-        // both and merging by id (the original RA-580 approach) bought nothing: it added a
-        // network call whose result was always a strict subset of ORS-A's. ORS-A alone carries
-        // everything needed, including each site's ValidFrom (approval date), which is the
-        // actual per-site "accredited or not" signal — see MapOverseasSite.
-        List<OverseasSiteModel> overseasSites = [];
-        if (isExporter)
-        {
-            var accreditationSitesResult = await reExClient.GetOverseasSiteAsync(
-                organisationId,
-                registrationId,
-                accreditation.Id!,
-                CancellationToken.None
+        var overseasSites = await GetOverseasSitesAsync(
+            isExporter,
+            organisationId,
+            registrationId,
+            accreditation.Id!,
+            overseasSitesNotFound
+        );
+        if (!overseasSites.IsSuccess)
+            return ReExResult<ReExAccreditationDto>.Fail(
+                overseasSites.Error!,
+                overseasSites.StatusCode
             );
-
-            if (accreditationSitesResult.IsSuccess)
-            {
-                overseasSites = accreditationSitesResult
-                    .Value!.Select(kvp => MapOverseasSite(kvp.Key, kvp.Value))
-                    .ToList();
-            }
-            // RA-928: a 404 is ReEx holding no overseas sites for the accreditation, so a seed
-            // starts without them and the operator adds them on the application.
-            else if (
-                accreditationSitesResult.IsNotFound
-                && overseasSitesNotFound == OverseasSitesNotFound.NoSites
-            )
-            {
-                logger.LogWarning(
-                    "ReEx has no overseas sites for accreditationId={AccreditationId} "
-                        + "(registrationId={RegistrationId}, organisationId={OrganisationId}), "
-                        + "so the accreditation is used with none",
-                    accreditation.Id,
-                    registrationId,
-                    organisationId
-                );
-            }
-            else
-            {
-                logger.LogError(
-                    "Accreditation overseas sites call failed for accreditationId={AccreditationId}: {Error}",
-                    accreditation.Id,
-                    accreditationSitesResult.Error?.Message
-                );
-                return ReExResult<ReExAccreditationDto>.Fail(
-                    accreditationSitesResult.Error!,
-                    accreditationSitesResult.StatusCode
-                );
-            }
-        }
 
         return ReExResult<ReExAccreditationDto>.Success(
             new ReExAccreditationDto
@@ -427,26 +330,201 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 PermitNumbers = permitNumbers,
                 WasteProcessingType = isExporter ? "exporter" : "reprocessor",
                 GlassRecyclingProcess = glassRecyclingProcess,
-                OverseasSites = overseasSites,
+                OverseasSites = overseasSites.Value!,
                 Prns = new ReExPrnsDto
                 {
                     PlannedTonnageBand = plannedTonnageBand,
                     Authorisers = authorisers,
                 },
                 BusinessPlan = businessPlan,
-                SubmitterContactDetails = org.SubmitterContactDetails is { } submitterContact
-                    ? new SubmitterContactDetailsDto
-                    {
-                        FullName = submitterContact.FullName,
-                        Email = submitterContact.Email,
-                        Phone = submitterContact.Phone,
-                        JobTitle = submitterContact.JobTitle,
-                    }
-                    : null,
+                SubmitterContactDetails = MapSubmitterContactDetails(org.SubmitterContactDetails),
             },
             200
         );
     }
+
+    private void LogOrganisationLookupFailure(
+        ReExResult<OrganisationDto> orgResult,
+        string organisationId
+    )
+    {
+        if (orgResult.IsNotFound)
+            logger.LogWarning(
+                "ReEx organisation not found for organisationId={OrganisationId}",
+                organisationId
+            );
+        else
+            logger.LogError(
+                "ReEx GetOrganisations failed for organisationId={OrganisationId}: {Error}",
+                organisationId,
+                orgResult.Error?.Message
+            );
+    }
+
+    // RA-526: registeredAddress is tried first, then address. False when neither is mappable.
+    private static bool TryGetCompanyAddress(
+        OrganisationDto org,
+        out RegisteredAddressDto? companyAddressSource,
+        out bool isUkRegisteredAddress
+    )
+    {
+        if (HasMappableFields(org.CompanyDetails?.RegisteredAddress))
+        {
+            companyAddressSource = org.CompanyDetails!.RegisteredAddress;
+            isUkRegisteredAddress = true;
+            return true;
+        }
+
+        if (HasMappableFields(org.CompanyDetails?.Address))
+        {
+            companyAddressSource = org.CompanyDetails!.Address;
+            isUkRegisteredAddress = false;
+            return true;
+        }
+
+        companyAddressSource = null;
+        isUkRegisteredAddress = false;
+        return false;
+    }
+
+    private ReExResult<ReExAccreditationDto> AccreditationYearMismatch(
+        ValidFromYears years,
+        int validFromYear,
+        string? accreditationId
+    )
+    {
+        // Year stays numeric: a lookup for an earlier year logs its latest year apart.
+        if (years.IsExact)
+        {
+            var year = years.Latest;
+            logger.LogWarning(
+                "Accreditation year mismatch: requested={Year} validFrom={ValidFromYear} (accreditationId={AccreditationId})",
+                year,
+                validFromYear,
+                accreditationId
+            );
+        }
+        else
+        {
+            var latestYear = years.Latest;
+            logger.LogWarning(
+                "Accreditation year mismatch: requested={LatestYear} or earlier validFrom={ValidFromYear} (accreditationId={AccreditationId})",
+                latestYear,
+                validFromYear,
+                accreditationId
+            );
+        }
+        return ReExResult<ReExAccreditationDto>.Fail(
+            new ReExError(ReExErrorKind.NotFound, $"No accreditation for year {years}"),
+            404
+        );
+    }
+
+    private PlannedTonnageBand? MapPlannedTonnageBand(PrnIssuanceDto? prnIssuance)
+    {
+        if (prnIssuance?.TonnageBand is not { } rawBand)
+            return null;
+        if (TonnageBandMap.TryGetValue(rawBand, out var mapped))
+            return mapped;
+
+        logger.LogWarning("Unrecognised TonnageBand value: {Value}", rawBand);
+        return null;
+    }
+
+    private ReExBusinessPlanDto MapBusinessPlan(PrnIssuanceDto? prnIssuance)
+    {
+        var businessPlan = new ReExBusinessPlanDto();
+        foreach (var entry in prnIssuance?.IncomeBusinessPlan ?? [])
+        {
+            if (entry.UsageDescription is null || entry.PercentIncomeSpent is null)
+                continue;
+
+            if (BusinessPlanMap.TryGetValue(entry.UsageDescription, out var setter))
+                setter(businessPlan, entry.PercentIncomeSpent.Value);
+            else
+                logger.LogWarning(
+                    "Unrecognised IncomeBusinessPlan usageDescription: {Desc}",
+                    entry.UsageDescription
+                );
+        }
+        return businessPlan;
+    }
+
+    // RA-580-1: only ORS-A (accreditation-scoped overseas-sites) is called. ReEx's real
+    // implementation of ORS-R (registration-scoped) and ORS-A always return the same site
+    // membership — both resolve from the registration's own overseas-site map — so calling
+    // both and merging by id (the original RA-580 approach) bought nothing: it added a
+    // network call whose result was always a strict subset of ORS-A's. ORS-A alone carries
+    // everything needed, including each site's ValidFrom (approval date), which is the
+    // actual per-site "accredited or not" signal — see MapOverseasSite. A reprocessor has no
+    // overseas sites, so none are fetched for it.
+    private async Task<ReExResult<List<OverseasSiteModel>>> GetOverseasSitesAsync(
+        bool isExporter,
+        string organisationId,
+        string registrationId,
+        string accreditationId,
+        OverseasSitesNotFound overseasSitesNotFound
+    )
+    {
+        if (!isExporter)
+            return ReExResult<List<OverseasSiteModel>>.Success([], 200);
+
+        var accreditationSitesResult = await reExClient.GetOverseasSiteAsync(
+            organisationId,
+            registrationId,
+            accreditationId,
+            CancellationToken.None
+        );
+
+        if (accreditationSitesResult.IsSuccess)
+            return ReExResult<List<OverseasSiteModel>>.Success(
+                accreditationSitesResult
+                    .Value!.Select(kvp => MapOverseasSite(kvp.Key, kvp.Value))
+                    .ToList(),
+                200
+            );
+
+        // RA-928: a 404 is ReEx holding no overseas sites for the accreditation, so a seed
+        // starts without them and the operator adds them on the application.
+        if (
+            accreditationSitesResult.IsNotFound
+            && overseasSitesNotFound == OverseasSitesNotFound.NoSites
+        )
+        {
+            logger.LogWarning(
+                "ReEx has no overseas sites for accreditationId={AccreditationId} "
+                    + "(registrationId={RegistrationId}, organisationId={OrganisationId}), "
+                    + "so the accreditation is used with none",
+                accreditationId,
+                registrationId,
+                organisationId
+            );
+            return ReExResult<List<OverseasSiteModel>>.Success([], 200);
+        }
+
+        logger.LogError(
+            "Accreditation overseas sites call failed for accreditationId={AccreditationId}: {Error}",
+            accreditationId,
+            accreditationSitesResult.Error?.Message
+        );
+        return ReExResult<List<OverseasSiteModel>>.Fail(
+            accreditationSitesResult.Error!,
+            accreditationSitesResult.StatusCode
+        );
+    }
+
+    private static SubmitterContactDetailsDto? MapSubmitterContactDetails(
+        ContactDetailsDto? submitterContact
+    ) =>
+        submitterContact is null
+            ? null
+            : new SubmitterContactDetailsDto
+            {
+                FullName = submitterContact.FullName,
+                Email = submitterContact.Email,
+                Phone = submitterContact.Phone,
+                JobTitle = submitterContact.JobTitle,
+            };
 
     public async Task<ReExResult<LinkedDefraOrganisationResult>> GetLinkedDefraOrganisationAsync(
         string organisationId,

@@ -11,8 +11,8 @@ public interface IReExApiAdapter
     /// The registration's accreditation when it is valid from exactly <paramref name="year"/>.
     /// RA-928: <paramref name="overseasSitesNotFound"/> says what an exporter's overseas-sites 404
     /// does. It fails by default (<see cref="OverseasSitesNotFound.Fail"/>), as the RA-794 IsNewSite
-    /// scanner needs; only a seed passes <see cref="OverseasSitesNotFound.NoSites"/>. The default is
-    /// declared here only, so implementations take it without one.
+    /// scanner needs; only a seed passes <see cref="OverseasSitesNotFound.NoSites"/>. Implementations
+    /// repeat the same default, so a call through either type behaves alike.
     /// </summary>
     Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,

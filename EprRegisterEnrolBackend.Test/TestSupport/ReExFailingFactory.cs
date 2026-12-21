@@ -151,7 +151,7 @@ internal static class ReExFailingFactory
             string registrationId,
             MaterialType materialType,
             int year,
-            OverseasSitesNotFound overseasSitesNotFound
+            OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.Fail
         ) =>
             inner.GetAccreditationAsync(
                 organisationId,
