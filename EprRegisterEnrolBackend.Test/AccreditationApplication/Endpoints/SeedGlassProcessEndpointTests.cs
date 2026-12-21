@@ -76,7 +76,7 @@ public sealed class SeedGlassProcessEndpointTests(MongoIntegrationFixture fixtur
     [Fact]
     public async Task ReExGivesNoProcess_ALapsedOperatorsLatestGrantedApplicationsIsUsed()
     {
-        using var host = Host(reEx: null);
+        using var host = Host(reEx: null, reExYear: Year - 2);
         await HoldsApplication(host, Year - 2, GlassRecyclingProcess.Remelt);
 
         var seeded = await Seed(host);
@@ -141,31 +141,37 @@ public sealed class SeedGlassProcessEndpointTests(MongoIntegrationFixture fixtur
         (await Registration(host))!.GlassRecyclingProcess.Should().BeNull();
     }
 
+    // ReEx holds one accreditation for the registration: for whichever year is asked, or, for a
+    // re-accreditation's lookup of any earlier year, for reExYear.
     private WebApplicationFactory<Program> Host(
         GlassRecyclingProcess? reEx,
         MaterialType material = MaterialType.Glass,
-        bool dualWriteSeed = true
+        bool dualWriteSeed = true,
+        int reExYear = Year - 1
     )
     {
+        ReExResult<ReExAccreditationDto> Holds(int year) =>
+            ReExResult<ReExAccreditationDto>.Success(
+                new ReExAccreditationDto
+                {
+                    RegistrationStatus = RegistrationStatus.Approved,
+                    RegistrationReference = "R28ER0007650001GR",
+                    OrganisationId = OrganisationId,
+                    OrganisationName = "Glass Ltd",
+                    MaterialType = material,
+                    Year = year,
+                    GlassRecyclingProcess = reEx,
+                    OverseasSites = [],
+                },
+                200
+            );
         var adapter = Substitute.For<IReExApiAdapter>();
         adapter
             .GetAccreditationAsync(OrganisationId, RegistrationId, material, Arg.Any<int>())
-            .Returns(call =>
-                ReExResult<ReExAccreditationDto>.Success(
-                    new ReExAccreditationDto
-                    {
-                        RegistrationStatus = RegistrationStatus.Approved,
-                        RegistrationReference = "R28ER0007650001GR",
-                        OrganisationId = OrganisationId,
-                        OrganisationName = "Glass Ltd",
-                        MaterialType = material,
-                        Year = call.ArgAt<int>(3),
-                        GlassRecyclingProcess = reEx,
-                        OverseasSites = [],
-                    },
-                    200
-                )
-            );
+            .Returns(call => Holds(call.ArgAt<int>(3)));
+        adapter
+            .GetAccreditationBeforeAsync(OrganisationId, RegistrationId, material, Arg.Any<int>())
+            .Returns(_ => Holds(reExYear));
         return new EphemeralMongoTestFactory(
             fixture,
             "seed_glass_process",

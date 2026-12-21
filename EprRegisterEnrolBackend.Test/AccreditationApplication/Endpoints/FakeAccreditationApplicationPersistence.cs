@@ -156,6 +156,36 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
         string registrationId,
         MaterialType materialType,
         int beforeYear
+    ) =>
+        LatestPreviousApproval(
+            organisationId,
+            registrationId,
+            materialType,
+            beforeYear,
+            a => !string.IsNullOrEmpty(a.AccreditationReference)
+        );
+
+    // RA-928: mirrors AccreditationApplicationPersistence.GetLatestPreviousApprovalAsync.
+    public Task<AccreditationApplicationModel?> GetLatestPreviousApprovalAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) =>
+        LatestPreviousApproval(
+            organisationId,
+            registrationId,
+            materialType,
+            beforeYear,
+            _ => true
+        );
+
+    private Task<AccreditationApplicationModel?> LatestPreviousApproval(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear,
+        Func<AccreditationApplicationModel, bool> also
     )
     {
         var match = _store
@@ -165,7 +195,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
                 && a.MaterialType == materialType
                 && a.Year < beforeYear
                 && a.ApplicationStatus == ApplicationStatus.Approved
-                && !string.IsNullOrEmpty(a.AccreditationReference)
+                && also(a)
             )
             .OrderByDescending(a => a.Year)
             .ThenByDescending(a => a.DateLastEdited)

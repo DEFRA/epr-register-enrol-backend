@@ -14,6 +14,21 @@ public interface IReExApiAdapter
         int year
     );
 
+    /// <summary>
+    /// RA-928: the registration's accreditation when it is valid from a year before
+    /// <paramref name="beforeYear"/>, whichever year that is, for a re-accreditation's seed. ReEx
+    /// keeps one accreditation per registration, so the year before may not be the one it holds.
+    /// The result's <c>Year</c> is the accreditation's own validFrom year. Fails NotFound when its
+    /// year is <paramref name="beforeYear"/> or later. <see cref="GetAccreditationAsync"/> is the
+    /// same lookup for exactly one year.
+    /// </summary>
+    Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    );
+
     Task<ReExResult<LinkedDefraOrganisationResult>> GetLinkedDefraOrganisationAsync(
         string organisationId,
         CancellationToken cancellationToken = default

@@ -49,6 +49,15 @@ public class StubReExApiAdapter(
     private const int ReferenceOrganisationNumberRange = 1_000_000;
     private const uint RegistrationSequenceRange = 10_000;
 
+    // RA-928: the stub holds an accreditation for whichever year is asked for, so the latest one
+    // before the year is the year before.
+    public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) => GetAccreditationAsync(organisationId, registrationId, materialType, beforeYear - 1);
+
     public async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,
         string registrationId,

@@ -153,6 +153,58 @@ public class SeedRealReExWiringTests : IClassFixture<SeedRealReExWiringTestFacto
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-928: a re-accreditation seeds from ReEx's one accreditation for the registration
+    // whichever earlier year it is from (2026 here), and records that year, through the real
+    // adapter.
+    [Fact]
+    public async Task Seed_ReaccreditationWithAnOlderReExAccreditation_SeedsFromItsYear()
+    {
+        Reset();
+        _factory.FakeReExHandler.OrganisationJson = OrganisationJson;
+        _factory.FakePersistence.Seed(
+            new AccreditationApplicationModel
+            {
+                Id = MongoDB.Bson.ObjectId.GenerateNewId(),
+                OrganisationId = "6a2fcd74e16883c137d01188",
+                RegistrationId = "reg-reprocessor-1",
+                MaterialType = MaterialType.Aluminium,
+                Year = 2028,
+                ApplicationStatus = ApplicationStatus.Approved,
+                AccreditationReference = "A28ER5000000912AL",
+            }
+        );
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/accreditation-applications/6a2fcd74e16883c137d01188/reg-reprocessor-1/Aluminium/seed",
+            new SeedRequest { Year = 2029 },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response
+            .StatusCode.Should()
+            .Be(
+                HttpStatusCode.Created,
+                because: await response.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken
+                )
+            );
+        var body = await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+            JsonOptions,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        body!.SourceYear.Should().Be(2026);
+        body.SourceReExAccreditationId.Should().Be("acc-reprocessor-1");
+        body
+            .LastYearsAccreditationNumber.Should()
+            .BeEquivalentTo(
+                new AccreditationNumberForYearModel
+                {
+                    Year = 2026,
+                    AccreditationNumber = "A26ER5000000912AL",
+                }
+            );
+    }
+
     private const string OrganisationJson = """
         {
           "id": "6a2fcd74e16883c137d01188",

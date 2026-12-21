@@ -51,11 +51,46 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 dto.OtherPercent = v,
         };
 
-    public async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
+    public Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
         int year
+    ) =>
+        GetAccreditationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            new ValidFromYears(year, year)
+        );
+
+    public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) =>
+        GetAccreditationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            new ValidFromYears(int.MinValue, beforeYear - 1)
+        );
+
+    // RA-928: the years, inclusive, whose accreditation a lookup accepts, by its validFrom year.
+    private readonly record struct ValidFromYears(int Earliest, int Latest)
+    {
+        public bool Contains(int year) => year >= Earliest && year <= Latest;
+
+        public override string ToString() =>
+            Earliest == Latest ? $"{Latest}" : $"{Latest} or earlier";
+    }
+
+    private async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        ValidFromYears years
     )
     {
         var orgResult = await reExClient.GetOrganisationsAsync(organisationId);
@@ -241,16 +276,16 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             );
         }
 
-        if (validFrom.Year != year)
+        if (!years.Contains(validFrom.Year))
         {
             logger.LogWarning(
                 "Accreditation year mismatch: requested={Year} validFrom={ValidFromYear} (accreditationId={AccreditationId})",
-                year,
+                years.ToString(),
                 validFrom.Year,
                 accreditationId
             );
             return ReExResult<ReExAccreditationDto>.Fail(
-                new ReExError(ReExErrorKind.NotFound, $"No accreditation for year {year}"),
+                new ReExError(ReExErrorKind.NotFound, $"No accreditation for year {years}"),
                 404
             );
         }
@@ -335,7 +370,9 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
                 AccreditationNumber = accreditation.AccreditationNumber,
                 OrganisationId = organisationId,
                 MaterialType = materialType,
-                Year = year,
+                // RA-928: the accreditation's own year, which a lookup for an earlier year may
+                // not have asked for.
+                Year = validFrom.Year,
                 OrganisationName = org.CompanyDetails?.Name,
                 OrganisationNumber = org.OrgId,
                 RegistrationReference = registration.RegistrationNumber,

@@ -54,6 +54,18 @@ public interface IAccreditationApplicationPersistence
     );
 
     /// <summary>
+    /// RA-928: as <see cref="GetLatestPreviousAccreditationAsync"/>, but whether or not the
+    /// approval has an accreditation reference, so <see cref="ReaccreditationRule"/> can tell an
+    /// approval made without one (before RA-927) from none.
+    /// </summary>
+    Task<AccreditationApplicationModel?> GetLatestPreviousApprovalAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    );
+
+    /// <summary>
     /// RA-690: every application other than <paramref name="applicationId"/> that holds
     /// <paramref name="accreditationReference"/>, in any organisation and any status, Withdrawn
     /// included. Guards an approval against issuing a reference already held elsewhere (see

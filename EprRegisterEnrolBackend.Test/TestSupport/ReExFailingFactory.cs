@@ -153,6 +153,13 @@ internal static class ReExFailingFactory
             int year
         ) => inner.GetAccreditationAsync(organisationId, registrationId, materialType, year);
 
+        public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+            string organisationId,
+            string registrationId,
+            MaterialType materialType,
+            int beforeYear
+        ) => inner.GetAccreditationBeforeAsync(organisationId, registrationId, materialType, beforeYear);
+
         public Task<ReExResult<LinkedDefraOrganisationResult>> GetLinkedDefraOrganisationAsync(
             string organisationId,
             CancellationToken cancellationToken = default

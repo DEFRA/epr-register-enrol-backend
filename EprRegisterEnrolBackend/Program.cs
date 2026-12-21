@@ -198,6 +198,8 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     builder.Services.AddSingleton<IRegulatoryNumberGenerator, RegulatoryNumberGenerator>();
     builder.Services.AddSingleton<IAccreditationSequenceRandom, AccreditationSequenceRandom>();
     builder.Services.AddScoped<AccreditationNumberIssuer>();
+    // RA-928: whether a year can be started, for the seed and the re-accreditation offer.
+    builder.Services.AddScoped<ReaccreditationRule>();
     builder.Services.AddSingleton<
         IRegulatoryNumberBackfillStatus,
         RegulatoryNumberBackfillStatus

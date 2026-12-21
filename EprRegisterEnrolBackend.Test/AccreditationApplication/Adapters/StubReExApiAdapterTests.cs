@@ -42,6 +42,27 @@ public partial class StubReExApiAdapterTests
             );
     }
 
+    // RA-928: the stub holds an accreditation for every year, so the latest before a year is the
+    // year before.
+    [Fact]
+    public async Task GetAccreditationBeforeAsync_ReturnsTheYearBefore()
+    {
+        var sut = new StubReExApiAdapter(
+            new FakeOrganisationPersistence(),
+            EnabledNullLogger<StubReExApiAdapter>.Instance
+        );
+
+        var result = await sut.GetAccreditationBeforeAsync(
+            "50005",
+            FakeOrganisationPersistence.Reg50005.ToString(),
+            MaterialType.Plastic,
+            2028
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.Year.Should().Be(2027);
+    }
+
     // RA-424: mirrors HttpReExApiAdapter's FormatAddress(RegisteredAddressDto) coverage — the
     // stub builds this from a different type (Organisation.Models.RegisteredAddressModel) so it
     // needs its own test rather than sharing the live adapter's.

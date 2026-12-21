@@ -560,6 +560,51 @@ public sealed class AccreditationApplicationPersistenceQueryTests : IDisposable
         (await LatestPreviousBefore(2027, MaterialType.Glass))!.Id.Should().Be(remelt.Id);
     }
 
+    // RA-928: the latest earlier approval whether or not it has a number, so a re-accreditation
+    // can tell a numberless one (approved before RA-927) from none.
+    private Task<AccreditationApplicationModel?> LatestApprovalBefore(int year) =>
+        _sut.GetLatestPreviousApprovalAsync("org-1", "reg-1", MaterialType.Steel, year);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task GetLatestPreviousApprovalAsync_LatestApprovalHasNoNumber_ReturnsIt(
+        string? reference
+    )
+    {
+        await CreateApproved(2026, "A26ER0001230042ST");
+        var numberless = await CreateApproved(2027, reference);
+
+        var result = await LatestApprovalBefore(2028);
+
+        result!.Id.Should().Be(numberless.Id);
+    }
+
+    [Fact]
+    public async Task GetLatestPreviousApprovalAsync_NewerNonMatchesPresent_ReturnsTheOlderMatch()
+    {
+        var match = await CreateApproved(2025, null);
+        await CreateApproved(2026, null, a => a.ApplicationStatus = ApplicationStatus.Withdrawn);
+        await CreateApproved(2026, null, a => a.ApplicationStatus = ApplicationStatus.Rejected);
+        await CreateApproved(2026, null, a => a.ApplicationStatus = ApplicationStatus.Submitted);
+        await CreateApproved(2026, null, a => a.OrganisationId = "org-other");
+        await CreateApproved(2026, null, a => a.RegistrationId = "reg-other");
+        await CreateApproved(2026, null, a => a.MaterialType = MaterialType.Aluminium);
+        await CreateApproved(2027, null);
+
+        var result = await LatestApprovalBefore(2027);
+
+        result!.Id.Should().Be(match.Id);
+    }
+
+    [Fact]
+    public async Task GetLatestPreviousApprovalAsync_NothingEarlier_ReturnsNull()
+    {
+        await CreateApproved(2026, null);
+
+        (await LatestApprovalBefore(2026)).Should().BeNull();
+    }
+
     private async Task<AccreditationApplicationModel> CreateWithReference(
         string? accreditationReference,
         string organisationId = "org-1",
