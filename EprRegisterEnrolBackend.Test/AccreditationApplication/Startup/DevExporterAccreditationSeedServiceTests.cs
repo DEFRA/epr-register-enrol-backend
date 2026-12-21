@@ -559,9 +559,6 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         rotterdam.InterimSite!.SiteId.Should().Be(901915);
     }
 
-    // RA-934: adding 153 registered ORSs (153 x £328 = £50,184) is over GOV.UK Pay's £50,000 card limit.
-    private const int OverCardLimitSites = 153;
-
     private static List<(int SiteId, string? OrsId)> Accredited(AccreditationApplicationModel application) =>
         [.. application.OverseasSites!.Sites.Where(s => s.Selected).Select(s => (s.SiteId, s.OrsId))];
 
@@ -586,7 +583,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         Accredited(seeded).Should().Equal((904401, "001"));
         Registered(seeded)
             .Should()
-            .Equal([.. Block(904402, 2, 20), .. Block(910001, 22, OverCardLimitSites)]);
+            .Equal([.. Block(904402, 2, 20), .. Block(910001, 22, DevExporterOrg.OverCardLimitSites)]);
     }
 
     // RA-934: org 50043 keeps its sixteen registered ORSs (904302 to 904317, ORS 002 to 017) and gains 137 more
@@ -599,8 +596,8 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         Accredited(seeded).Should().Equal((904301, "001"));
         Registered(seeded)
             .Should()
-            .HaveCount(OverCardLimitSites)
-            .And.Equal([.. Block(904302, 2, 16), .. Block(911001, 18, 137)]);
+            .HaveCount(DevExporterOrg.OverCardLimitSites)
+            .And.Equal([.. Block(904302, 2, 16), .. Block(911001, 18, DevExporterOrg.OverCardLimitExtraSites)]);
     }
 
     // RA-934: scenario org 50035 ("Pay Test F Over Limit") has one accredited ORS (912001) and 153 registered ones
@@ -611,7 +608,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         var seeded = await SeedOnce(organisationId: "50035");
 
         Accredited(seeded).Should().Equal((912001, "001"));
-        Registered(seeded).Should().Equal(Block(912002, 2, OverCardLimitSites));
+        Registered(seeded).Should().Equal(Block(912002, 2, DevExporterOrg.OverCardLimitSites));
     }
 
     // RA-934: the over-limit blocks sit outside the orgs' own blocks of 100, so no two orgs share a site id.

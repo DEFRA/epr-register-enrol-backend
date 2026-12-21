@@ -163,6 +163,22 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
+    /// RA-934: the fewest registered ORSs whose £328-each charge is over GOV.UK Pay's £50,000 card limit
+    /// (152 x £328 = £49,856; 153 x £328 = £50,184). The over-limit seed orgs (50035, 50043, 50044) use it.
+    /// </summary>
+    internal const int OverCardLimitSites = 153;
+
+    /// <summary>
+    /// RA-600: the registered ORSs <see cref="OverCardLimit"/> first had (904302 to 904317), kept as they were.
+    /// </summary>
+    internal const int OverCardLimitOriginalRegisteredSites = 16;
+
+    /// <summary>
+    /// RA-934: the registered ORSs <see cref="OverCardLimit"/> gains to reach <see cref="OverCardLimitSites"/>.
+    /// </summary>
+    internal const int OverCardLimitExtraSites = OverCardLimitSites - OverCardLimitOriginalRegisteredSites;
+
+    /// <summary>
     /// RA-600: an Approved exporter with enough registered ORSs (RA-934: 153, £50,184) that adding them all costs
     /// more than GOV.UK Pay's £50,000 card limit, so the request must be paid by bank transfer.
     /// </summary>
@@ -209,7 +225,12 @@ internal sealed class DevExporterOrg
         new(Scenario(50034, "Pay Test E Mixed Bank Ltd"), Accredited: 3, Registered: 5),
         // RA-934: 153 registered (153 x £328 = £50,184), over the £50,000 card limit: too many for 9035xx, so
         // 912001 (accredited) and 912002 to 912154 (registered).
-        new(Scenario(50035, "Pay Test F Over Limit Ltd"), Accredited: 1, Registered: 153, SiteIdBlock: 912000),
+        new(
+            Scenario(50035, "Pay Test F Over Limit Ltd"),
+            Accredited: 1,
+            Registered: OverCardLimitSites,
+            SiteIdBlock: 912000
+        ),
         // Nothing raised yet: the operator adds sites, submits and pays straight after the declaration.
         new(Scenario(50036, "Pay Test G Direct Card Ltd"), Accredited: 5, Registered: 5),
         new(Scenario(50037, "Pay Test H Direct Bank Ltd"), Accredited: 5, Registered: 5),

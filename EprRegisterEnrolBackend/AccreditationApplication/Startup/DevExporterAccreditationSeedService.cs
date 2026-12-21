@@ -824,22 +824,44 @@ public class DevExporterAccreditationSeedService(
     }
 
     // RA-600 (org 50043): one accredited ORS and registered ones, all complete, EU and OECD, so adding them all is
-    // over GOV.UK Pay's card limit. Site ids 9043xx. RA-934: the limit is now £50,000, so 137 more registered
-    // ones (ORS 018 to 154, site ids 911001 to 911137) make 153 (153 x £328 = £50,184); the first 17 are left as
-    // they were.
+    // over GOV.UK Pay's card limit. Site ids 9043xx. RA-934: the limit is now £50,000, so
+    // DevExporterOrg.OverCardLimitExtraSites more registered ones (ORS 018 on, site ids 911001 on) make
+    // DevExporterOrg.OverCardLimitSites; the first 17 are left as they were.
     internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
     [
-        .. ManyRegisteredSites(year, 904300, 17, "Over Limit Site", "Dock Estate"),
-        .. ManyRegisteredSites(year, 911000, 137, "Over Limit Site", "Dock Estate", accredited: 0, firstOrs: 18),
+        .. ManyRegisteredSites(
+            year,
+            904300,
+            1 + DevExporterOrg.OverCardLimitOriginalRegisteredSites,
+            "Over Limit Site",
+            "Dock Estate"
+        ),
+        .. ManyRegisteredSites(
+            year,
+            911000,
+            DevExporterOrg.OverCardLimitExtraSites,
+            "Over Limit Site",
+            "Dock Estate",
+            accredited: 0,
+            firstOrs: 18
+        ),
     ];
 
     // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9044xx.
-    // RA-934: and 153 more registered ones (ORS 022 to 174, site ids 910001 to 910153), so adding them all
-    // (153 x £328 = £50,184) is over GOV.UK Pay's £50,000 card limit; the first 21 are left as they were.
+    // RA-934: and DevExporterOrg.OverCardLimitSites more registered ones (ORS 022 on, site ids 910001 on), so
+    // adding them all is over GOV.UK Pay's £50,000 card limit; the first 21 are left as they were.
     internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
     [
         .. ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate"),
-        .. ManyRegisteredSites(year, 910000, 153, "Journey Site", "Wharf Estate", accredited: 0, firstOrs: 22),
+        .. ManyRegisteredSites(
+            year,
+            910000,
+            DevExporterOrg.OverCardLimitSites,
+            "Journey Site",
+            "Wharf Estate",
+            accredited: 0,
+            firstOrs: 22
+        ),
     ];
 
     // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.

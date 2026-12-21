@@ -744,28 +744,28 @@ public class FakeOrganisationPersistence
                     ["904201", "904202", "904203", "904204", "904205", "904206", "904207"]
                 )
             );
-            // RA-600: more registered ORSs than a card payment can cover. RA-934: 137 more in 9110xx to 9111xx, to go
-            // over the £50,000 limit.
+            // RA-600: more registered ORSs than a card payment can cover. RA-934: OverCardLimitExtraSites more from
+            // 911001, to go over the £50,000 limit.
             _store.Add(
                 DevExporterOrganisation(
                     DevExporterOrg.OverCardLimit,
                     [
                         .. Enumerable
-                            .Range(904301, 17)
-                            .Concat(Enumerable.Range(911001, 137))
+                            .Range(904301, 1 + DevExporterOrg.OverCardLimitOriginalRegisteredSites)
+                            .Concat(Enumerable.Range(911001, DevExporterOrg.OverCardLimitExtraSites))
                             .Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     ]
                 )
             );
-            // RA-600: registered ORSs to run the payment journeys again and again. RA-934: and 153 more in 9100xx to
-            // 9101xx, to go over the £50,000 card limit.
+            // RA-600: registered ORSs to run the payment journeys again and again. RA-934: and OverCardLimitSites more
+            // from 910001, to go over the £50,000 card limit.
             _store.Add(
                 DevExporterOrganisation(
                     DevExporterOrg.PaymentJourneys,
                     [
                         .. Enumerable
                             .Range(904401, 21)
-                            .Concat(Enumerable.Range(910001, 153))
+                            .Concat(Enumerable.Range(910001, DevExporterOrg.OverCardLimitSites))
                             .Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     ]
                 )
