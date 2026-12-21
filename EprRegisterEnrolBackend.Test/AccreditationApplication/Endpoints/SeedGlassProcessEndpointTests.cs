@@ -167,7 +167,13 @@ public sealed class SeedGlassProcessEndpointTests(MongoIntegrationFixture fixtur
             );
         var adapter = Substitute.For<IReExApiAdapter>();
         adapter
-            .GetAccreditationAsync(OrganisationId, RegistrationId, material, Arg.Any<int>())
+            .GetAccreditationAsync(
+                OrganisationId,
+                RegistrationId,
+                material,
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
+            )
             .Returns(call => Holds(call.ArgAt<int>(3)));
         adapter
             .GetAccreditationBeforeAsync(OrganisationId, RegistrationId, material, Arg.Any<int>())

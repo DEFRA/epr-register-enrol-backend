@@ -56,13 +56,13 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
         string registrationId,
         MaterialType materialType,
         int year,
-        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.NoSites
+        OverseasSitesNotFound overseasSitesNotFound
     ) =>
         GetAccreditationAsync(
             organisationId,
             registrationId,
             materialType,
-            new ValidFromYears(year, year),
+            ValidFromYears.Exactly(year),
             overseasSitesNotFound
         );
 
@@ -76,17 +76,25 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
             organisationId,
             registrationId,
             materialType,
-            new ValidFromYears(int.MinValue, beforeYear - 1),
+            ValidFromYears.UpTo(beforeYear - 1),
             OverseasSitesNotFound.NoSites
         );
 
     // RA-928: the years, inclusive, whose accreditation a lookup accepts, by its validFrom year.
     private readonly record struct ValidFromYears(int Earliest, int Latest)
     {
+        // No earliest year: any year up to Latest.
+        private const int AnyEarlierYear = int.MinValue;
+
+        public static ValidFromYears Exactly(int year) => new(year, year);
+
+        public static ValidFromYears UpTo(int latest) => new(AnyEarlierYear, latest);
+
+        public bool IsExact => Earliest == Latest;
+
         public bool Contains(int year) => year >= Earliest && year <= Latest;
 
-        public override string ToString() =>
-            Earliest == Latest ? $"{Latest}" : $"{Latest} or earlier";
+        public override string ToString() => IsExact ? $"{Latest}" : $"{Latest} or earlier";
     }
 
     private async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
@@ -282,12 +290,21 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
 
         if (!years.Contains(validFrom.Year))
         {
-            logger.LogWarning(
-                "Accreditation year mismatch: requested={Year} validFrom={ValidFromYear} (accreditationId={AccreditationId})",
-                years.ToString(),
-                validFrom.Year,
-                accreditationId
-            );
+            // Year stays numeric: a lookup for an earlier year logs its latest year apart.
+            if (years.IsExact)
+                logger.LogWarning(
+                    "Accreditation year mismatch: requested={Year} validFrom={ValidFromYear} (accreditationId={AccreditationId})",
+                    years.Latest,
+                    validFrom.Year,
+                    accreditationId
+                );
+            else
+                logger.LogWarning(
+                    "Accreditation year mismatch: requested={LatestYear} or earlier validFrom={ValidFromYear} (accreditationId={AccreditationId})",
+                    years.Latest,
+                    validFrom.Year,
+                    accreditationId
+                );
             return ReExResult<ReExAccreditationDto>.Fail(
                 new ReExError(ReExErrorKind.NotFound, $"No accreditation for year {years}"),
                 404

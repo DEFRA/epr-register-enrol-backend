@@ -22,7 +22,7 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Adapters;
 /// </summary>
 public partial class HttpReExApiAdapterTests
 {
-    private static HttpReExApiAdapter BuildSut(
+    private static IReExApiAdapter BuildSut(
         string organisationJson,
         // ORS-A: sites tied to this specific accreditation — the only overseas-sites endpoint
         // called since RA-580-1 (see HttpReExApiAdapter.cs for why ORS-R was redundant).
@@ -769,7 +769,7 @@ public partial class HttpReExApiAdapterTests
         var httpClient = new HttpClient(handler);
         var config = Options.Create(new ReExConfig { BaseUrl = "http://localhost:5000/" });
         var reExClient = new ReExClient(httpClient, config, EnabledNullLogger<ReExClient>.Instance);
-        var sut = new HttpReExApiAdapter(
+        IReExApiAdapter sut = new HttpReExApiAdapter(
             reExClient,
             EnabledNullLogger<HttpReExApiAdapter>.Instance
         );

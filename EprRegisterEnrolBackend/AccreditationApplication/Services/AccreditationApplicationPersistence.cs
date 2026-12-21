@@ -158,7 +158,7 @@ public class AccreditationApplicationPersistence(
         string registrationId,
         MaterialType materialType,
         int beforeYear,
-        FilterDefinition<AccreditationApplicationModel> also
+        FilterDefinition<AccreditationApplicationModel> referenceFilter
     )
     {
         var filters = Builders<AccreditationApplicationModel>.Filter;
@@ -168,7 +168,7 @@ public class AccreditationApplicationPersistence(
             filters.Eq(a => a.MaterialType, materialType),
             filters.Lt(a => a.Year, beforeYear),
             filters.Eq(a => a.ApplicationStatus, ApplicationStatus.Approved),
-            also
+            referenceFilter
         );
 
         return await Collection

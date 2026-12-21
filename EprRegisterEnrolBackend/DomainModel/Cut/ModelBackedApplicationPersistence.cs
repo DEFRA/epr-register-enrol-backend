@@ -447,7 +447,7 @@ public sealed class ModelBackedApplicationPersistence(
         string registrationId,
         MaterialType materialType,
         int beforeYear,
-        Func<AccreditationApplicationModel, bool> also
+        Func<AccreditationApplicationModel, bool> referenceFilter
     )
     {
         var envelope = OnRegistration(organisationId, registrationId);
@@ -458,7 +458,7 @@ public sealed class ModelBackedApplicationPersistence(
                 a.MaterialType == materialType
                 && a.Year < beforeYear
                 && a.ApplicationStatus == ApplicationStatus.Approved
-                && also(a)
+                && referenceFilter(a)
             )
             .OrderByDescending(a => a.Year)
             .ThenByDescending(a => a.DateLastEdited)

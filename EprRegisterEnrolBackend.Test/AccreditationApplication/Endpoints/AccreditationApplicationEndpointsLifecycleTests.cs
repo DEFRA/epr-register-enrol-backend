@@ -109,7 +109,8 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -139,7 +140,8 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess(isExporter: true)));
 

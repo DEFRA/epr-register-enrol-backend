@@ -703,47 +703,39 @@ public static class AccreditationApplicationEndpoints
         ReaccreditationRule Rule
     );
 
-    // RA-928: the ReEx accreditation a seed copies, as ReaccreditationRule decides. ReEx keeps one
+    // RA-928: the ReEx accreditation a seed copies, as ReaccreditationRule decided. ReEx keeps one
     // accreditation per registration. A re-accreditation (a numbered approval held here) copies it
     // whichever earlier year it is from, as the approval held here may have been seeded from an
     // earlier year still (RA-765 lapses included). A first application copies last year's only.
-    // Null when the rule refuses: the latest approval held here has no number to renew.
-    private static async Task<(
-        ReExResult<ReExAccreditationDto>? Result,
-        AccreditationApplicationModel? Approval
-    )> GetSeedSourceAsync(
-        ReaccreditationRule rule,
+    // Seed refuses NotAllowed (the latest approval held here has no number to renew) before this.
+    private static async Task<ReExResult<ReExAccreditationDto>> GetSeedSourceAsync(
+        ReaccreditationKind kind,
         IReExApiAdapter reExAdapter,
         string organisationId,
         string registrationId,
         MaterialType materialType,
         int year
-    )
-    {
-        var decision = await rule.DecideAsync(organisationId, registrationId, materialType, year);
-        return decision.Kind switch
+    ) =>
+        kind switch
         {
-            ReaccreditationKind.NotAllowed => (null, decision.Approval),
-            ReaccreditationKind.Reaccreditation => (
-                await reExAdapter.GetAccreditationBeforeAsync(
-                    organisationId,
-                    registrationId,
-                    materialType,
-                    year
-                ),
-                decision.Approval
+            ReaccreditationKind.Reaccreditation => await reExAdapter.GetAccreditationBeforeAsync(
+                organisationId,
+                registrationId,
+                materialType,
+                year
             ),
-            _ => (
-                await reExAdapter.GetAccreditationAsync(
-                    organisationId,
-                    registrationId,
-                    materialType,
-                    year - 1
-                ),
-                null
+            ReaccreditationKind.FirstApplication => await reExAdapter.GetAccreditationAsync(
+                organisationId,
+                registrationId,
+                materialType,
+                year - 1,
+                OverseasSitesNotFound.NoSites
             ),
+            ReaccreditationKind.NotAllowed => throw new InvalidOperationException(
+                "The rule refused this seed, so it has no source."
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
-    }
 
     // RA-765: the /manage pages find a glass operator's applications by their recycling process. ReEx can give none,
     // or one we don't recognise, where it gave one before, and an application seeded without it would be missing
@@ -861,19 +853,25 @@ public static class AccreditationApplicationEndpoints
         if (existing is not null)
             return Results.Ok(existing);
 
-        var (adapterResult, latestGranted) = await GetSeedSourceAsync(
-            rule,
+        var decision = await rule.DecideAsync(
+            organisationId,
+            registrationId,
+            materialTypeEnum,
+            request.Year
+        );
+        if (decision.Kind == ReaccreditationKind.NotAllowed)
+            return Results.Conflict(
+                "The latest accreditation approved before this year has no accreditation number to renew."
+            );
+
+        var adapterResult = await GetSeedSourceAsync(
+            decision.Kind,
             reExAdapter,
             organisationId,
             registrationId,
             materialTypeEnum,
             request.Year
         );
-
-        if (adapterResult is null)
-            return Results.Conflict(
-                "The latest accreditation approved before this year has no accreditation number to renew."
-            );
 
         if (!adapterResult.IsSuccess)
             return adapterResult.IsNotFound
@@ -886,7 +884,7 @@ public static class AccreditationApplicationEndpoints
         var sourceYear = priorYearData.Year;
         var glassRecyclingProcess = await GlassProcessToSeedAsync(
             priorYearData,
-            latestGranted,
+            decision.Approval,
             registrationId,
             materialTypeEnum,
             registrations

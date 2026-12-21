@@ -14,7 +14,7 @@ public class TestOrganisationReExApiAdapterTests
 
     private readonly IReExApiAdapter _real = Substitute.For<IReExApiAdapter>();
     private readonly IReExApiAdapter _stub = Substitute.For<IReExApiAdapter>();
-    private readonly TestOrganisationReExApiAdapter _sut;
+    private readonly IReExApiAdapter _sut;
 
     public TestOrganisationReExApiAdapterTests()
     {

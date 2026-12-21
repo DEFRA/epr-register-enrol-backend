@@ -20,7 +20,7 @@ public partial class HttpReExApiAdapterTests
 
     // OrganisationJson's exporter accreditation is valid from 2026.
     private static Task<ReExResult<ReExAccreditationDto>> SeedLookupAsync(
-        HttpReExApiAdapter sut,
+        IReExApiAdapter sut,
         string lookup
     ) =>
         lookup == "exact year"
@@ -28,7 +28,8 @@ public partial class HttpReExApiAdapterTests
                 OrsOrganisationId,
                 "reg-exporter-1",
                 MaterialType.Aluminium,
-                2026
+                2026,
+                OverseasSitesNotFound.NoSites
             )
             : sut.GetAccreditationBeforeAsync(
                 OrsOrganisationId,
@@ -92,6 +93,24 @@ public partial class HttpReExApiAdapterTests
             MaterialType.Aluminium,
             2026,
             OverseasSitesNotFound.Fail
+        );
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(404);
+        result.IsNotFound.Should().BeTrue();
+    }
+
+    // RA-928: no sites on a 404 is for a seed only, so a caller that does not say fails.
+    [Fact]
+    public async Task GetAccreditationAsync_DefaultOverseasSitesNotFound_ExporterOverseasSitesNotFound_ReturnsNotFound()
+    {
+        var sut = BuildSut(OrganisationJson, overseasSitesStatusCode: HttpStatusCode.NotFound);
+
+        var result = await sut.GetAccreditationAsync(
+            OrsOrganisationId,
+            "reg-exporter-1",
+            MaterialType.Aluminium,
+            2026
         );
 
         result.IsSuccess.Should().BeFalse();

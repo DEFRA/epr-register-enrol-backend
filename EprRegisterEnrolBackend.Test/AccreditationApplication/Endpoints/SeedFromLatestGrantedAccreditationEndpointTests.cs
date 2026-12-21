@@ -63,7 +63,8 @@ public class SeedFromLatestGrantedAccreditationEndpointTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Is<int>(year => validFromYear == null || year == validFromYear)
+                Arg.Is<int>(year => validFromYear == null || year == validFromYear),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(result));
         _factory

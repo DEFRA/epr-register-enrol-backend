@@ -48,7 +48,15 @@ public sealed class ReaccreditationOffers(
     )
     {
         var decision = await rule.DecideAsync(organisationId, registrationId, materialType, year);
-        if (decision.Kind != ReaccreditationKind.Reaccreditation)
+        var offered = decision.Kind switch
+        {
+            ReaccreditationKind.Reaccreditation => true,
+            ReaccreditationKind.FirstApplication or ReaccreditationKind.NotAllowed => false,
+            _ => throw new InvalidOperationException(
+                $"Unknown re-accreditation kind {decision.Kind}."
+            ),
+        };
+        if (!offered)
             return null;
 
         var live = await persistence.GetLiveByRegistrationAsync(
