@@ -185,7 +185,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
         string registrationId,
         MaterialType materialType,
         int beforeYear,
-        Func<AccreditationApplicationModel, bool> also
+        Func<AccreditationApplicationModel, bool> referenceFilter
     )
     {
         var match = _store
@@ -195,7 +195,7 @@ public class FakeAccreditationApplicationPersistence : IAccreditationApplication
                 && a.MaterialType == materialType
                 && a.Year < beforeYear
                 && a.ApplicationStatus == ApplicationStatus.Approved
-                && also(a)
+                && referenceFilter(a)
             )
             .OrderByDescending(a => a.Year)
             .ThenByDescending(a => a.DateLastEdited)
