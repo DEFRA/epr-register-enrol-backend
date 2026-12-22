@@ -207,4 +207,10 @@ public static class PaymentHistorySources
 
     /// <summary>RA-720 (F29): checked by <see cref="OpenPaymentFollowUpService"/>, not by the operator coming back.</summary>
     public const string FollowUp = "FollowUp";
+
+    /// <summary>
+    /// RA-920: read after the service asked GOV.UK Pay to cancel an unfinished attempt so the operator could start a new
+    /// one.
+    /// </summary>
+    public const string Cancel = "Cancel";
 }

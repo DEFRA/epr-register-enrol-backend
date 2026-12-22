@@ -8,10 +8,12 @@ using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.Payments;
 using EprRegisterEnrolBackend.Test.AccreditationChanges;
+using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 
@@ -35,6 +37,7 @@ public sealed class PaymentEndpointsTests : IDisposable
     private readonly FakePaymentPersistence _payments = new();
     private readonly FakeGovPayClient _govPay = new();
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly CapturingLogger<PaymentLifecycle> _lifecycleLog = new();
     private PaymentTestFactory? _factory;
     private HttpClient? _client;
 
@@ -48,6 +51,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         FakePaymentPersistence payments,
         FakeGovPayClient govPay,
         TimeProvider clock,
+        ILogger<PaymentLifecycle> lifecycleLog,
         int? cardLimitPence,
         bool nrwKeySet,
         bool nrwEnabled
@@ -75,6 +79,7 @@ public sealed class PaymentEndpointsTests : IDisposable
                 services.AddSingleton<IPaymentPersistence>(payments);
                 services.AddSingleton<IGovPayClient>(govPay);
                 services.AddSingleton(clock);
+                services.AddSingleton(lifecycleLog);
             });
         }
     }
@@ -87,7 +92,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         bool exporter = true
     )
     {
-        _factory = new PaymentTestFactory(_payments, _govPay, _clock, cardLimitPence, nrwKeySet, nrwEnabled);
+        _factory = new PaymentTestFactory(_payments, _govPay, _clock, _lifecycleLog, cardLimitPence, nrwKeySet, nrwEnabled);
         var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearChange, Year);
         accreditation.Nation = nation;
         accreditation.IsExporter = exporter;
@@ -570,19 +575,189 @@ public sealed class PaymentEndpointsTests : IDisposable
         (await ProblemTitle(response)).Should().Be(PaymentEndpoints.PayingByBankTransferTitle);
     }
 
+    // RA-920: an operator who left GOV.UK Pay without finishing can pay again straight away. The unfinished attempt
+    // is cancelled with GOV.UK Pay (no money is taken for it) and a new one started.
     [Fact]
-    public async Task Create_refuses_while_an_earlier_attempt_is_still_in_progress_with_GOV_UK_Pay()
+    public async Task Create_cancels_an_unfinished_earlier_attempt_and_starts_a_new_one()
     {
         Client();
         var request = Seed(Charged);
-        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
         _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.Cancelled.Should().Equal("govpay-seeded");
+        var cancelled = _payments.All.Single(p => p.PaymentId == earlier.PaymentId);
+        cancelled.Status.Should().Be(PaymentStatus.CancelledByService);
+        cancelled.Finished.Should().BeTrue();
+        cancelled.GovUkPay!.State!.Code.Should().Be("P0040");
+        cancelled.History.Should().ContainSingle(h => h.Source == PaymentHistorySources.Cancel);
+        var created = _payments.All.Single(p => p.PaymentId != earlier.PaymentId);
+        created.Status.Should().Be(PaymentStatus.Created);
+        created.Attempt.Should().Be(2);
+        _govPay.Created.Should().ContainSingle();
+    }
+
+    // RA-920: GOV.UK Pay won't cancel a payment it has finished; read again, one since paid is paid.
+    [Fact]
+    public async Task Create_says_already_paid_when_GOV_UK_Pay_will_not_cancel_an_attempt_it_has_since_taken()
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("submitted", null, null);
+        _govPay.CancelHttpStatuses["govpay-seeded"] = 400;
+        // Authorised between the recheck and the cancel.
+        _govPay.Cancelling = id => _govPay.States[id] = ("success", null, 32800);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.AlreadyPaidTitle);
+        var stored = _payments.All.Single();
+        stored.PaymentId.Should().Be(earlier.PaymentId);
+        stored.Status.Should().Be(PaymentStatus.Succeeded);
+        stored.Applications.Single().CaseManagementNotifiedAt.Should().NotBeNull();
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    // RA-920: a card being authorised can't be cancelled (409 P0502); the operator is asked to wait.
+    [Theory]
+    [InlineData(400)]
+    [InlineData(409)]
+    public async Task Create_says_in_progress_when_GOV_UK_Pay_will_not_cancel_an_attempt_still_being_paid(int answer)
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("submitted", null, null);
+        _govPay.CancelHttpStatuses["govpay-seeded"] = answer;
 
         var response = await Create(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await ProblemTitle(response)).Should().Be(PaymentEndpoints.InProgressTitle);
+        var stored = _payments.All.Single();
+        stored.PaymentId.Should().Be(earlier.PaymentId);
+        stored.Finished.Should().BeFalse();
+        stored.History.Should().ContainSingle(h => h.Source == PaymentHistorySources.Cancel);
         _govPay.Created.Should().BeEmpty();
+    }
+
+    // RA-920: one that finished unpaid between the recheck and the cancel no longer blocks a new attempt.
+    [Fact]
+    public async Task Create_starts_a_new_attempt_when_GOV_UK_Pay_will_not_cancel_one_that_has_since_failed()
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+        _govPay.CancelHttpStatuses["govpay-seeded"] = 400;
+        _govPay.Cancelling = id => _govPay.States[id] = ("failed", "P0010", null);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _payments.All.Single(p => p.PaymentId == earlier.PaymentId).Status.Should().Be(PaymentStatus.Declined);
+        _govPay.Created.Should().ContainSingle();
+    }
+
+    // RA-920, RA-777 AC08: when GOV.UK Pay can't cancel the earlier attempt or say how it stands, nothing is started.
+    [Theory]
+    [InlineData(404)]
+    [InlineData(429)]
+    [InlineData(500)]
+    public async Task Create_cannot_confirm_an_earlier_attempt_GOV_UK_Pay_answers_an_error_cancelling(int answer)
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+        _govPay.CancelHttpStatuses["govpay-seeded"] = answer;
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+        _payments.All.Single().Finished.Should().BeFalse();
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_cannot_confirm_an_earlier_attempt_when_GOV_UK_Pay_cannot_be_reached_to_cancel_it()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+        _govPay.CancelThrows = new HttpRequestException("down");
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    // RA-920: nothing is cancelled for a request refused anyway; its open attempt expires in GOV.UK Pay.
+    [Fact]
+    public async Task Create_does_not_cancel_an_earlier_attempt_for_a_request_paying_by_bank_transfer()
+    {
+        Client();
+        var request = Seed(Charged, Charged);
+        SeedPayment(request, PaymentMethod.Offline, PaymentStatus.Received, finished: true, govUkPayId: null);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false, itemCount: 2);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        var response = await Create(request);
+
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.PayingByBankTransferTitle);
+        _govPay.Cancelled.Should().BeEmpty();
+    }
+
+    // RA-920: the "Card payment failed" alerts match "ended"; a cancel made to start a new attempt is not a failure,
+    // so it is logged in its own words, which the dashboard counts as Cancelled.
+    [Fact]
+    public async Task An_attempt_cancelled_to_start_a_new_one_is_logged_as_that_not_as_a_failure()
+    {
+        Client();
+        var request = Seed(Charged);
+        var earlier = SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _lifecycleLog.Entries.Should().NotContain(e => e.Message.Contains("ended"));
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e => e.Message.Contains("cancelled to start a new payment"))
+            .Which.Should()
+            .Match<CapturingLogger<PaymentLifecycle>.Entry>(e =>
+                e.LogLevel == LogLevel.Information
+                && e.Message.Contains(earlier.PaymentId)
+                && e.Message.Contains("(EA)")
+                && e.Message.Contains("for submission")
+            );
+    }
+
+    // Cancelled any other way (in GOV.UK Pay's admin tool, say) is still a failed payment, logged and alerted on.
+    [Fact]
+    public async Task An_attempt_found_cancelled_in_GOV_UK_Pay_still_logs_as_ended()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("cancelled", "P0040", null);
+
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _govPay.Cancelled.Should().BeEmpty();
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.Contains("ended CancelledByService"));
+        _lifecycleLog.Entries.Should().NotContain(e => e.Message.Contains("cancelled to start a new payment"));
     }
 
     [Fact]

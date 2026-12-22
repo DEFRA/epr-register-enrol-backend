@@ -104,8 +104,10 @@ public static class PaymentEndpoints
 
         var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
-        if (await OpenAttemptRefusalAsync(previous, payments, ct) is { } openRefusal)
-            return openRefusal;
+        // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
+        // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
+        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
+            return StatusUnknown;
         if (PaidRefusal(charged, previous) is { } paidRefusal)
             return paidRefusal;
 
@@ -114,6 +116,10 @@ public static class PaymentEndpoints
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
         if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
             return notConfigured;
+        if (await CancelOpenAttemptsAsync(previous, payments, ct) is { } openRefusal)
+            return openRefusal;
+        if (PaidRefusal(charged, previous) is { } paidOnCancel)
+            return paidOnCancel;
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
@@ -213,24 +219,38 @@ public static class PaymentEndpoints
             : $"{baseUrl}/accreditation/manage-overseas-sites/{Uri.EscapeDataString(accreditation.ApplicationId!)}/payment/return/{token}";
     }
 
-    // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
-    // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
-    private static async Task<IResult?> OpenAttemptRefusalAsync(
+    // RA-920: an attempt still open once rechecked (the operator left GOV.UK Pay without finishing) doesn't block a
+    // new one, whatever its age: it is cancelled with GOV.UK Pay, so no money can be taken for it, and saved finished
+    // before the new attempt is inserted (the one-open-attempt index stays the backstop). Asked just before the new
+    // attempt is started, so nothing is cancelled for a request that is refused anyway. Each element of previous is
+    // replaced with the record as now saved, so one GOV.UK Pay says has since been paid is refused as paid. One whose
+    // card is being authorised can't be cancelled and is still in progress; one GOV.UK Pay can't be asked about is
+    // unknown, so no new payment is started (RA-777 AC08).
+    private static async Task<IResult?> CancelOpenAttemptsAsync(
         List<PaymentRecord> previous,
         PaymentServices payments,
         CancellationToken ct
     )
     {
-        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
-            return Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
-        return previous.Exists(p => !p.Finished && p.GovUkPay?.PaymentId is not null)
-            ? Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle)
-            : null;
+        for (var i = 0; i < previous.Count; i++)
+        {
+            if (previous[i].Finished || previous[i].GovUkPay?.PaymentId is null)
+                continue;
+            if (await payments.Lifecycle.CancelAsync(previous[i], ct) is not { } current)
+                return StatusUnknown;
+            previous[i] = current;
+            if (!current.Finished)
+                return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
+        }
+        return null;
     }
 
+    private static IResult StatusUnknown =>
+        Problem(CannotConfirm, StatusCodes.Status503ServiceUnavailable, StatusUnknownTitle);
+
     // RA-860, RA-891: an agency whose card payments are turned off, or whose GOV.UK Pay key isn't set, takes no card
-    // payments: the rule CardAvailable gives the frontend. Asked last, so a paid, in-progress or over-limit request
-    // gets that answer instead. Nothing is saved.
+    // payments: the rule CardAvailable gives the frontend. Asked after paid and over-limit, so those requests get that
+    // answer instead, and before an open attempt is cancelled. Nothing is saved.
     private static IResult? NotConfiguredRefusal(PaymentRegulator regulator, GovPayConfig config, ILogger logger)
     {
         if (config.TakesCardsFor(regulator))
