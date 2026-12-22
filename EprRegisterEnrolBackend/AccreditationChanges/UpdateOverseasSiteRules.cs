@@ -15,17 +15,23 @@ public static class UpdateOverseasSiteRules
 {
     /// <summary>
     /// RA-682: whether an update item changes anything: its ORS's details, an interim site, or new BES evidence.
+    /// RA-935: or an accreditation answer its ORS lacked (<see cref="AddableFields"/>).
     /// </summary>
     public static bool HasChanges(ChangeRequestSite requestSite) =>
         requestSite.InterimSiteChanges.Count > 0
         || requestSite.Proposed != requestSite.Previous
-        || requestSite.BesEvidence is { BesEvidenceUploads.Count: > 0 };
+        || requestSite.BesEvidence is { BesEvidenceUploads.Count: > 0 }
+        || AddsAnswers(requestSite.Answers);
+
+    private static bool AddsAnswers(ChangeRequestSiteAnswers answers) =>
+        answers.BaselCodes is { Count: > 0 } || answers.OperationCodes is { Count: > 0 } || answers.ConditionsOfExport is not null;
 
     /// <summary>
     /// An update's details are validated as they are patched and its locked fields can't change, so it can only be
-    /// missing a change, its ORS, if that is no longer approved, or a clean scan of new BES evidence.
+    /// missing a change, its ORS, if that is no longer approved, or a clean scan of new BES evidence. RA-935: and each
+    /// required accreditation answer its ORS lacks (<see cref="AddableFields"/>) until the update adds it.
     /// </summary>
-    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite)
+    public static List<string> MissingFields(OverseasSiteModel? site, ChangeRequestSite requestSite, MaterialType material)
     {
         // RA-683: a registered ORS's update is of a Registered ORS, which no field of it is locked on.
         var expected = requestSite.IsRegisteredUpdate
@@ -33,13 +39,25 @@ public static class UpdateOverseasSiteRules
             : SiteAccreditationStatus.Approved;
         if (site is null || ChangeRequestRules.AccreditationStatus(site) != expected)
             return [ChangeRequestRules.Site];
+        var missing = new List<string>();
         if (!HasChanges(requestSite))
-            return [ChangeRequestRules.Changes];
+            missing.Add(ChangeRequestRules.Changes);
+        missing.AddRange(AddableFields(site, requestSite, material).Where(field => !Added(requestSite.Answers, field)));
         var uploadedEvidence = requestSite.BesEvidence is { BesEvidenceUploads.Count: > 0 };
-        return uploadedEvidence && !ChangeRequestRules.HasCleanBesEvidence(requestSite.BesEvidence)
-            ? [ChangeRequestRules.BesEvidence]
-            : [];
+        if (uploadedEvidence && !ChangeRequestRules.HasCleanBesEvidence(requestSite.BesEvidence))
+            missing.Add(ChangeRequestRules.BesEvidence);
+        return missing;
     }
+
+    // RA-935: whether the update has added an answer for the field.
+    private static bool Added(ChangeRequestSiteAnswers answers, string field) =>
+        field switch
+        {
+            ChangeRequestRules.BaselCodes => answers.BaselCodes is { Count: > 0 },
+            ChangeRequestRules.OperationCodes => answers.OperationCodes is { Count: > 0 },
+            ChangeRequestRules.ConditionsOfExport => answers.ConditionsOfExport is not null,
+            _ => false,
+        };
 
     // RA-682 AC02: a locked value may be sent back as the form shows it, but not changed. A blank one matches a stored
     // value that is blank or missing, and both sides are trimmed: the form can't tell them apart.
@@ -59,6 +77,65 @@ public static class UpdateOverseasSiteRules
         ChangeRequestRules.RejectedLoadsArrangements,
     ];
 
+    /// <summary>
+    /// RA-935: the accreditation answers an update of an approved ORS may add because the ORS holds none, as RA-492's
+    /// add may (<see cref="ChangeRequestRules.LockedFields"/>): its Basel/OECD codes, recycling operations and, for
+    /// steel and aluminium only, conditions of export. Each is required, so each is also missing until it is added
+    /// (<see cref="MissingFields"/>). Judged against the ORS, not the item, so an added value stays editable. None on a
+    /// registered ORS's update (RA-683), which locks nothing, or on an ORS that is not approved.
+    /// </summary>
+    public static List<string> AddableFields(OverseasSiteModel? site, ChangeRequestSite requestSite, MaterialType material) =>
+        requestSite.IsRegisteredUpdate ? [] : AddableFields(site, material);
+
+    /// <summary>RA-935: the answers an update of the ORS may add (as above), before any update of it is started.</summary>
+    public static List<string> AddableFields(OverseasSiteModel? site, MaterialType material)
+    {
+        if (site is null || ChangeRequestRules.AccreditationStatus(site) != SiteAccreditationStatus.Approved)
+            return [];
+        // In the order the ORS's summary shows them.
+        var addable = new List<string>();
+        if (site.OperationCodes is not { Count: > 0 })
+            addable.Add(ChangeRequestRules.OperationCodes);
+        if (ChangeRequestRules.HeldBaselCodes(site).Count == 0)
+            addable.Add(ChangeRequestRules.BaselCodes);
+        if (ConditionsOfExportRule.AppliesTo(material) && site.ConditionsOfExport is null)
+            addable.Add(ChangeRequestRules.ConditionsOfExport);
+        return addable;
+    }
+
+    /// <summary>
+    /// RA-935: the update's added accreditation answers (<see cref="AddableFields"/>) that the ORS still holds none of,
+    /// which its grant writes onto it as an add's supplied answers are (<see cref="ChangeRequestGrant"/>). One the ORS
+    /// has come to hold since is left out, so a held value is never overwritten and a grant run again adds nothing.
+    /// </summary>
+    public static ChangeRequestSiteAnswers AnswersToGrant(OverseasSiteModel site, ChangeRequestSiteAnswers answers) =>
+        new()
+        {
+            BaselCodes =
+                ChangeRequestRules.HeldBaselCodes(site).Count == 0 && answers.BaselCodes is { Count: > 0 } codes
+                    ? [.. codes]
+                    : null,
+            OperationCodes =
+                site.OperationCodes is not { Count: > 0 } && answers.OperationCodes is { Count: > 0 } operations
+                    ? [.. operations]
+                    : null,
+            ConditionsOfExport = site.ConditionsOfExport is null ? answers.ConditionsOfExport : null,
+        };
+
+    /// <summary>
+    /// RA-935: the answers a PATCH adds to an update, for the fields it may add (<see cref="AddableFields"/>): Basel
+    /// codes normalised as an add's are. A field not sent keeps the item's answer.
+    /// </summary>
+    public static void ApplyAddedAnswers(ChangeRequestSiteAnswers answers, PatchChangeRequestSiteRequest body, IReadOnlyCollection<string> addable)
+    {
+        if (addable.Contains(ChangeRequestRules.BaselCodes) && body.BaselCodes is not null)
+            answers.BaselCodes = BaselOecdCodes.Normalise(body.BaselCodes);
+        if (addable.Contains(ChangeRequestRules.OperationCodes) && body.OperationCodes is not null)
+            answers.OperationCodes = [.. body.OperationCodes];
+        if (addable.Contains(ChangeRequestRules.ConditionsOfExport) && body.ConditionsOfExport is not null)
+            answers.ConditionsOfExport = body.ConditionsOfExport;
+    }
+
     // RA-682's AC02 locks the ORS's own fields; locking an interim site's as well is still to be confirmed with product.
     private static readonly string[] s_lockedInterimFields =
     [
@@ -71,10 +148,13 @@ public static class UpdateOverseasSiteRules
     /// <summary>
     /// RA-682 AC02: validation errors with those on an update's locked ORS fields left out. The form echoes the locked
     /// values back from read-only inputs, blank when the ORS has none, so they are checked against the ORS instead
-    /// (<see cref="ChangedLockedOrsFields"/>).
+    /// (<see cref="ChangedLockedOrsFields"/>). RA-935: a field the update may add (<see cref="AddableFields"/>) is a new
+    /// value, so its errors stay.
     /// </summary>
-    public static Dictionary<string, string[]> WithoutLockedOrsFieldErrors(ValidationResult validation) =>
-        WithoutErrorsOn(validation, s_lockedOrsFields);
+    public static Dictionary<string, string[]> WithoutLockedOrsFieldErrors(
+        ValidationResult validation,
+        IReadOnlyCollection<string>? addable = null
+    ) => WithoutErrorsOn(validation, [.. s_lockedOrsFields.Where(f => addable?.Contains(f) != true)]);
 
     /// <summary>
     /// RA-682 AC04: validation errors with those on a changed interim site's country and recycling operations left
@@ -99,16 +179,18 @@ public static class UpdateOverseasSiteRules
     /// <summary>
     /// RA-682 AC02: the locked fields an update's PATCH would change on the approved ORS, as validation errors. RA-667:
     /// Basel codes and rejected loads, which the body takes for an add, are locked too. BES isn't in the body at all.
+    /// RA-935: a field the update may add (<see cref="AddableFields"/>) isn't locked.
     /// </summary>
     public static Dictionary<string, string[]> ChangedLockedOrsFields(
         OverseasSiteModel site,
-        PatchChangeRequestSiteRequest body
+        PatchChangeRequestSiteRequest body,
+        IReadOnlyCollection<string>? addable = null
     )
     {
         var changed = new Dictionary<string, string[]>();
         void Locked(string field, bool isChanged)
         {
-            if (isChanged)
+            if (isChanged && addable?.Contains(field) != true)
                 changed[field] = [$"{field} {LockedOrsFieldMessage}"];
         }
         Locked(ChangeRequestRules.Country, body.Country is not null && !SameText(body.Country, site.Country));

@@ -545,23 +545,168 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // RA-935: an approved ORS imported without Basel codes can be given them on an update, as RA-492's add can: the
+    // field is locked only once the ORS holds a code. They are kept in the item's answers, normalised.
     [Fact]
-    public async Task Basel_codes_and_rejected_loads_are_refused_for_an_ors_without_them()
+    public async Task Basel_codes_can_be_added_to_an_ors_that_holds_none()
     {
         var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
         (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
-        ors.RepatriatedLoads = null;
         await StartUpdate(902501);
 
-        var refused = await Patch(
-            902501,
-            new { baselCodes = BaselCodeB3011, rejectedLoadsArrangements = "Returned to the UK." }
-        );
+        var response = await Patch(902501, new { baselCodes = UntrimmedBaselCodes });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var site = SiteIn(await Json(response), 902501);
+        site.GetProperty("answers").GetProperty("baselCodes").EnumerateArray().Select(c => c.GetString())
+            .Should().Equal("B3020", "B3011");
+        site.GetProperty("effective").GetProperty("baselCodes").EnumerateArray().Select(c => c.GetString())
+            .Should().Equal("B3020", "B3011");
+    }
+
+    [Fact]
+    public async Task Recycling_operations_can_be_added_to_an_ors_that_holds_none()
+    {
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.OperationCodes = [];
+        await StartUpdate(902501);
+
+        var response = await Patch(902501, new { operationCodes = OperationCodeR4 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        SiteIn(await Json(response), 902501).GetProperty("answers").GetProperty("operationCodes").EnumerateArray()
+            .Select(c => c.GetString()).Should().Equal("R4");
+    }
+
+    // RA-935: only steel and aluminium are asked the conditions of export, so only their ORS can be given an answer.
+    [Theory]
+    [InlineData(MaterialType.Steel, HttpStatusCode.OK)]
+    [InlineData(MaterialType.Aluminium, HttpStatusCode.OK)]
+    [InlineData(MaterialType.Plastic, HttpStatusCode.BadRequest)]
+    public async Task Conditions_of_export_can_be_added_to_a_steel_or_aluminium_ors_that_holds_none(
+        MaterialType material,
+        HttpStatusCode expected
+    )
+    {
+        _accreditation.MaterialType = material;
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.ConditionsOfExport = null;
+        await StartUpdate(902501);
+
+        var response = await Patch(902501, new { conditionsOfExport = false });
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.OK)
+            SiteIn(await Json(response), 902501).GetProperty("answers").GetProperty("conditionsOfExport").GetBoolean()
+                .Should().BeFalse();
+    }
+
+    // RA-935: a value the ORS lacks is a new answer, so it is held to the add's rules.
+    [Fact]
+    public async Task An_added_value_is_validated()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
+        ors.OperationCodes = [];
+        await StartUpdate(902501);
+
+        var refused = await Patch(902501, new { baselCodes = new[] { "NOT-A-CODE" }, operationCodes = new[] { "R99" } });
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var errors = (await Json(refused)).GetProperty("errors");
         errors.TryGetProperty("baselCodes", out _).Should().BeTrue();
-        errors.TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
+        errors.TryGetProperty("operationCodes", out _).Should().BeTrue();
+    }
+
+    // RA-935: the answers an approved ORS lacks are required, so its update is missing them until they are added.
+    [Fact]
+    public async Task An_update_is_missing_the_answers_its_ors_lacks_until_they_are_added()
+    {
+        _accreditation.MaterialType = MaterialType.Steel;
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
+        ors.OperationCodes = [];
+        ors.ConditionsOfExport = null;
+
+        var started = SiteIn(await Json(await StartUpdate(902501)), 902501);
+        started.GetProperty("missingFields").EnumerateArray().Select(f => f.GetString())
+            .Should().Equal("changes", "operationCodes", "baselCodes", "conditionsOfExport");
+
+        var added = SiteIn(
+            await Json(await Patch(902501, new { baselCodes = BaselCodeB3011, operationCodes = OperationCodeR4 })),
+            902501
+        );
+        added.GetProperty("missingFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("conditionsOfExport");
+
+        var complete = SiteIn(await Json(await Patch(902501, new { conditionsOfExport = true })), 902501);
+        complete.GetProperty("missingFields").GetArrayLength().Should().Be(0);
+        complete.GetProperty("isComplete").GetBoolean().Should().BeTrue();
+    }
+
+    // RA-935: the update page's rows show each approved ORS's held Basel codes and say which answers an update may
+    // add, before the ORS is in the draft. Only an approved ORS's can be added; a registered one is added, not updated.
+    [Fact]
+    public async Task The_view_lists_each_approved_ors_held_basel_codes_and_the_answers_an_update_may_add()
+    {
+        _accreditation.MaterialType = MaterialType.Aluminium;
+        var lacking = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (lacking.Code1, lacking.Code2, lacking.Code3) = (null, null, null);
+        lacking.OperationCodes = [];
+        lacking.ConditionsOfExport = null;
+        var holding = ChangeRequestRules.FindSite(_accreditation, 902502)!;
+        (holding.Code1, holding.Code2, holding.Code3) = ("B3011", null, "GC030");
+        ChangeRequestRules.FindSite(_accreditation, 902504)!.OperationCodes = [];
+
+        var view = await Json(await _client.GetAsync(Base, Ct));
+
+        static IEnumerable<string?> Strings(JsonElement e) => e.EnumerateArray().Select(v => v.GetString());
+        var sites = view.GetProperty("sites").EnumerateArray().ToDictionary(s => s.GetProperty("siteId").GetInt32());
+        Strings(sites[902501].GetProperty("addableFields")).Should().Equal("operationCodes", "baselCodes", "conditionsOfExport");
+        Strings(sites[902501].GetProperty("heldBaselCodes")).Should().BeEmpty();
+        Strings(sites[902502].GetProperty("addableFields")).Should().BeEmpty();
+        Strings(sites[902502].GetProperty("heldBaselCodes")).Should().Equal("B3011", "GC030");
+        Strings(sites[902504].GetProperty("addableFields")).Should().BeEmpty();
+    }
+
+    // RA-935: a plastic ORS isn't asked the conditions of export, so it is never missing them.
+    [Fact]
+    public async Task A_plastic_update_is_not_missing_conditions_of_export()
+    {
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.ConditionsOfExport = null;
+        await StartUpdate(902501);
+
+        var response = await Patch(902501, new { siteName = "Gdansk" });
+
+        SiteIn(await Json(response), 902501).GetProperty("missingFields").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task An_update_whose_ors_lacks_basel_codes_is_not_submitted_until_they_are_added()
+    {
+        var ors = ChangeRequestRules.FindSite(_accreditation, 902501)!;
+        (ors.Code1, ors.Code2, ors.Code3) = (null, null, null);
+        await StartUpdate(902501);
+        await Patch(902501, new { siteName = "Gdansk" });
+
+        var refused = await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await Json(refused)).GetProperty("errors").TryGetProperty("sites[902501].baselCodes", out _).Should().BeTrue();
+
+        await Patch(902501, new { baselCodes = BaselCodeB3011 });
+        (await _client.PostAsJsonAsync(SubmitUrl, Declaration(null), Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // RA-935: an update's rejected loads are its repatriatedLoads detail, always editable; the add's own key for them
+    // stays refused, as it was.
+    [Fact]
+    public async Task Rejected_loads_arrangements_are_refused_for_an_ors_without_them()
+    {
+        ChangeRequestRules.FindSite(_accreditation, 902501)!.RepatriatedLoads = null;
+        await StartUpdate(902501);
+
+        var refused = await Patch(902501, new { rejectedLoadsArrangements = "Returned to the UK." });
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(refused)).GetProperty("errors").TryGetProperty("rejectedLoadsArrangements", out _).Should().BeTrue();
     }
 
     [Fact]

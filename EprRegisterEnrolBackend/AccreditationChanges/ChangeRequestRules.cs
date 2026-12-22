@@ -282,7 +282,7 @@ public static class ChangeRequestRules
     ) =>
         requestSite.Kind switch
         {
-            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
+            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite, material),
             SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(
                 requestSite,
                 material,
@@ -719,7 +719,12 @@ public sealed record AccreditationChangeSiteView(
     string? PendingRequestId,
     ChangeRequestStatus? PendingRequestStatus,
     List<string> LockedFields,
-    OverseasSiteModel Site
+    OverseasSiteModel Site,
+    // RA-935: on an approved ORS, the accreditation answers an update may add because the ORS holds none
+    // (UpdateOverseasSiteRules.AddableFields), each required until added; empty on any other ORS.
+    List<string>? AddableFields = null,
+    // RA-935: the Basel/OECD codes the ORS holds, in order (its Code1-3 that are given).
+    List<string>? HeldBaselCodes = null
 );
 
 /// <summary>RA-697: <see cref="ApplicationId"/> and <see cref="AccreditationReference"/> are null for a registration-only view.</summary>
