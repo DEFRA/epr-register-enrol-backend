@@ -48,7 +48,7 @@ public sealed class PaymentEndpointsTests : IDisposable
         FakePaymentPersistence payments,
         FakeGovPayClient govPay,
         TimeProvider clock,
-        int cardLimitPence,
+        int? cardLimitPence,
         bool nrwKeySet,
         bool nrwEnabled
     ) : AccreditationChangeTestFactory
@@ -64,7 +64,12 @@ public sealed class PaymentEndpointsTests : IDisposable
             // RA-891: and only while the agency's card payments are turned on.
             builder.UseSetting("GovPay:CardPaymentsEnabled:EA", "true");
             builder.UseSetting("GovPay:CardPaymentsEnabled:NRW", nrwEnabled ? "true" : "false");
-            builder.UseSetting("GovPay:CardLimitPence", cardLimitPence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // Unless a test sets its own, the limit appsettings.json ships with.
+            if (cardLimitPence is { } limit)
+                builder.UseSetting(
+                    "GovPay:CardLimitPence",
+                    limit.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                );
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IPaymentPersistence>(payments);
@@ -76,7 +81,7 @@ public sealed class PaymentEndpointsTests : IDisposable
 
     private HttpClient Client(
         Nation nation = Nation.England,
-        int cardLimitPence = 500_000,
+        int? cardLimitPence = null,
         bool nrwKeySet = true,
         bool nrwEnabled = true,
         bool exporter = true
@@ -493,6 +498,33 @@ public sealed class PaymentEndpointsTests : IDisposable
     {
         Client(cardLimitPence: 50000);
         var request = Seed(Charged, Charged);
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.OverCardLimitTitle);
+        _govPay.Created.Should().BeEmpty();
+    }
+
+    // RA-934 AC02: GOV.UK Pay's £50,000 card limit, as shipped, takes a charge of exactly £50,000.
+    [Fact]
+    public async Task Create_takes_a_charge_of_exactly_the_50000_pound_card_limit()
+    {
+        Client();
+        var request = Seed((5_000_000, ChangeItemStatus.Submitted));
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _govPay.Created.Single().Amount.Should().Be(5_000_000);
+    }
+
+    // RA-934 AC03: a penny over £50,000 is bank transfer only.
+    [Fact]
+    public async Task Create_refuses_a_charge_a_penny_over_the_50000_pound_card_limit()
+    {
+        Client();
+        var request = Seed((5_000_001, ChangeItemStatus.Submitted));
 
         var response = await Create(request);
 

@@ -31,8 +31,9 @@ public class GovPayConfigTests
     [Fact]
     public void Takes_the_card_limit_from_config() => Resolve("30000").CardLimitPence.Should().Be(30000);
 
+    // RA-934: GOV.UK Pay's card limit is £50,000 for the EA and NRW.
     [Fact]
-    public void Defaults_to_5000_pounds() => Resolve(null).CardLimitPence.Should().Be(500_000);
+    public void Defaults_to_50000_pounds() => Resolve(null).CardLimitPence.Should().Be(5_000_000);
 
     [Theory]
     [InlineData("0")]
