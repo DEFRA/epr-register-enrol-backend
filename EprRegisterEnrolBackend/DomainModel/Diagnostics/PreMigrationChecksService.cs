@@ -1,0 +1,111 @@
+using EprRegisterEnrolBackend.DomainModel.Persistence;
+using EprRegisterEnrolBackend.Utils.Mongo;
+using Microsoft.Extensions.Options;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace EprRegisterEnrolBackend.DomainModel.Diagnostics;
+
+/// <summary>
+/// RA-929: nobody can read the production database, so this runs the <see cref="PreMigrationChecks"/> and the legacy
+/// data survey once at startup, when <see cref="DomainModelConfig.PreMigrationChecksEnabled"/> is set, and logs
+/// the results, one line per check, for someone to read before the phase 4 migration is turned on.
+/// It only reads. Unlike <see cref="DomainModelDiagnosticsService"/> it never runs the transaction smoke test, which
+/// writes throwaway data. It logs counts and ids only, never a value, and never stops the host: a failure is logged and
+/// the other checks carry on.
+/// </summary>
+public class PreMigrationChecksService(
+    IMongoDbClientFactory mongo,
+    IOptions<DomainModelConfig> config,
+    ILogger<PreMigrationChecksService> logger
+) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Yield so host startup is never held up by anything below.
+        await Task.Yield();
+        await RunAsync(stoppingToken);
+    }
+
+    private const int IdsPerLine = 50;
+
+    // Extracted so tests can await it deterministically.
+    internal async Task RunAsync(CancellationToken cancellationToken)
+    {
+        if (!config.Value.PreMigrationChecksEnabled)
+        {
+            return;
+        }
+
+        try
+        {
+            var applications = mongo.GetCollection<BsonDocument>(
+                DomainModelCollections.LegacyApplications
+            );
+
+            var survey = await LegacyDataSurvey.RunAsync(applications, cancellationToken);
+            logger.LogInformation("DomainModelPreMigration survey {Report}", survey.ToLogLine());
+
+            var results = await PreMigrationChecks.RunAsync(applications, cancellationToken);
+            foreach (var result in results)
+            {
+                Log(result);
+            }
+
+            logger.LogInformation(
+                "DomainModelPreMigration complete checks={Checks} withFindings={WithFindings} failed={Failed}",
+                results.Count,
+                results.Count(r => r.ErrorKind is null && r.Count > 0),
+                results.Count(r => r.ErrorKind is not null)
+            );
+        }
+        catch (OperationCanceledException)
+        {
+            // Host is shutting down.
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("DomainModelPreMigration failed error={ErrorKind}", ex.GetType().Name);
+        }
+    }
+
+    private void Log(PreMigrationCheckResult result)
+    {
+        if (result.ErrorKind is not null)
+        {
+            logger.LogError(
+                "DomainModelPreMigration check={Check} name=\"{Name}\" failed error={ErrorKind}",
+                result.Check,
+                result.Name,
+                result.ErrorKind
+            );
+            return;
+        }
+
+        // A warning when there is something to look at, so it stands out from the clean checks.
+        var level = result.Count > 0 ? LogLevel.Warning : LogLevel.Information;
+
+        // Every id is logged, in lines of IdsPerLine so none is long enough to be cut off. A check with no ids still
+        // logs one line.
+        var lines = result.ApplicationIds.Chunk(IdsPerLine).Select(chunk => string.Join(",", chunk)).ToList();
+        if (lines.Count == 0)
+        {
+            lines.Add("");
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            logger.Log(
+                level,
+                "DomainModelPreMigration check={Check} name=\"{Name}\" count={Count} idCount={IdCount} part={Part}/{Parts} ids={Ids}",
+                result.Check,
+                result.Name,
+                result.Count,
+                result.ApplicationIds.Count,
+                i + 1,
+                lines.Count,
+                lines[i]
+            );
+        }
+    }
+}

@@ -135,6 +135,39 @@ survey is packaged as `tools/domain-model/legacy-data-survey.js`, which someone 
 `mongosh "<connection string>" --quiet --file tools/domain-model/legacy-data-survey.js`; it prints counts only. See
 `docs/analysis/register-enrol-domain-model-design.md` (B0, B1).
 
+#### Pre-migration data checks (RA-929)
+
+Nobody can read the production database, so the migration cannot be checked there by hand. Set
+`DomainModel__PreMigrationChecksEnabled=true` for one release, **before** `DomainModel__MigrateEnabled` is turned on,
+and the service runs the legacy-data survey and a set of read-only checks once at startup and logs the results.
+It never writes (it does not run the transaction smoke test), logs counts and application ids only, and never stops
+the host.
+
+Search the logs for `DomainModelPreMigration`. Each check logs `count` (how many documents or groups have the problem)
+and **every** application id involved, with no cap, so the whole problem is known from one run. The ids are split over
+several lines of 50 so none is cut off by the log pipeline: `part=1/3` to `part=3/3`, with `idCount` the total. For example
+`DomainModelPreMigration check=A name="registration number used by 2+ registrations" count=1 idCount=2 part=1/1 ids=...`.
+A check with findings is logged as a warning, a clean one as information, and one that could not run as an error with
+the exception type. A last line, `DomainModelPreMigration complete checks=N withFindings=N failed=N`, ends the run.
+Each running instance logs its own copy. Turn the flag off again after the run.
+
+| Check | Finds | Why it matters |
+| --- | --- | --- |
+| A | A registration number used by two or more registrations | The migration's unique index rejects it: the group fails |
+| B | An organisation number used by two or more organisations | The unique index rejects it |
+| C | A registration held under two or more organisations | One registration belongs to one organisation |
+| D | Two Approved applications for one registration and year | The unique accreditation index rejects it |
+| E | A duplicate application reference | The unique index rejects it |
+| F | A registration with more than 100 applications | Too many to migrate in one transaction: the group fails |
+| G | No organisation id or registration id | Cannot be grouped |
+| H | An `_id` that is not an ObjectId | Skipped by the migration (the ids are not reported) |
+| I | A registration with two or more materials | The model holds one material per registration |
+| J | A value that differs, or is partly blank, between the applications of one organisation or registration | The model stores it once, so it serves a value an application did not have (RA-905) |
+| K | A site with no ORS ID | Recorded as a conflict |
+| L | An Approved application with no accreditation reference | Recorded as a conflict |
+| M1, M2 | An interim site number that is not three digits, or one number on two ORSs of a registration | The migration renumbers it (RA-872) |
+| N | An ORS with a withdrawn interim site list | Needs the withdrawal cause backfill (RA-869) |
+
 ### Inspect MongoDB
 
 To inspect the Database and Collections locally:
