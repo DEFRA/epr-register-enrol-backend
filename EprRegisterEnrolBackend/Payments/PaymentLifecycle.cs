@@ -266,6 +266,18 @@ public sealed class PaymentLifecycle(
             );
             return null;
         }
+        if (!CancelAnswered(payment, service, response))
+            return null;
+        var current = await RefreshAsync(payment, PaymentHistorySources.Cancel, ct);
+        if (current is not null)
+            await NotifyCaseManagementAsync(current);
+        return current;
+    }
+
+    // Whether GOV.UK Pay's answer to cancelling payment is worth reading how it stands after: cancelled, or refused
+    // (400 or 409). Anything else (404, 429, 5xx) is logged and leaves it unknown.
+    private bool CancelAnswered(PaymentRecord payment, string service, GovPayResponse response)
+    {
         var refused = response.HttpStatus is StatusCodes.Status400BadRequest or StatusCodes.Status409Conflict;
         if (!response.IsSuccess && !refused)
         {
@@ -275,7 +287,7 @@ public sealed class PaymentLifecycle(
                 response.HttpStatus,
                 payment.PaymentId
             );
-            return null;
+            return false;
         }
         // Read again whatever the code, but a refusal GOV.UK Pay doesn't document for this is worth looking into.
         if (refused && response.ErrorCode != (response.HttpStatus == StatusCodes.Status409Conflict ? "P0502" : "P0501"))
@@ -286,10 +298,7 @@ public sealed class PaymentLifecycle(
                 response.ErrorCode,
                 payment.PaymentId
             );
-        var current = await RefreshAsync(payment, PaymentHistorySources.Cancel, ct);
-        if (current is not null)
-            await NotifyCaseManagementAsync(current);
-        return current;
+        return true;
     }
 
     // RA-720 (F29): follows up payments without the operator: closes attempts that never reached GOV.UK Pay, retries

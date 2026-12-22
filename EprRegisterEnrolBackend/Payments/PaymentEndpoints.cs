@@ -104,22 +104,16 @@ public static class PaymentEndpoints
 
         var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
-        // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished.
-        // RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
-        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
-            return StatusUnknown;
-        if (PaidRefusal(charged, previous) is { } paidRefusal)
-            return paidRefusal;
+        if (await RecheckRefusalAsync(charged, previous, payments, ct) is { } recheckRefusal)
+            return recheckRefusal;
 
         var amount = charged.Sum(i => i.ChargePence!.Value);
         if (amount > config.CardLimitPence)
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
         if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
             return notConfigured;
-        if (await CancelOpenAttemptsAsync(previous, payments, ct) is { } openRefusal)
+        if ((await CancelOpenAttemptsAsync(previous, payments, ct) ?? PaidRefusal(charged, previous)) is { } openRefusal)
             return openRefusal;
-        if (PaidRefusal(charged, previous) is { } paidOnCancel)
-            return paidOnCancel;
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
@@ -147,26 +141,16 @@ public static class PaymentEndpoints
 
         var returnUrl = ReturnUrl(config.FrontendBaseUrl, request.RequestId, accreditation, token);
 
-        GovPayResponse response;
-        try
-        {
-            response = await payments.GovPay.CreatePaymentAsync(
-                regulator.Code,
-                new NewGovPayPayment(amount, reference, description, returnUrl, GovPayLanguage(language)),
-                ct
-            );
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            logger.LogError(
-                ex,
-                "GOV.UK Pay ({GovUkPayService}) could not be reached to create payment {PaymentId}",
-                regulator.Code,
-                payment.PaymentId
-            );
-            await payments.Lifecycle.FailAsync(payment, null);
+        var response = await CreateInGovPayAsync(
+            payment,
+            regulator.Code,
+            new NewGovPayPayment(amount, reference, description, returnUrl, GovPayLanguage(language)),
+            payments,
+            logger,
+            ct
+        );
+        if (response is null)
             return Problem(CouldNotStart, StatusCodes.Status503ServiceUnavailable);
-        }
 
         if (!response.IsSuccess || response.PaymentId is null || response.NextUrl is null)
         {
@@ -197,6 +181,48 @@ public static class PaymentEndpoints
         }
 
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
+    }
+
+    // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished, so
+    // the request may now be paid. RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
+    private static async Task<IResult?> RecheckRefusalAsync(
+        List<ChangeRequestItem> charged,
+        List<PaymentRecord> previous,
+        PaymentServices payments,
+        CancellationToken ct
+    )
+    {
+        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
+            return StatusUnknown;
+        return PaidRefusal(charged, previous);
+    }
+
+    // Creates the payment in GOV.UK Pay for the attempt saved as payment. Null when GOV.UK Pay can't be reached, once
+    // the attempt is saved failed.
+    private static async Task<GovPayResponse?> CreateInGovPayAsync(
+        PaymentRecord payment,
+        string service,
+        NewGovPayPayment govPayPayment,
+        PaymentServices payments,
+        ILogger logger,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            return await payments.GovPay.CreatePaymentAsync(service, govPayPayment, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogError(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) could not be reached to create payment {PaymentId}",
+                service,
+                payment.PaymentId
+            );
+            await payments.Lifecycle.FailAsync(payment, null);
+            return null;
+        }
     }
 
     /// <summary>
