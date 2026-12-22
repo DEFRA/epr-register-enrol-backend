@@ -15,6 +15,7 @@ public static class PreMigrationChecks
 {
     public static readonly TimeSpan QueryTimeout = TimeSpan.FromMinutes(2);
 
+    private const string RegistrationIdField = "$registrationId";
     private const string Present = """{ $nin: [null, ""] }""";
 
     private sealed record Check(string Ref, string Name, BsonDocument[] Pipeline, bool ReportIds = true);
@@ -44,9 +45,12 @@ public static class PreMigrationChecks
         {
             var options = new AggregateOptions { AllowDiskUse = true, MaxTime = QueryTimeout };
 
-            var counted = await applications
-                .Aggregate<BsonDocument>(check.Pipeline.Append(Doc("""{ $count: "n" }""")).ToArray(), options)
-                .FirstOrDefaultAsync(cancellationToken);
+            var counting = await applications.AggregateAsync(
+                Pipeline(check.Pipeline.Append(Doc("""{ $count: "n" }"""))),
+                options,
+                cancellationToken
+            );
+            var counted = await counting.FirstOrDefaultAsync(cancellationToken);
             var count = counted is null ? 0 : counted["n"].ToInt64();
             if (count == 0 || !check.ReportIds)
             {
@@ -54,9 +58,8 @@ public static class PreMigrationChecks
             }
 
             // Every id, not a sample: nobody can read the production database, so a second look is not possible.
-            var found = await applications
-                .Aggregate<BsonDocument>(check.Pipeline, options)
-                .ToListAsync(cancellationToken);
+            var finding = await applications.AggregateAsync(Pipeline(check.Pipeline), options, cancellationToken);
+            var found = await finding.ToListAsync(cancellationToken);
             var ids = found
                 .SelectMany(d => d["ids"].AsBsonArray)
                 .Select(i => i.ToString()!)
@@ -80,7 +83,7 @@ public static class PreMigrationChecks
         yield return new Check(
             "A",
             "registration number used by 2+ registrations",
-            Shared($$"""{ registrationReference: {{Present}}, registrationId: {{Present}} }""", "$registrationReference", "$registrationId")
+            Shared($$"""{ registrationReference: {{Present}}, registrationId: {{Present}} }""", "$registrationReference", RegistrationIdField)
         );
         yield return new Check(
             "B",
@@ -90,7 +93,7 @@ public static class PreMigrationChecks
         yield return new Check(
             "C",
             "registration held under 2+ organisations",
-            Shared($$"""{ registrationId: {{Present}}, organisationId: {{Present}} }""", "$registrationId", "$organisationId")
+            Shared($$"""{ registrationId: {{Present}}, organisationId: {{Present}} }""", RegistrationIdField, "$organisationId")
         );
         yield return new Check(
             "D",
@@ -132,7 +135,7 @@ public static class PreMigrationChecks
         yield return new Check(
             "I",
             "registration with 2+ materials",
-            Shared($$"""{ registrationId: {{Present}}, materialType: {{Present}} }""", "$registrationId", "$materialType")
+            Shared($$"""{ registrationId: {{Present}}, materialType: {{Present}} }""", RegistrationIdField, "$materialType")
         );
 
         // RA-905: the model stores these once per organisation or registration, so where the applications disagree,
@@ -161,7 +164,7 @@ public static class PreMigrationChecks
             yield return new Check(
                 "J",
                 $"registration: {field} differs or is partly blank",
-                DiffersOrPartlyBlank("$registrationId", field)
+                DiffersOrPartlyBlank(RegistrationIdField, field)
             );
         }
 
@@ -254,6 +257,9 @@ public static class PreMigrationChecks
     // One result per matching document.
     private static BsonDocument[] Documents(string match) =>
         [Doc($$"""{ $match: {{match}} }"""), Doc("""{ $project: { ids: ["$_id"] } }""")];
+
+    private static PipelineDefinition<BsonDocument, BsonDocument> Pipeline(IEnumerable<BsonDocument> stages) =>
+        PipelineDefinition<BsonDocument, BsonDocument>.Create(stages);
 
     private static BsonDocument Doc(string json) => BsonDocument.Parse(json);
 }

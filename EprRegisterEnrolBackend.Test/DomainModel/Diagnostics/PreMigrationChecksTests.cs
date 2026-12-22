@@ -445,4 +445,60 @@ public sealed class PreMigrationChecksTests : IDisposable
         entry.LogLevel.Should().Be(LogLevel.Error);
         entry.Message.Should().Contain("TimeoutException").And.NotContain("secret");
     }
+
+    [Fact]
+    public async Task ACheckThatFails_IsReportedWithTheExceptionTypeOnly_AndTheOthersStillRun()
+    {
+        var collection = Substitute.For<IMongoCollection<BsonDocument>>();
+        collection
+            .AggregateAsync(
+                Arg.Any<PipelineDefinition<BsonDocument, BsonDocument>>(),
+                Arg.Any<AggregateOptions>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns<Task<IAsyncCursor<BsonDocument>>>(_ => throw new TimeoutException("mongodb://user:secret@host"));
+
+        var results = await PreMigrationChecks.RunAsync(collection, Ct);
+
+        results.Should().HaveCountGreaterThan(10);
+        results.Should().OnlyContain(r => r.ErrorKind == nameof(TimeoutException) && r.Count == 0);
+    }
+
+    [Fact]
+    public async Task Cancelled_StopsTheRunInsteadOfReportingEveryCheckAsFailed()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await FluentActions
+            .Awaiting(() => PreMigrationChecks.RunAsync(_applications, cancelled.Token))
+            .Should()
+            .ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task Service_Cancelled_EndsQuietlyWithoutAnErrorLine()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var logger = new CapturingLogger<PreMigrationChecksService>();
+
+        await Service(_factory, enabled: true, logger).RunAsync(cancelled.Token);
+
+        logger.Entries.Should().NotContain(e => e.LogLevel == LogLevel.Error);
+        logger.Entries.Should().NotContain(e => e.Message.Contains("complete"));
+    }
+
+    [Fact]
+    public void Service_LogsACheckThatFailedAsAnErrorWithTheExceptionType()
+    {
+        var logger = new CapturingLogger<PreMigrationChecksService>();
+        var service = Service(_factory, enabled: true, logger);
+
+        service.Log(new PreMigrationCheckResult("A", "a check", 0, [], nameof(TimeoutException)));
+
+        var entry = logger.Entries.Should().ContainSingle().Subject;
+        entry.LogLevel.Should().Be(LogLevel.Error);
+        entry.Message.Should().Contain("check=A").And.Contain("TimeoutException");
+    }
 }

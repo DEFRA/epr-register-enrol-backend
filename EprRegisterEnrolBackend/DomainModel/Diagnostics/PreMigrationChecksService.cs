@@ -65,11 +65,14 @@ public class PreMigrationChecksService(
         }
         catch (Exception ex)
         {
+            // The exception type only, never its message: the log must hold no data. (S6667 asks for the exception.)
+#pragma warning disable S6667
             logger.LogError("DomainModelPreMigration failed error={ErrorKind}", ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
 
-    private void Log(PreMigrationCheckResult result)
+    internal void Log(PreMigrationCheckResult result)
     {
         if (result.ErrorKind is not null)
         {
