@@ -205,7 +205,9 @@ public class BurstSmoothingConfigurationTests
     }
 
     // CdpLogging points SelfLog at Console.Error, so swapping Console.Error captures what it reports. Serilog reports a
-    // config entry it can't resolve on the thread reading the config, which is this one.
+    // config entry it can't resolve on the thread reading the config, which is this one. A line that fails to write is
+    // reported on the sink's reader thread instead, so not here: The_shipped_config_writes_ecs_json_lines_to_stdout
+    // catches that, as the line never arrives.
     private static string SelfLogDuring(Action log)
     {
         var originalError = Console.Error;
