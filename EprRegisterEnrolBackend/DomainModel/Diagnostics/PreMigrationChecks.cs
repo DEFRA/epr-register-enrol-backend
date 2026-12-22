@@ -46,7 +46,7 @@ public static class PreMigrationChecks
             var options = new AggregateOptions { AllowDiskUse = true, MaxTime = QueryTimeout };
 
             var counting = await applications.AggregateAsync(
-                Pipeline(check.Pipeline.Append(Doc("""{ $count: "n" }"""))),
+                ToPipeline(check.Pipeline.Append(Doc("""{ $count: "n" }"""))),
                 options,
                 cancellationToken
             );
@@ -58,7 +58,7 @@ public static class PreMigrationChecks
             }
 
             // Every id, not a sample: nobody can read the production database, so a second look is not possible.
-            var finding = await applications.AggregateAsync(Pipeline(check.Pipeline), options, cancellationToken);
+            var finding = await applications.AggregateAsync(ToPipeline(check.Pipeline), options, cancellationToken);
             var found = await finding.ToListAsync(cancellationToken);
             var ids = found
                 .SelectMany(d => d["ids"].AsBsonArray)
@@ -258,7 +258,7 @@ public static class PreMigrationChecks
     private static BsonDocument[] Documents(string match) =>
         [Doc($$"""{ $match: {{match}} }"""), Doc("""{ $project: { ids: ["$_id"] } }""")];
 
-    private static PipelineDefinition<BsonDocument, BsonDocument> Pipeline(IEnumerable<BsonDocument> stages) =>
+    private static PipelineDefinition<BsonDocument, BsonDocument> ToPipeline(IEnumerable<BsonDocument> stages) =>
         PipelineDefinition<BsonDocument, BsonDocument>.Create(stages);
 
     private static BsonDocument Doc(string json) => BsonDocument.Parse(json);
