@@ -28,7 +28,7 @@ public partial class StubReExApiAdapterTests
             new TestClock(new DateTime(2026, 11, 3, 9, 0, 0, DateTimeKind.Utc)),
             includeDevExporters: true
         );
-        var sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
+        IReExApiAdapter sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
 
         var result = await sut.GetAccreditationAsync(
             orgId.ToString(),
@@ -66,7 +66,7 @@ public partial class StubReExApiAdapterTests
             new TestClock(new DateTime(2026, 11, 3, 9, 0, 0, DateTimeKind.Utc)),
             includeDevExporters: true
         );
-        var sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
+        IReExApiAdapter sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
 
         var result = await sut.GetAccreditationAsync(orgId.ToString(), registrationId, materialType, year);
 

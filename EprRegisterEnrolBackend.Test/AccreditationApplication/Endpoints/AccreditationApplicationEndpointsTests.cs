@@ -127,7 +127,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -159,7 +160,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(adapterResult));
         var writer = Substitute.For<ISeedDualWriter>();
@@ -204,7 +206,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(adapterResult));
         var writer = Substitute.For<ISeedDualWriter>();
@@ -243,7 +246,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -265,7 +269,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -327,7 +337,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -369,7 +385,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -431,7 +453,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess(material: MaterialType.Plastic)));
 
@@ -490,7 +513,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -522,7 +546,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -578,7 +603,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -608,7 +634,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -657,7 +684,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             );
     }
 
@@ -669,7 +697,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -732,7 +761,13 @@ public class AccreditationApplicationEndpointsTests
         // AC2: the prior-year ReEx lookup is unchanged — still year - 1.
         await _factory
             .MockReExAdapter.Received(1)
-            .GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025);
+            .GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            );
         body.SourceYear.Should().Be(2025);
     }
 
@@ -791,7 +826,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             );
     }
 
@@ -1754,7 +1790,13 @@ public class AccreditationApplicationEndpointsTests
         // before the application, so the regulator must not see them badged as new.
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(

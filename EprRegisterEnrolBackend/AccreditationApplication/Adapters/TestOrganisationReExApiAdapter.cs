@@ -25,8 +25,26 @@ public class TestOrganisationReExApiAdapter(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year
-    ) => For(organisationId).GetAccreditationAsync(organisationId, registrationId, materialType, year);
+        int year,
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.Fail
+    ) =>
+        For(organisationId)
+            .GetAccreditationAsync(
+                organisationId,
+                registrationId,
+                materialType,
+                year,
+                overseasSitesNotFound
+            );
+
+    public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) =>
+        For(organisationId)
+            .GetAccreditationBeforeAsync(organisationId, registrationId, materialType, beforeYear);
 
     public Task<ReExResult<LinkedDefraOrganisationResult>> GetLinkedDefraOrganisationAsync(
         string organisationId,
