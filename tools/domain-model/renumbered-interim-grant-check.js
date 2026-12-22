@@ -7,11 +7,14 @@
 // old number until the cut, so the change reached legacy and silently missed the model. This lists, for each change
 // request item with queried interim site answers (not rejected or withdrawn):
 //   A. Approved items whose interim site the migration renumbered, where an answered field now differs between legacy
-//      and the model: the change was most likely lost and needs correcting in the model;
+//      and the model: the change may have been lost. These need a look, not a bulk correction: values are compared with
+//      surrounding whitespace trimmed and operation codes in any order, but case counts (a case-only rename is a real
+//      change), so a difference that does not matter is listed too;
 //   B. items whose legacy interim site the model holds under no number: drift worth a look (the unit of work's sync adds
 //      it to the model, under its legacy number, on the application's next write);
 //   C. counts only: renumbered interim sites that agree or whose item is not yet approved, items with no accreditation
-//      application (registration-only), and items whose application or ORS is not in the model.
+//      application (registration-only), items whose site is no longer on the legacy application, and items whose
+//      application or ORS is not in the model (not migrated).
 //
 // find with projections only, no aggregate, so it is safe to run against production. It prints request ids, ORS ids,
 // interim site numbers and the names of the fields that differ: no names, addresses or contact details.
@@ -45,8 +48,8 @@ const FIELDS = [
     ["contactPhone", (l) => l.contactPhone, (m) => m.contact?.phone],
     [
         "operationCodes",
-        (l) => (l.operationCodes ?? []).join(","),
-        (m) => (m.operationCodes ?? []).join(","),
+        (l) => sortedCodes(l.operationCodes),
+        (m) => sortedCodes(m.operationCodes),
     ],
 ];
 
@@ -56,16 +59,23 @@ const report = {
     missing: [],
     agreeing: 0,
     registrationOnly: 0,
+    legacySiteMissing: 0,
     notInModel: 0,
 };
+
+// Operation codes are a set: the order legacy and the model hold them in is not a difference.
+function sortedCodes(codes) {
+    return [...(codes ?? [])].sort((a, b) => a.localeCompare(b)).join(",");
+}
 
 // The ids are stored as strings; one that is not a 24-character hex ObjectId names no application.
 function objectIdOrNull(value) {
     return /^[0-9a-f]{24}$/i.test(value ?? "") ? ObjectId(value) : null;
 }
 
+// Surrounding whitespace is not a difference; case is.
 function normalise(value) {
-    return value === undefined || value === null ? "" : String(value);
+    return value === undefined || value === null ? "" : String(value).trim();
 }
 
 // As AccreditationChangeRequest.AccreditationApplicationIdOf: the item's own, or for an accreditation item stored
@@ -178,7 +188,11 @@ function checkItem(request, item) {
         return;
     }
     const legacySite = findLegacySite(applicationId, item);
-    const ors = legacySite && findModelOrs(applicationId, item);
+    if (!legacySite) {
+        report.legacySiteMissing++;
+        return;
+    }
+    const ors = findModelOrs(applicationId, item);
     if (!ors) {
         report.notInModel++;
         return;
@@ -224,7 +238,7 @@ print(
     `Items with queried interim site answers checked (not rejected or withdrawn): ${report.itemsChecked}`,
 );
 print(
-    `\nA. Approved, renumbered interim site, answered field differs between legacy and the model: ${report.lost.length}`,
+    `\nA. Approved, renumbered interim site, answered field differs between legacy and the model (check each by hand): ${report.lost.length}`,
 );
 report.lost
     .slice(0, SHOWN)
@@ -250,10 +264,13 @@ print(
     `   Items with no accreditation application (registration-only): ${report.registrationOnly}`,
 );
 print(
-    `   Items whose legacy site, application or ORS is not in the model (not migrated): ${report.notInModel}`,
+    `   Items whose site is no longer on the legacy application: ${report.legacySiteMissing}`,
+);
+print(
+    `   Items whose application or ORS is not in the model (not migrated): ${report.notInModel}`,
 );
 print(
     report.lost.length === 0
-        ? "\nNOTHING LOST (A is empty)"
-        : "\nCORRECT THE MODEL FOR EACH ROW IN A",
+        ? "\nNOTHING TO CHECK (A is empty)"
+        : "\nCHECK EACH ROW IN A BY HAND BEFORE CORRECTING THE MODEL",
 );
