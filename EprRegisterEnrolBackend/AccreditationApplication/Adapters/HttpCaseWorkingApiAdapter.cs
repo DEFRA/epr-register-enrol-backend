@@ -524,13 +524,39 @@ public class HttpCaseWorkingApiAdapter(
             OrsId = site.OrsId,
             SiteName = site.SiteName,
             Previous = site.Previous,
-            Proposed = site.Proposed,
+            Proposed = ProposedForCaseManagement(site.Proposed, UpdateOverseasSiteRules.AnswersToGrant(ors, site.Answers)),
             InterimSiteChanges = site.InterimSiteChanges,
             AddedBesEvidence = site.BesEvidence is { BesEvidenceUploads.Count: > 0 }
                 ? BesEvidenceFiles(site.BesEvidence)
                 : null,
             ChargePence = site.ChargePence,
         };
+
+    /// <summary>
+    /// RA-935: an approved ORS's update's proposed details, with the accreditation answers it adds to the ORS because
+    /// it holds none (<see cref="UpdateOverseasSiteRules.AnswersToGrant"/>) under the keys Case Management holds them
+    /// by on a site: <c>code1</c> to <c>code3</c> in order, <c>operationCodes</c> as a list and
+    /// <c>conditionsOfExport</c> as a flag. The previous details and the ORS's own hold none of them, so management-fe
+    /// shows each as changed from blank, and ManagementBe reads a later query response's "from" from them. Sent as
+    /// they are when the update adds none.
+    /// </summary>
+    private static object? ProposedForCaseManagement(OverseasSiteDetails? proposed, ChangeRequestSiteAnswers added)
+    {
+        if (added is { BaselCodes: null, OperationCodes: null, ConditionsOfExport: null })
+            return proposed;
+        var details = JsonSerializer.SerializeToNode(proposed ?? new OverseasSiteDetails(), JsonOptions)!.AsObject();
+        var (code1, code2, code3) = BaselOecdCodes.ToSlots(added.BaselCodes);
+        foreach (var (key, code) in new[] { ("code1", code1), ("code2", code2), ("code3", code3) })
+        {
+            if (code is not null)
+                details[key] = code;
+        }
+        if (added.OperationCodes is { } operations)
+            details["operationCodes"] = new JsonArray([.. operations.Select(c => JsonValue.Create(c))]);
+        if (added.ConditionsOfExport is { } conditions)
+            details["conditionsOfExport"] = conditions;
+        return details;
+    }
 
     private static CaseManagementSite AddForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
     {
@@ -1669,7 +1695,8 @@ public class HttpCaseWorkingApiAdapter(
 
         // RA-682: an update's details as they were and as proposed, and its interim site changes.
         public OverseasSiteDetails? Previous { get; init; }
-        public OverseasSiteDetails? Proposed { get; init; }
+        // RA-935: an approved ORS's update's proposed details also carry the answers it adds (ProposedForCaseManagement).
+        public object? Proposed { get; init; }
         public List<InterimSiteChange>? InterimSiteChanges { get; init; }
 
         // RA-682 AC02: the BES evidence files an update adds to the ORS's own (BesEvidence). Absent when it adds none.

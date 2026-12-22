@@ -256,6 +256,55 @@ public sealed class QueriedUpdateAddedAnswersEndpointTests : IDisposable
         Item().Answers.BaselCodes.Should().Equal(BaselCodes);
     }
 
+    // AC9: Case Management gets the added answers in the response's site changes, as ManagementBe takes them: the Basel
+    // codes comma-joined in order, the recycling operations comma-joined and sorted, conditions of export "true"/"false".
+    [Fact]
+    public async Task AResponseThatAddsAnswers_SendsThemToCaseManagement_InItsSiteChanges()
+    {
+        await Queried();
+        await Patched("""{"baselCodes":["B3011","A1181"],"operationCodes":["R3","R13"],"conditionsOfExport":false}""");
+
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var sent = SentResponse();
+        sent.Site.Should()
+            .BeEquivalentTo(
+                new Dictionary<string, string?>
+                {
+                    ["baselCodes"] = "B3011,A1181",
+                    ["operationCodes"] = "R13,R3",
+                    ["conditionsOfExport"] = "false",
+                }
+            );
+    }
+
+    // Answers the update added before the query, unchanged in the response, are already with Case Management.
+    [Fact]
+    public async Task AnswersAddedBeforeTheQuery_AreNotSentAgain_WhenTheResponseLeavesThem()
+    {
+        await Queried(
+            answers: new ChangeRequestSiteAnswers
+            {
+                BaselCodes = ["B3011"],
+                OperationCodes = ["R3"],
+                ConditionsOfExport = true,
+            }
+        );
+        await Patched("""{"siteName":"Hamburg Corrected","baselCodes":["A1181"]}""");
+
+        (await _client.PostAsJsonAsync(ItemUrl("resubmit"), Declaration, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        SentResponse().Site.Should()
+            .BeEquivalentTo(new Dictionary<string, string?> { ["siteName"] = "Hamburg Corrected", ["baselCodes"] = "A1181" });
+    }
+
+    private ChangeRequestQueryResponse SentResponse() =>
+        (ChangeRequestQueryResponse)
+            _factory
+                .MockCaseWorkingAdapter.ReceivedCalls()
+                .Single(c => c.GetMethodInfo().Name == nameof(ICaseWorkingApiAdapter.ResumeChangeRequestItemFromQueryAsync))
+                .GetArguments()[2]!;
+
     [Fact]
     public async Task AResponse_CannotBeResubmitted_WhileARequiredAnswerTheOrsLacksIsMissing()
     {

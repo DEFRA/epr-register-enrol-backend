@@ -905,6 +905,13 @@ public static class QueriedItemEndpoints
                         ?? string.Empty
                     )
             );
+        // RA-935: with the accreditation answers an approved ORS's update added in the response, in ManagementBe's
+        // format. Each is required, so none can be undone to blank.
+        foreach (var (key, value) in QueriedItemRules.AddedAnswerValues(item.Answers))
+        {
+            if (changed.Contains(key))
+                siteChanges[key] = value;
+        }
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
         // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id.
