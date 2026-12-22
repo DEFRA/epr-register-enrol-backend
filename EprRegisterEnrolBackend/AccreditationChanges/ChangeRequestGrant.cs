@@ -379,7 +379,8 @@ internal static class ChangeRequestGrant
     }
 
     // RA-698: the ORS's interim sites as changed in answer to a query, each found by the number of the legacy interim
-    // site that now holds the change.
+    // site that now holds the change. RA-933: the legacy site keeps an interim site's old number until the cut, so the
+    // model's is found by its current number or the one the migration renumbered it from.
     private static void ApplyQueriedInterimSites(
         OverseasSiteEntity ors,
         ChangeRequestSiteAnswers answers,
@@ -388,9 +389,11 @@ internal static class ChangeRequestGrant
     {
         foreach (var change in answers.InterimSites)
         {
+            // An answer for an interim site the legacy site no longer holds changed nothing there either. One the model
+            // holds under no number is left to the unit of work's sync, which adds it from the legacy site, change
+            // included (ApplicationModelSync.ReconcileInterimSites).
             var legacy = site.InterimSites.Find(i => i.SiteId == change.SiteId);
-            var entry = legacy is null ? null : ors.InterimSites.Find(e => e.SiteNumber == legacy.SiteNumber);
-            if (entry is null)
+            if (legacy is null || LegacySiteMapper.FindInterim(ors, legacy.SiteNumber) is not { } entry)
                 continue;
             entry.SiteName = change.SiteName ?? entry.SiteName;
             if (change.OperationCodes is { } operationCodes)

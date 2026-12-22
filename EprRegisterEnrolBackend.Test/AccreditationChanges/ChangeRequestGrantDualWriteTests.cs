@@ -450,6 +450,67 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.Empty(await ReconciliationDifferencesAsync());
     }
 
+    // RA-933: the migration renumbers a legacy SN-000N interim site into the model's numbers, and legacy keeps the old
+    // number until the cut. A queried rename of that interim site, granted, reaches the model's renumbered entry too,
+    // through the whole push and the unit of work's sync after it.
+    [Fact]
+    public async Task Approved_QueriedChangeToAnInterimSiteTheMigrationRenumbered_ReachesTheModel()
+    {
+        var registered = Site(2, GrantedOrsId, selected: false);
+        registered.InterimSites = [Interim(7, "SN-0101", "Graz Transfer Hub")];
+        InterimSiteSync.SyncMirror(registered);
+        var accreditation = await AccreditationAsync(registered);
+        await SubmittedRequestAsync(
+            accreditation,
+            new ChangeRequestSiteAnswers
+            {
+                InterimSites = [new ChangeRequestInterimSiteAnswers { SiteId = 7, SiteName = "Graz Hub Renamed" }],
+            }
+        );
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var legacyInterim = Assert.Single((await LegacySiteAsync(accreditation, 2)).InterimSites);
+        Assert.Equal("SN-0101", legacyInterim.SiteNumber);
+        Assert.Equal("Graz Hub Renamed", legacyInterim.SiteName);
+        var ors = await OrsAsync(GrantedOrsId);
+        var modelInterim = Assert.Single(ors.InterimSites);
+        Assert.NotEqual("SN-0101", modelInterim.SiteNumber);
+        Assert.Equal(["SN-0101"], modelInterim.PreviousSiteNumbers);
+        Assert.Equal("Graz Hub Renamed", modelInterim.SiteName);
+        Assert.Equal(ChangeReason.ChangeRequestGranted, ors.LastChange.Reason);
+    }
+
+    // RA-933: an interim site legacy gained after the group was migrated is in the model under no number. The grant
+    // leaves it, and the unit of work's sync adds it to the model with the queried change, so the push still succeeds.
+    [Fact]
+    public async Task Approved_QueriedChangeToAnInterimSiteTheModelLacks_IsAddedByTheSync()
+    {
+        var accreditation = await AccreditationAsync();
+        await MigrateAsync(accreditation);
+        var legacy = await Applications.GetByIdAsync(OrganisationId, accreditation.Id.ToString()!);
+        var registered = legacy!.OverseasSites!.Sites.Single(s => s.SiteId == 2);
+        registered.InterimSites = [Interim(7, "005", "Graz Transfer Hub")];
+        InterimSiteSync.SyncMirror(registered);
+        Assert.NotNull(await Applications.UpdateAsync(legacy));
+        Assert.Empty((await OrsAsync(GrantedOrsId)).InterimSites);
+        await SubmittedRequestAsync(
+            accreditation,
+            new ChangeRequestSiteAnswers
+            {
+                InterimSites = [new ChangeRequestInterimSiteAnswers { SiteId = 7, SiteName = "Graz Hub Renamed" }],
+            }
+        );
+
+        var response = await PushAsync("approved", Watermark.AddMinutes(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var modelInterim = Assert.Single((await OrsAsync(GrantedOrsId)).InterimSites);
+        Assert.Equal("005", modelInterim.SiteNumber);
+        Assert.Equal("Graz Hub Renamed", modelInterim.SiteName);
+    }
+
     // RA-667: the Basel/OECD codes and rejected-loads arrangements an ORS lacked, supplied on the request, are written
     // to the legacy site (Code1-3, RepatriatedLoads) and the ORS alike.
     [Fact]
