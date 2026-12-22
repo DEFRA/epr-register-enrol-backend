@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.Utils;
 using Microsoft.Extensions.Options;
@@ -1221,6 +1222,103 @@ public class HttpCaseWorkingApiAdapter(
             logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
             return CaseManagementOrsIdResult.NotApplied("Case Management could not be reached.");
         }
+    }
+
+    /// <summary>RA-872: who Case Management's audit entry names for a renumbering: the migration, not a person.</summary>
+    public const string MigrationUserId = "domain-model-migration";
+
+    public const string MigrationUserName = "Domain model migration";
+
+    public async Task<CaseManagementInterimSiteRenumberingResult> RenumberInterimSitesAsync(
+        CaseManagementInterimSiteRenumbering renumbering,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError("CaseWorking API URL is not configured. Cannot renumber interim sites.");
+            return CaseManagementInterimSiteRenumberingResult.NotReached("The Case Management URL is not configured.");
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/interim-site-numbers";
+        var body = new
+        {
+            reason = renumbering.Reason,
+            source = renumbering.Source,
+            requestId = renumbering.RequestId,
+            workItems = renumbering.WorkItems.Select(w => new
+            {
+                workItemId = w.WorkItemId,
+                sites = w.Sites.Select(s => new
+                {
+                    siteId = s.SiteId,
+                    fromSiteNumber = s.FromSiteNumber,
+                    toSiteNumber = s.ToSiteNumber,
+                }),
+            }),
+        };
+        try
+        {
+            using var request = BuildRequest(HttpMethod.Put, endpoint, body, MigrationUserId, MigrationUserName);
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            // 200: every work item settled; 409: some did not. Either way ManagementBe says what became of each.
+            if (
+                response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict
+                && RenumberingOutcomes(responseBody) is { } outcomes
+            )
+            {
+                return new CaseManagementInterimSiteRenumberingResult(true, outcomes, null);
+            }
+
+            LogManagementBeError(LogLevel.Warning, (int)response.StatusCode, endpoint, responseBody);
+            return CaseManagementInterimSiteRenumberingResult.NotReached(
+                $"Case Management answered {(int)response.StatusCode}."
+            );
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
+            return CaseManagementInterimSiteRenumberingResult.NotReached("Case Management could not be reached.");
+        }
+    }
+
+    // Each work item's outcome from the answer's workItems list; null when the body holds no such list, or an entry
+    // without a work item id and outcome, as then nothing can be told about any of them.
+    private static List<CaseManagementInterimSiteOutcome>? RenumberingOutcomes(string responseBody)
+    {
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(responseBody);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        if (parsed?["workItems"] is not JsonArray items)
+        {
+            return null;
+        }
+
+        var outcomes = new List<CaseManagementInterimSiteOutcome>();
+        foreach (var item in items)
+        {
+            if (
+                item?["workItemId"] is not JsonValue idValue
+                || !idValue.TryGetValue<string>(out var id)
+                || !Guid.TryParse(id, out var workItemId)
+                || item["outcome"] is not JsonValue outcomeValue
+                || !outcomeValue.TryGetValue<string>(out var outcome)
+            )
+            {
+                return null;
+            }
+            outcomes.Add(new CaseManagementInterimSiteOutcome(workItemId, outcome));
+        }
+        return outcomes;
     }
 
     // The work items ManagementBe answered "updated" for, from a 200 or a 409's workItems list; none when the body has

@@ -1,6 +1,7 @@
 using System.Globalization;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.OrsIdAlignment;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 
@@ -75,6 +76,14 @@ public interface ICaseWorkingApiAdapter
         CaseManagementOrsIdCorrection correction,
         string userId,
         string? userName,
+        CancellationToken cancellationToken = default
+    );
+
+    // RA-872: asks ManagementBe to renumber the interim sites its work items hold after the domain model migration
+    // renumbered them, on behalf of the migration. Never throws: an unreachable, misconfigured or failing ManagementBe
+    // is NotReached, and the renumbering is sent again later.
+    Task<CaseManagementInterimSiteRenumberingResult> RenumberInterimSitesAsync(
+        CaseManagementInterimSiteRenumbering renumbering,
         CancellationToken cancellationToken = default
     );
 

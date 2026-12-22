@@ -159,6 +159,9 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<IModelInterimSiteNumbers, ModelInterimSiteNumbers>();
         services.AddSingleton<IRegistrationNumberRules, RegistrationNumberRules>();
         services.AddSingleton<IDualWriteUnitOfWork, DualWriteUnitOfWork>();
+        // RA-872: from here on the migrator can renumber interim sites, so Case Management is told about them.
+        services.AddSingleton<InterimSiteRenumberingSender>();
+        services.AddHostedService<InterimSiteRenumberingSenderService>();
     }
 
     // Phase 4: the background migration, and the readiness signal that shows a group it could not migrate.

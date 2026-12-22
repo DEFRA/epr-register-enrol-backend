@@ -59,6 +59,43 @@ public class InterimSiteRenumberingPersistence(
         return result.UpsertedId is not null;
     }
 
+    /// <summary>The oldest pending renumberings first, at most <paramref name="limit"/>, for the sender.</summary>
+    public Task<List<InterimSiteRenumbering>> ListPendingAsync(int limit, CancellationToken cancellationToken = default) =>
+        Collection
+            .Find(Builders<InterimSiteRenumbering>.Filter.Eq(r => r.Status, InterimSiteRenumberingStatus.Pending))
+            .SortBy(r => r.RecordedAt)
+            .Limit(limit)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// Records one send of a pending renumbering: its new status, why it did not settle (null when it did), one more
+    /// attempt, and when it was done. Only while it is still pending, so a second sender's result never replaces a
+    /// first's.
+    /// </summary>
+    public Task RecordSendAsync(
+        InterimSiteRenumbering renumbering,
+        InterimSiteRenumberingStatus status,
+        string? lastError,
+        DateTime now,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var filter = Builders<InterimSiteRenumbering>.Filter;
+        var update = Builders<InterimSiteRenumbering>
+            .Update.Set(r => r.Status, status)
+            .Set(r => r.LastError, lastError)
+            .Inc(r => r.Attempts, 1);
+        if (status == InterimSiteRenumberingStatus.Done)
+        {
+            update = update.Set(r => r.DoneAt, now);
+        }
+        return Collection.UpdateOneAsync(
+            filter.Eq(r => r.Id, renumbering.Id) & filter.Eq(r => r.Status, InterimSiteRenumberingStatus.Pending),
+            update,
+            cancellationToken: cancellationToken
+        );
+    }
+
     protected override List<CreateIndexModel<InterimSiteRenumbering>> DefineIndexes(
         IndexKeysDefinitionBuilder<InterimSiteRenumbering> builder
     ) =>
