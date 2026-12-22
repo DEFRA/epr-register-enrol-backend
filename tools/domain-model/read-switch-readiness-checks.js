@@ -133,6 +133,36 @@ printjson(
     .toArray(),
 );
 
+// F. RA-872: interim sites the migration renumbered that Case Management has still to be told about. With
+// ReadFromModel on, the operator and the accreditation summary show the model's number (for example 003), so Case
+// Management must show it too. Before the flag goes on: set DomainModel:InterimSiteRenumbering:ResendDoneBefore to the
+// current time, wait for the sender (it runs every minute), then expect pending 0, needsAttention 0, and an
+// oldestDoneAt later than that time. find and countDocuments only, so it is safe where aggregate is blocked.
+print(
+  "F. interim site renumberings not yet in Case Management (expected: pending 0, needsAttention 0, oldestDoneAt after ResendDoneBefore)",
+);
+{
+  const renumberings = db.getCollection("interimSiteRenumberings");
+  const realRenumbering = { reExRegistrationId: { $ne: TAG } };
+  const oldestDone = renumberings
+    .find({ ...realRenumbering, status: "Done" }, { _id: 0, doneAt: 1 })
+    .sort({ doneAt: 1 })
+    .limit(1)
+    .toArray();
+  printjson({
+    pending: renumberings.countDocuments({ ...realRenumbering, status: "Pending" }),
+    needsAttention: renumberings.countDocuments({ ...realRenumbering, status: "NeedsAttention" }),
+    needingAttention: renumberings
+      .find(
+        { ...realRenumbering, status: "NeedsAttention" },
+        { _id: 1, reExRegistrationId: 1, orsId: 1, oldSiteNumber: 1, newSiteNumber: 1, lastError: 1 },
+      )
+      .limit(20)
+      .toArray(),
+    oldestDoneAt: oldestDone.length > 0 ? oldestDone[0].doneAt : null,
+  });
+}
+
 // D. Totals, for context.
 print("D. totals");
 printjson({

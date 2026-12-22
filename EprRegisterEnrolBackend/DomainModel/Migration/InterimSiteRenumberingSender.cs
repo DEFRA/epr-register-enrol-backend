@@ -3,6 +3,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.Utils.Mongo;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.DomainModel.Migration;
@@ -93,6 +94,43 @@ public sealed class InterimSiteRenumberingSender(
         );
         return new InterimSiteRenumberingSendResult(done, attention, stillPending);
     }
+
+    /// <summary>
+    /// The final resend before phase 5 (<see cref="InterimSiteRenumberingOptions.ResendDoneBefore"/>): puts every
+    /// renumbering done before <paramref name="cutoff"/> back to pending, for the next pass to send. One that needs
+    /// attention is left for a person. A cutoff still in the future is ignored, as what it finished meanwhile would
+    /// otherwise be sent again on every pass until it passed. Returns how many were put back.
+    /// </summary>
+    public async Task<long> ResendDoneBeforeAsync(DateTimeOffset? cutoff, CancellationToken cancellationToken)
+    {
+        if (cutoff is not { } at)
+        {
+            return 0;
+        }
+        if (at > clock.GetUtcNow())
+        {
+            logger.LogWarning(
+                "InterimSiteRenumbering ResendDoneBefore {Cutoff} is in the future; nothing is resent until it has passed",
+                at
+            );
+            return 0;
+        }
+
+        var requeued = await stores.Renumberings.RequeueDoneBeforeAsync(at.UtcDateTime, cancellationToken);
+        if (requeued > 0)
+        {
+            logger.LogInformation(
+                "Resending {Count} interim site renumbering(s) done before {Cutoff} to Case Management",
+                requeued,
+                at
+            );
+        }
+        return requeued;
+    }
+
+    /// <summary>How many renumberings Case Management has still to be told about, for readiness.</summary>
+    public Task<(long Pending, long NeedsAttention)> CountUnsettledAsync(CancellationToken cancellationToken) =>
+        stores.Renumberings.CountUnsettledAsync(cancellationToken);
 
     private async Task<(InterimSiteRenumberingStatus Status, string? LastError)> SendAsync(
         InterimSiteRenumbering renumbering,
@@ -197,6 +235,8 @@ public sealed class InterimSiteRenumberingSender(
 public sealed class InterimSiteRenumberingSenderService(
     IServiceProvider services,
     TimeProvider clock,
+    IOptions<InterimSiteRenumberingOptions> options,
+    InterimSiteRenumberingHealth health,
     ILogger<InterimSiteRenumberingSenderService> logger
 ) : BackgroundService
 {
@@ -210,7 +250,11 @@ public sealed class InterimSiteRenumberingSenderService(
         {
             try
             {
-                await services.GetRequiredService<InterimSiteRenumberingSender>().SendPendingAsync(stoppingToken);
+                var sender = services.GetRequiredService<InterimSiteRenumberingSender>();
+                await sender.ResendDoneBeforeAsync(options.Value.ResendDoneBefore, stoppingToken);
+                await sender.SendPendingAsync(stoppingToken);
+                var (pending, needsAttention) = await sender.CountUnsettledAsync(stoppingToken);
+                health.Record(pending, needsAttention);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

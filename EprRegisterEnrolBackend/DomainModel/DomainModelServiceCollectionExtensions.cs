@@ -74,6 +74,10 @@ public static class DomainModelServiceCollectionExtensions
         );
 
         services.Configure<DomainModelConfig>(section);
+        // RA-872: the final resend before phase 5 (DomainModel:InterimSiteRenumbering:ResendDoneBefore).
+        services.Configure<InterimSiteRenumberingOptions>(
+            configuration.GetSection(InterimSiteRenumberingOptions.SectionName)
+        );
         services.AddHostedService<DomainModelDiagnosticsService>();
         // Reads nothing unless DualWrite is on, so it is always there for the routes that consult it.
         services.TryAddSingleton<ModelAccreditations>();
@@ -161,7 +165,12 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<IDualWriteUnitOfWork, DualWriteUnitOfWork>();
         // RA-872: from here on the migrator can renumber interim sites, so Case Management is told about them.
         services.AddSingleton<InterimSiteRenumberingSender>();
+        services.AddSingleton<InterimSiteRenumberingHealth>();
         services.AddHostedService<InterimSiteRenumberingSenderService>();
+        // Degraded, never Unhealthy, while Case Management has still to be told; must be Healthy before phase 5.
+        services
+            .AddHealthChecks()
+            .AddCheck<InterimSiteRenumberingHealthCheck>("interim-site-renumbering", tags: ["ready"]);
     }
 
     // Phase 4: the background migration, and the readiness signal that shows a group it could not migrate.

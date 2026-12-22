@@ -96,6 +96,35 @@ public class InterimSiteRenumberingPersistence(
         );
     }
 
+    /// <summary>RA-872's final resend: every renumbering done before <paramref name="cutoff"/> back to pending.</summary>
+    public async Task<long> RequeueDoneBeforeAsync(DateTime cutoff, CancellationToken cancellationToken = default)
+    {
+        var filter = Builders<InterimSiteRenumbering>.Filter;
+        var result = await Collection.UpdateManyAsync(
+            filter.Eq(r => r.Status, InterimSiteRenumberingStatus.Done) & filter.Lt(r => r.DoneAt, cutoff),
+            Builders<InterimSiteRenumbering>.Update.Set(r => r.Status, InterimSiteRenumberingStatus.Pending),
+            cancellationToken: cancellationToken
+        );
+        return result.ModifiedCount;
+    }
+
+    /// <summary>How many are still pending, and how many need attention.</summary>
+    public async Task<(long Pending, long NeedsAttention)> CountUnsettledAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        var filter = Builders<InterimSiteRenumbering>.Filter;
+        var pending = await Collection.CountDocumentsAsync(
+            filter.Eq(r => r.Status, InterimSiteRenumberingStatus.Pending),
+            cancellationToken: cancellationToken
+        );
+        var needsAttention = await Collection.CountDocumentsAsync(
+            filter.Eq(r => r.Status, InterimSiteRenumberingStatus.NeedsAttention),
+            cancellationToken: cancellationToken
+        );
+        return (pending, needsAttention);
+    }
+
     protected override List<CreateIndexModel<InterimSiteRenumbering>> DefineIndexes(
         IndexKeysDefinitionBuilder<InterimSiteRenumbering> builder
     ) =>

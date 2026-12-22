@@ -7,6 +7,7 @@ using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using NSubstitute;
@@ -255,6 +256,79 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
     }
 
+    // --- the final resend before phase 5 ----------------------------------------------------------------------------
+
+    private async Task<InterimSiteRenumbering> DoneAsync(AccreditationApplicationModel holder, DateTime doneAt)
+    {
+        var renumbering = await PendingAsync(holder, InterimSiteRenumberingStatus.Done);
+        await Collection()
+            .UpdateOneAsync(
+                r => r.Id == renumbering.Id,
+                Builders<InterimSiteRenumbering>.Update.Set(r => r.DoneAt, doneAt).Set(r => r.Attempts, 1),
+                cancellationToken: Ct
+            );
+        return renumbering;
+    }
+
+    [Fact]
+    public async Task Resend_ARenumberingDoneBeforeTheCutoff_IsSentAgainAndDoneLater()
+    {
+        var renumbering = await DoneAsync(await ApplicationAsync(WorkItem), Now.AddHours(-2));
+        CaseManagementAnswers(new(true, [new CaseManagementInterimSiteOutcome(WorkItem, "unchanged")], null));
+
+        var requeued = await Sender().ResendDoneBeforeAsync(new DateTimeOffset(Now.AddHours(-1)), Ct);
+        await Sender().SendPendingAsync(Ct);
+
+        Assert.Equal(1, requeued);
+        await _caseWorking.ReceivedWithAnyArgs(1).RenumberInterimSitesAsync(default!, default);
+        var stored = await StoredAsync(renumbering.Id);
+        Assert.Equal(InterimSiteRenumberingStatus.Done, stored.Status);
+        Assert.Equal(Now, stored.DoneAt);
+        Assert.Equal(2, stored.Attempts);
+    }
+
+    [Fact]
+    public async Task Resend_ARenumberingDoneAfterTheCutoff_IsLeftDone()
+    {
+        var renumbering = await DoneAsync(await ApplicationAsync(WorkItem), Now.AddMinutes(-30));
+
+        var requeued = await Sender().ResendDoneBeforeAsync(new DateTimeOffset(Now.AddHours(-1)), Ct);
+
+        Assert.Equal(0, requeued);
+        Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Resend_ACutoffInTheFuture_IsIgnored()
+    {
+        // Otherwise what it finished would be sent again on every pass until the cutoff passed.
+        var renumbering = await DoneAsync(await ApplicationAsync(WorkItem), Now.AddHours(-2));
+
+        var requeued = await Sender().ResendDoneBeforeAsync(new DateTimeOffset(Now.AddHours(1)), Ct);
+
+        Assert.Equal(0, requeued);
+        Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Resend_ARenumberingThatNeedsAttention_IsLeftForAPerson()
+    {
+        var renumbering = await PendingAsync(await ApplicationAsync(WorkItem), InterimSiteRenumberingStatus.NeedsAttention);
+
+        var requeued = await Sender().ResendDoneBeforeAsync(new DateTimeOffset(Now.AddHours(-1)), Ct);
+
+        Assert.Equal(0, requeued);
+        Assert.Equal(InterimSiteRenumberingStatus.NeedsAttention, (await StoredAsync(renumbering.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Resend_NoCutoff_RequeuesNothing()
+    {
+        await DoneAsync(await ApplicationAsync(WorkItem), Now.AddHours(-2));
+
+        Assert.Equal(0, await Sender().ResendDoneBeforeAsync(null, Ct));
+    }
+
     [Fact]
     public async Task Service_APassThatFails_IsFollowedByAnotherThatSends()
     {
@@ -276,6 +350,8 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         using var service = new InterimSiteRenumberingSenderService(
             provider,
             TimeProvider.System,
+            Options.Create(new InterimSiteRenumberingOptions()),
+            new InterimSiteRenumberingHealth(),
             NullLogger<InterimSiteRenumberingSenderService>.Instance
         )
         {
@@ -287,6 +363,44 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         await service.StopAsync(Ct);
 
         Assert.True(calls >= 2);
+    }
+
+    [Fact]
+    public async Task Service_ResendsWhatWasDoneBeforeTheConfiguredCutoff_AndRecordsHealth()
+    {
+        var renumbering = await DoneAsync(await ApplicationAsync(WorkItem), Now.AddHours(-2));
+        var sent = new TaskCompletionSource();
+        _caseWorking
+            .RenumberInterimSitesAsync(Arg.Any<CaseManagementInterimSiteRenumbering>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                sent.TrySetResult();
+                return CaseManagementInterimSiteRenumberingResult.NotReached("Case Management answered 503.");
+            });
+        var health = new InterimSiteRenumberingHealth();
+        await using var provider = new ServiceCollection().AddSingleton(Sender()).BuildServiceProvider();
+        using var service = new InterimSiteRenumberingSenderService(
+            provider,
+            new TestClock(Now),
+            Options.Create(new InterimSiteRenumberingOptions { ResendDoneBefore = new DateTimeOffset(Now.AddHours(-1)) }),
+            health,
+            NullLogger<InterimSiteRenumberingSenderService>.Instance
+        )
+        {
+            Interval = TimeSpan.FromHours(1),
+        };
+
+        await service.StartAsync(Ct);
+        await sent.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // The pass records its result after the send; wait for health to show it.
+        for (var i = 0; i < 300 && health.Result.Status == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy; i++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+        }
+        await service.StopAsync(Ct);
+
+        Assert.Equal(InterimSiteRenumberingStatus.Pending, (await StoredAsync(renumbering.Id)).Status);
+        Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, health.Result.Status);
     }
 
     [Fact]
