@@ -163,7 +163,9 @@ public sealed class PaymentEndpointsTests : IDisposable
         int itemCount = 1,
         string? govUkPayId = "govpay-seeded",
         DateTime? createdAt = null,
-        string? govUkPayService = "EA"
+        string? govUkPayService = "EA",
+        string? returnToken = null,
+        DateTime? cancelRequestedAt = null
     )
     {
         var payment = new PaymentRecord
@@ -195,8 +197,11 @@ public sealed class PaymentEndpointsTests : IDisposable
                     {
                         Service = govUkPayService,
                         Account = "test",
-                        ReturnTokenHash = $"sha256:{Guid.NewGuid()}",
+                        ReturnTokenHash = returnToken is null
+                            ? $"sha256:{Guid.NewGuid()}"
+                            : PaymentEndpoints.Hash(returnToken),
                         PaymentId = govUkPayId,
+                        CancelRequestedAt = cancelRequestedAt,
                     }
                     : null,
             CreatedAt = createdAt ?? DateTime.UtcNow.AddMinutes(-5),
@@ -1244,6 +1249,59 @@ public sealed class PaymentEndpointsTests : IDisposable
         stored.Status.ToString().Should().Be(expected);
         stored.GovUkPay!.LastResponse!.Contains("email").Should().BeFalse();
         stored.History.Should().Contain(h => h.Source == PaymentHistorySources.Return);
+    }
+
+    // RA-920: GOV.UK Pay's "cancelled" is CancelledByService however it was cancelled. Only the service's own
+    // cancel, made to start a new payment, sets CancelRequestedAt, so the frontend can say "you started a new
+    // payment" for that one and show the ordinary cancelled page for any other.
+    [Fact]
+    public async Task Return_says_an_attempt_cancelled_to_start_a_new_one_was_cancelled_for_a_new_payment()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false, returnToken: "earlier");
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+        (await Create(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var view = await Return("earlier");
+
+        view.GetProperty("status").GetString().Should().Be("CancelledByService");
+        view.GetProperty("cancelledForNewPayment").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Return_does_not_say_an_attempt_cancelled_in_GOV_UK_Pay_was_cancelled_for_a_new_payment()
+    {
+        Client();
+        var request = Seed(Charged);
+        await Create(request);
+        _govPay.States["govpay1"] = ("cancelled", "P0040", null);
+
+        var view = await Return(ReturnToken());
+
+        view.GetProperty("status").GetString().Should().Be("CancelledByService");
+        view.GetProperty("cancelledForNewPayment").GetBoolean().Should().BeFalse();
+    }
+
+    // The cancel lost a race: GOV.UK Pay took the payment before it could be cancelled.
+    [Fact]
+    public async Task Return_does_not_say_a_paid_attempt_the_service_tried_to_cancel_was_cancelled_for_a_new_payment()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.Succeeded,
+            finished: true,
+            returnToken: "raced",
+            cancelRequestedAt: DateTime.UtcNow.AddMinutes(-1)
+        );
+
+        var view = await Return("raced");
+
+        view.GetProperty("paid").GetBoolean().Should().BeTrue();
+        view.GetProperty("cancelledForNewPayment").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

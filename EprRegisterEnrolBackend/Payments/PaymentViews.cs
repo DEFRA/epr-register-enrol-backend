@@ -19,7 +19,10 @@ public sealed record PaymentView(
     DateTime CreatedAt,
     IReadOnlyList<PaymentApplicationView> Applications,
     string? RequestId,
-    bool MoneyTaken
+    bool MoneyTaken,
+    // RA-920: GOV.UK Pay's "cancelled" is CancelledByService however it was cancelled; only the service's own cancel,
+    // made to start a new payment, sets CancelRequestedAt. True only for that one.
+    bool CancelledForNewPayment
 )
 {
     public static PaymentView From(PaymentRecord p) =>
@@ -41,7 +44,8 @@ public sealed record PaymentView(
                 )
                 .ToList(),
             p.Applications.FirstOrDefault()?.Legacy.RequestId,
-            PaymentRecords.MoneyTaken(p)
+            PaymentRecords.MoneyTaken(p),
+            p.Status == PaymentStatus.CancelledByService && p.GovUkPay?.CancelRequestedAt is not null
         );
 }
 
