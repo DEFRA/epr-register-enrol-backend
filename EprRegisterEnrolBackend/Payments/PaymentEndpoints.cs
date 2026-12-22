@@ -212,12 +212,14 @@ public static class PaymentEndpoints
 
     // RA-920: the operator chose bank transfer (each way into the bank details page asks this first), so any
     // unfinished card attempt for the request is cancelled with GOV.UK Pay, reason BankTransfer: it can't then also
-    // be paid in an old GOV.UK Pay tab. 204 once none is left open; asking again is harmless. Refused as creating a
-    // payment is: paid (now, or found paid when GOV.UK Pay won't cancel it) is 409 already-paid (or
-    // paying-by-bank-transfer once the regulator is recording one); still being paid is 409 payment-in-progress;
-    // GOV.UK Pay can't say how one stands is 503 payment-status-unknown. An agency that takes no card payments (or a
-    // request with no charge) has nothing to cancel: 204, GOV.UK Pay isn't asked and nothing is logged. The card
-    // limit doesn't apply: bank transfer is the way round it.
+    // be paid in an old GOV.UK Pay tab. 204 once none is left open; asking again is harmless. Refused only when the
+    // request is all paid (now, or found paid when GOV.UK Pay won't cancel it): 409 already-paid. Part paid by bank
+    // transfer is not refused (unlike creating a payment): the rest goes by bank transfer too, so its card attempt is
+    // cancelled. Still being paid is 409 payment-in-progress; GOV.UK Pay can't say how one stands is 503
+    // payment-status-unknown. An agency with no GOV.UK Pay key (or a request with no charge) has nothing to cancel:
+    // 204, GOV.UK Pay isn't asked and nothing is logged. Card payments turned off for an agency whose key is set
+    // still cancels: one may have been started before they were turned off. The card limit doesn't apply: bank
+    // transfer is the way round it.
     private static async Task<IResult> CancelOpenPayment(
         string organisationId,
         string applicationId,
@@ -238,14 +240,16 @@ public static class PaymentEndpoints
 
         var charged = PaymentRules.ChargedItems(request!);
         var regulator = PaymentRules.RegulatorFor(accreditation!.Nation);
-        if (charged.Count == 0 || !payments.Config.Value.TakesCardsFor(regulator))
+        if (charged.Count == 0 || regulator is null || payments.Config.Value.ApiKeyFor(regulator.Code) is null)
             return Results.NoContent();
 
         var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
         await payments.Lifecycle.ExpireOrphansAsync(previous);
-        return await RecheckRefusalAsync(charged, previous, payments, ct)
+        if (await payments.Lifecycle.RefreshOpenAsync(previous, PaymentHistorySources.Recheck, ct))
+            return StatusUnknown;
+        return AllPaidRefusal(charged, previous)
             ?? await CancelOpenAttemptsAsync(previous, CancelReason.BankTransfer, payments, ct)
-            ?? PaidRefusal(charged, previous)
+            ?? AllPaidRefusal(charged, previous)
             ?? Results.NoContent();
     }
 
@@ -315,7 +319,7 @@ public static class PaymentEndpoints
     // new one, whatever its age, or a bank transfer (reason says which): it is cancelled with GOV.UK Pay, so no money
     // can be taken for it, and saved finished before any new attempt is inserted (the one-open-attempt index stays
     // the backstop). Creating a payment asks just before the new attempt is started, so nothing is cancelled for a
-    // request that is refused anyway. Callers recheck previous first (RecheckRefusalAsync). Each element of previous is
+    // request that is refused anyway. Callers recheck previous first (RefreshOpenAsync). Each element of previous is
     // replaced with the record as now saved, so one GOV.UK Pay says has since been paid is refused as paid. One whose
     // card is being authorised can't be cancelled and is still in progress; one GOV.UK Pay can't be asked about is
     // unknown, so no new payment is started (RA-777 AC08).
@@ -375,6 +379,12 @@ public static class PaymentEndpoints
             ? Problem(PayingByBankTransfer, StatusCodes.Status409Conflict, PayingByBankTransferTitle)
             : null;
     }
+
+    // RA-920: going to bank transfer is refused only for a request with every item paid (by card, or duly made).
+    private static IResult? AllPaidRefusal(List<ChangeRequestItem> charged, List<PaymentRecord> previous) =>
+        charged.TrueForAll(i => PaymentRules.IsItemPaid(i, previous))
+            ? Problem(AlreadyPaid, StatusCodes.Status409Conflict, AlreadyPaidTitle)
+            : null;
 
     private static async Task<IResult> GetPayment(
         string organisationId,

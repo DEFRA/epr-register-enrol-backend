@@ -1125,13 +1125,13 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.Cancelled.Should().BeEmpty();
     }
 
-    // RA-860, RA-891: an agency that takes no card payments has nothing to cancel; GOV.UK Pay isn't asked.
+    // RA-860: an agency with no GOV.UK Pay key has nothing that can be cancelled; GOV.UK Pay isn't asked.
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task Cancel_open_does_nothing_for_an_agency_that_takes_no_card_payments(bool keySet, bool enabled)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancel_open_does_nothing_for_an_agency_with_no_GOV_UK_Pay_key(bool enabled)
     {
-        Client(Nation.Wales, nrwKeySet: keySet, nrwEnabled: enabled);
+        Client(Nation.Wales, nrwKeySet: false, nrwEnabled: enabled);
         var request = Seed(Charged);
         SeedPayment(
             request,
@@ -1148,6 +1148,62 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.CheckedIn.Should().BeEmpty();
         _govPay.Cancelled.Should().BeEmpty();
         _payments.All.Single().Finished.Should().BeFalse();
+    }
+
+    // RA-891: card payments switched off for an agency whose key is still set stops new card payments, not the
+    // cancel of one started before they were switched off.
+    [Fact]
+    public async Task Cancel_open_cancels_an_unfinished_attempt_when_card_payments_are_off_but_the_key_is_set()
+    {
+        Client(Nation.Wales, nrwKeySet: true, nrwEnabled: false);
+        var request = Seed(Charged);
+        SeedPayment(
+            request,
+            PaymentMethod.GovUkPay,
+            PaymentStatus.InProgress,
+            finished: false,
+            govUkPayService: "NRW"
+        );
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        var response = await CancelOpen(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        _govPay.Cancelled.Should().Equal("govpay-seeded");
+        var cancelled = _payments.All.Single();
+        cancelled.Status.Should().Be(PaymentStatus.CancelledByService);
+        cancelled.GovUkPay!.CancelReason.Should().Be(CancelReason.BankTransfer);
+    }
+
+    // Part paid by bank transfer (an item duly made): the rest goes by bank transfer too, so an open card attempt is
+    // cancelled rather than refused as creating a payment is.
+    [Fact]
+    public async Task Cancel_open_cancels_an_unfinished_attempt_for_a_request_partly_paid_by_bank_transfer()
+    {
+        Client();
+        var request = Seed((32800, ChangeItemStatus.DulyMade), Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false, itemCount: 2);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+
+        var response = await CancelOpen(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        _govPay.Cancelled.Should().Equal("govpay-seeded");
+        var cancelled = _payments.All.Single();
+        cancelled.Status.Should().Be(PaymentStatus.CancelledByService);
+        cancelled.GovUkPay!.CancelReason.Should().Be(CancelReason.BankTransfer);
+    }
+
+    [Fact]
+    public async Task Cancel_open_answers_no_content_for_a_request_partly_paid_by_bank_transfer_with_no_attempts()
+    {
+        Client();
+        var request = Seed((32800, ChangeItemStatus.DulyMade), Charged);
+
+        var response = await CancelOpen(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        _govPay.Cancelled.Should().BeEmpty();
     }
 
     // Bank transfer is the way round the card limit, so the limit doesn't stop the cancel.
