@@ -198,6 +198,10 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     builder.Services.AddSingleton<IRegulatoryNumberGenerator, RegulatoryNumberGenerator>();
     builder.Services.AddSingleton<IAccreditationSequenceRandom, AccreditationSequenceRandom>();
     builder.Services.AddScoped<AccreditationNumberIssuer>();
+    // RA-928: whether a year can be started, for the seed and the re-accreditation offer, and
+    // the offer itself.
+    builder.Services.AddScoped<ReaccreditationRule>();
+    builder.Services.AddScoped<ReaccreditationOffers>();
     builder.Services.AddSingleton<
         IRegulatoryNumberBackfillStatus,
         RegulatoryNumberBackfillStatus
@@ -404,7 +408,7 @@ static void ConfigureDevelopmentServices(WebApplicationBuilder builder)
         builder.Services.AddHostedService<DevRegistrationSeedService>();
     }
 
-    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682, 50026 to 50029 for RA-765 and 50050 for RA-812). Also seedable on their own,
+    // RA-425: the dedicated exporters (orgs 50018, 50019 for RA-492, 50020 to 50022 for RA-697, 50025 for RA-682, 50026 to 50029 for RA-765, 50050 for RA-812 and 50051 for RA-932). Also seedable on their own,
     // for the fe-tests stack, whose other specs must not see the Delta Green data above. The same check
     // decides whether the stub ReEx registry has the orgs (see ReExApiAdapterRegistration).
     if (DevExporterAccreditationSeedService.IsEnabled(builder.Configuration, builder.Environment))

@@ -44,6 +44,9 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // DevChangeRequestSeedService: ORS 001's was granted, so it is seeded as that grant leaves it, and ORS 002's was
 // refused, so it stays accredited.
 //
+// RA-932: org 50051 (DevExporterOrg.ResumePayScotland), a Scotland (SEPA) exporter with one accredited ORS and three
+// registered ones, for fe-tests' resume-to-pay spec. Not a payment scenario, so payment-test-data.sh never resets it.
+//
 // RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
@@ -84,6 +87,7 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.InYearChange] = InYearChangeOverseasSites,
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
             [DevExporterOrg.WithdrawnOrs] = WithdrawnOrsOverseasSites,
+            [DevExporterOrg.ResumePayScotland] = ResumePayScotlandOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
@@ -197,15 +201,13 @@ public class DevExporterAccreditationSeedService(
         );
         if (registration is null)
             return;
+        // RA-934: read once rather than per ORS, as the over card limit orgs have 150 or more each.
+        var existing = (await overseasSites.FindOrsIdsByRegistrationAsync(registration.EntityId, cancellationToken))
+            .ToHashSet();
         var seeded = 0;
         foreach (var site in RegisteredOverseasSites(org, registration.EntityId, year))
         {
-            var existing = await overseasSites.Versions.FindCurrentAsync(
-                Builders<OverseasSiteEntity>.Filter.Eq(x => x.RegistrationId, registration.EntityId)
-                    & Builders<OverseasSiteEntity>.Filter.Eq(x => x.OrsId, site.OrsId),
-                cancellationToken: cancellationToken
-            );
-            if (existing is not null)
+            if (existing.Contains(site.OrsId))
                 continue;
             await overseasSites.Versions.InsertAsync(
                 site,
@@ -825,23 +827,63 @@ public class DevExporterAccreditationSeedService(
         return sites;
     }
 
-    // RA-600 (org 50043): one accredited ORS and sixteen registered ones, all complete, EU and OECD, so adding
-    // all sixteen (16 x £328 = £5,248) is over GOV.UK Pay's £5,000 card limit. Site ids 9043xx.
+    // RA-600 (org 50043): one accredited ORS and registered ones, all complete, EU and OECD, so adding them all is
+    // over GOV.UK Pay's card limit. Site ids 9043xx. RA-934: the limit is now £50,000, so
+    // DevExporterOrg.OverCardLimitExtraSites more registered ones (ORS 018 on, site ids 911001 on) make
+    // DevExporterOrg.OverCardLimitSites; the first 17 are left as they were.
     internal static List<OverseasSiteModel> OverCardLimitOverseasSites(int year) =>
-        ManyRegisteredSites(year, 904300, 17, "Over Limit Site", "Dock Estate");
+    [
+        .. ManyRegisteredSites(
+            year,
+            904300,
+            1 + DevExporterOrg.OverCardLimitOriginalRegisteredSites,
+            "Over Limit Site",
+            "Dock Estate"
+        ),
+        .. ManyRegisteredSites(
+            year,
+            911000,
+            DevExporterOrg.OverCardLimitExtraSites,
+            "Over Limit Site",
+            "Dock Estate",
+            accredited: 0,
+            firstOrs: 18
+        ),
+    ];
 
     // RA-600 (org 50044): one accredited ORS and twenty registered ones, all complete, EU and OECD. Site ids 9044xx.
+    // RA-934: and DevExporterOrg.OverCardLimitSites more registered ones (ORS 022 on, site ids 910001 on), so
+    // adding them all is over GOV.UK Pay's £50,000 card limit; the first 21 are left as they were.
     internal static List<OverseasSiteModel> PaymentJourneysOverseasSites(int year) =>
-        ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate");
+    [
+        .. ManyRegisteredSites(year, 904400, 21, "Journey Site", "Wharf Estate"),
+        .. ManyRegisteredSites(
+            year,
+            910000,
+            DevExporterOrg.OverCardLimitSites,
+            "Journey Site",
+            "Wharf Estate",
+            accredited: 0,
+            firstOrs: 22
+        ),
+    ];
+
+    // RA-932 (org 50051, Scotland): one accredited ORS and three registered ones, all complete, EU and OECD, so each
+    // can be added (a charge) with nothing to answer and no BES evidence. Site ids 9051xx.
+    internal static List<OverseasSiteModel> ResumePayScotlandOverseasSites(int year) =>
+        ManyRegisteredSites(year, 905100, 4, "Resume Site", "Firth Estate");
 
     // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
+    // Site ids follow <paramref name="firstSiteId"/> and ORS ids count up from <paramref name="firstOrs"/>, so a second
+    // block for the same org carries on from the first's ORS ids.
     private static List<OverseasSiteModel> ManyRegisteredSites(
         int year,
         int firstSiteId,
         int count,
         string namePrefix,
         string estate,
-        int accredited = 1
+        int accredited = 1,
+        int firstOrs = 1
     )
     {
         var accreditedFrom = $"{year}-01-01T00:00:00Z";
@@ -850,13 +892,14 @@ public class DevExporterAccreditationSeedService(
             .Range(1, count)
             .Select(i =>
             {
-                var country = countries[(i - 1) % countries.Length];
+                var ors = firstOrs + i - 1;
+                var country = countries[(ors - 1) % countries.Length];
                 var siteId = firstSiteId + i;
                 return InYearChangeOrs(
                     Ors(
                         siteId,
-                        i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
-                        $"{namePrefix} {i:D2} ({country})",
+                        ors.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+                        $"{namePrefix} {ors:D2} ({country})",
                         $"{siteId} {estate}",
                         country,
                         i <= accredited ? accreditedFrom : null,

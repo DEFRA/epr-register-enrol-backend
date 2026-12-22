@@ -153,6 +153,136 @@ public class SeedRealReExWiringTests : IClassFixture<SeedRealReExWiringTestFacto
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // RA-928: a re-accreditation seeds from ReEx's one accreditation for the registration
+    // whichever earlier year it is from (2026 here), and records that year, through the real
+    // adapter.
+    [Fact]
+    public async Task Seed_ReaccreditationWithAnOlderReExAccreditation_SeedsFromItsYear()
+    {
+        Reset();
+        _factory.FakeReExHandler.OrganisationJson = OrganisationJson;
+        _factory.FakePersistence.Seed(
+            new AccreditationApplicationModel
+            {
+                Id = MongoDB.Bson.ObjectId.GenerateNewId(),
+                OrganisationId = "6a2fcd74e16883c137d01188",
+                RegistrationId = "reg-reprocessor-1",
+                MaterialType = MaterialType.Aluminium,
+                Year = 2028,
+                ApplicationStatus = ApplicationStatus.Approved,
+                AccreditationReference = "A28ER5000000912AL",
+            }
+        );
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/accreditation-applications/6a2fcd74e16883c137d01188/reg-reprocessor-1/Aluminium/seed",
+            new SeedRequest { Year = 2029 },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response
+            .StatusCode.Should()
+            .Be(
+                HttpStatusCode.Created,
+                because: await response.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken
+                )
+            );
+        var body = await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+            JsonOptions,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        body!.SourceYear.Should().Be(2026);
+        body.SourceReExAccreditationId.Should().Be("acc-reprocessor-1");
+        body
+            .LastYearsAccreditationNumber.Should()
+            .BeEquivalentTo(
+                new AccreditationNumberForYearModel
+                {
+                    Year = 2026,
+                    AccreditationNumber = "A26ER5000000912AL",
+                }
+            );
+    }
+
+    // RA-928: ReEx answering 404 for an exporter's overseas sites means it holds none, so the
+    // application starts with none, for a first application (2027, from 2026) and a
+    // re-accreditation (2029, after a numbered 2028 approval held here) alike.
+    [Theory]
+    [InlineData(2027, false)]
+    [InlineData(2029, true)]
+    public async Task Seed_ExporterOverseasSitesNotFound_StartsWithNoOverseasSites(
+        int year,
+        bool approvedHereBefore
+    )
+    {
+        Reset();
+        _factory.FakeReExHandler.OrganisationJson = OrganisationJson;
+        _factory.FakeReExHandler.AccreditationSitesStatusCode = HttpStatusCode.NotFound;
+        if (approvedHereBefore)
+            SeedNumberedExporterApproval(year - 1);
+
+        var response = await PostExporterSeedAsync(year);
+
+        response
+            .StatusCode.Should()
+            .Be(
+                HttpStatusCode.Created,
+                because: await response.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken
+                )
+            );
+        var body = await response.Content.ReadFromJsonAsync<AccreditationApplicationModel>(
+            JsonOptions,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        body!.IsExporter.Should().BeTrue();
+        body.SourceReExAccreditationId.Should().Be("acc-exporter-1");
+        body.OverseasSites.Should().NotBeNull();
+        body.OverseasSites!.Sites.Should().BeEmpty();
+    }
+
+    // Any other overseas-sites failure still fails the start, as before RA-928.
+    [Theory]
+    [InlineData(2027, false)]
+    [InlineData(2029, true)]
+    public async Task Seed_ExporterOverseasSitesServerError_ReturnsBadGateway(
+        int year,
+        bool approvedHereBefore
+    )
+    {
+        Reset();
+        _factory.FakeReExHandler.OrganisationJson = OrganisationJson;
+        _factory.FakeReExHandler.AccreditationSitesStatusCode = HttpStatusCode.InternalServerError;
+        if (approvedHereBefore)
+            SeedNumberedExporterApproval(year - 1);
+
+        var response = await PostExporterSeedAsync(year);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+    }
+
+    private void SeedNumberedExporterApproval(int year) =>
+        _factory.FakePersistence.Seed(
+            new AccreditationApplicationModel
+            {
+                Id = MongoDB.Bson.ObjectId.GenerateNewId(),
+                OrganisationId = "6a2fcd74e16883c137d01188",
+                RegistrationId = "reg-exporter-1",
+                MaterialType = MaterialType.Aluminium,
+                Year = year,
+                ApplicationStatus = ApplicationStatus.Approved,
+                AccreditationReference = $"A{year % 100}EX5000000913AL",
+            }
+        );
+
+    private Task<HttpResponseMessage> PostExporterSeedAsync(int year) =>
+        _client.PostAsJsonAsync(
+            "/api/v1/accreditation-applications/6a2fcd74e16883c137d01188/reg-exporter-1/Aluminium/seed",
+            new SeedRequest { Year = year },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
     private const string OrganisationJson = """
         {
           "id": "6a2fcd74e16883c137d01188",

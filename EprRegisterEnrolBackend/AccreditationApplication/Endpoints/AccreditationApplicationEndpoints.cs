@@ -54,6 +54,12 @@ public static class AccreditationApplicationEndpoints
         }
 
         FrontendOnly(group.MapPost("{organisationId}/{registrationId}/{materialType}/seed", Seed));
+        FrontendOnly(
+            group.MapGet(
+                "{organisationId}/{registrationId}/{materialType}/reaccreditation-offer",
+                GetReaccreditationOffer
+            )
+        );
         FrontendOnly(group.MapGet("{organisationId}", GetList));
         FrontendOnly(group.MapGet("{organisationId}/{applicationId}", GetById));
         FrontendOnly(group.MapPatch("{organisationId}/{applicationId}/prns", PatchPrns));
@@ -693,55 +699,43 @@ public static class AccreditationApplicationEndpoints
         IReExApiAdapter ReExAdapter,
         IValidator<SeedRequest> Validator,
         ISeedDualWriter SeedDualWriter,
-        RegistrationVersionStore Registrations
+        RegistrationVersionStore Registrations,
+        ReaccreditationRule Rule
     );
 
-    // RA-765: Seed copies the operator's latest granted accreditation, so one whose accreditation
-    // lapsed (granted Y-2, nothing for Y-1) still starts from it. That's the latest Approved
-    // application held here before this year (RA-690's lookup), fetched from ReEx for its year.
-    // Otherwise it's last year, as before: accreditations granted in ReEx (2026) have no
-    // application held here, and ReEx not holding the earlier year (it keeps one accreditation per
-    // registration) falls back to last year too, so nothing that seeded before stops seeding.
-    private static async Task<(
-        ReExResult<ReExAccreditationDto> Result,
-        int SourceYear,
-        AccreditationApplicationModel? LatestGranted
-    )> GetSeedSourceAsync(
-        IAccreditationApplicationPersistence persistence,
+    // RA-928: the ReEx accreditation a seed copies, as ReaccreditationRule decided. ReEx keeps one
+    // accreditation per registration. A re-accreditation (a numbered approval held here) copies it
+    // whichever earlier year it is from, as the approval held here may have been seeded from an
+    // earlier year still (RA-765 lapses included). A first application copies last year's only.
+    // Seed refuses NotAllowed (the latest approval held here has no number to renew) before this.
+    private static async Task<ReExResult<ReExAccreditationDto>> GetSeedSourceAsync(
+        ReaccreditationKind kind,
         IReExApiAdapter reExAdapter,
         string organisationId,
         string registrationId,
         MaterialType materialType,
         int year
-    )
-    {
-        var lastYear = year - 1;
-        var latestGranted = await persistence.GetLatestPreviousAccreditationAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            year
-        );
-        if (latestGranted is { Year: var grantedYear } && grantedYear < lastYear)
+    ) =>
+        kind switch
         {
-            var earlier = await reExAdapter.GetAccreditationAsync(
+            ReaccreditationKind.Reaccreditation => await reExAdapter.GetAccreditationBeforeAsync(
                 organisationId,
                 registrationId,
                 materialType,
-                grantedYear
-            );
-            if (!earlier.IsNotFound)
-                return (earlier, grantedYear, latestGranted);
-        }
-
-        var result = await reExAdapter.GetAccreditationAsync(
-            organisationId,
-            registrationId,
-            materialType,
-            lastYear
-        );
-        return (result, lastYear, latestGranted);
-    }
+                year
+            ),
+            ReaccreditationKind.FirstApplication => await reExAdapter.GetAccreditationAsync(
+                organisationId,
+                registrationId,
+                materialType,
+                year - 1,
+                OverseasSitesNotFound.NoSites
+            ),
+            ReaccreditationKind.NotAllowed => throw new InvalidOperationException(
+                "The rule refused this seed, so it has no source."
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
 
     // RA-765: the /manage pages find a glass operator's applications by their recycling process. ReEx can give none,
     // or one we don't recognise, where it gave one before, and an application seeded without it would be missing
@@ -765,16 +759,15 @@ public static class AccreditationApplicationEndpoints
         return registration?.GlassRecyclingProcess ?? latestGranted?.GlassRecyclingProcess;
     }
 
-    private static async Task<IResult> Seed(
-        string organisationId,
+    // The seed's and the offer's checks on the route's registration and material: 400 for a
+    // material we don't hold or a registration id the frontend sent unset.
+    private static IResult? RegistrationMaterialError(
         string registrationId,
         string materialType,
-        SeedRequest request,
-        [AsParameters] SeedServices services
+        out MaterialType materialTypeEnum
     )
     {
-        var (persistence, reExAdapter, validator, seedDualWriter, registrations) = services;
-        if (!Enum.TryParse<MaterialType>(materialType, ignoreCase: true, out var materialTypeEnum))
+        if (!Enum.TryParse(materialType, ignoreCase: true, out materialTypeEnum))
             return Results.BadRequest("Invalid material type.");
 
         if (
@@ -783,6 +776,42 @@ public static class AccreditationApplicationEndpoints
             || registrationId.Equals("null", StringComparison.OrdinalIgnoreCase)
         )
             return Results.BadRequest("Invalid registration id.");
+
+        return null;
+    }
+
+    // RA-928: the year the manage page offers to start or continue, by the rule the seed enforces
+    // (ReaccreditationOffers). 200 { "offer": null, "thisYear": <backend year> } when none.
+    private static async Task<IResult> GetReaccreditationOffer(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        ReaccreditationOffers offers
+    )
+    {
+        if (
+            RegistrationMaterialError(registrationId, materialType, out var materialTypeEnum)
+            is { } error
+        )
+            return error;
+
+        return Results.Ok(await offers.FindAsync(organisationId, registrationId, materialTypeEnum));
+    }
+
+    private static async Task<IResult> Seed(
+        string organisationId,
+        string registrationId,
+        string materialType,
+        SeedRequest request,
+        [AsParameters] SeedServices services
+    )
+    {
+        var (persistence, reExAdapter, validator, seedDualWriter, registrations, rule) = services;
+        if (
+            RegistrationMaterialError(registrationId, materialType, out var materialTypeEnum)
+            is { } error
+        )
+            return error;
 
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid)
@@ -820,8 +849,19 @@ public static class AccreditationApplicationEndpoints
         if (existing is not null)
             return Results.Ok(existing);
 
-        var (adapterResult, sourceYear, latestGranted) = await GetSeedSourceAsync(
-            persistence,
+        var decision = await rule.DecideAsync(
+            organisationId,
+            registrationId,
+            materialTypeEnum,
+            request.Year
+        );
+        if (decision.Kind == ReaccreditationKind.NotAllowed)
+            return Results.Conflict(
+                "The latest accreditation approved before this year has no accreditation number to renew."
+            );
+
+        var adapterResult = await GetSeedSourceAsync(
+            decision.Kind,
             reExAdapter,
             organisationId,
             registrationId,
@@ -835,9 +875,12 @@ public static class AccreditationApplicationEndpoints
                 : Results.Problem(statusCode: adapterResult.IsUpstreamFailure ? 502 : 503);
 
         var priorYearData = adapterResult.Value!;
+        // RA-928: the year of the accreditation copied, which a re-accreditation may find earlier
+        // than last year.
+        var sourceYear = priorYearData.Year;
         var glassRecyclingProcess = await GlassProcessToSeedAsync(
             priorYearData,
-            latestGranted,
+            decision.Approval,
             registrationId,
             materialTypeEnum,
             registrations
@@ -876,8 +919,9 @@ public static class AccreditationApplicationEndpoints
             ApplicationStatus = ApplicationStatus.Saved,
             SourceReExAccreditationId = priorYearData.AccreditationId,
             SourceYear = sourceYear,
-            // RA-765: named for the usual case; after a lapse it's the latest granted year's
-            // number, which AccreditationNumberIssuer reads as a renewal after a break.
+            // RA-765/RA-928: named for the usual case; it's the number of the accreditation copied,
+            // for its year. AccreditationNumberIssuer renews the later of it and the approval held
+            // here, and uses it only when it is last year's.
             LastYearsAccreditationNumber = string.IsNullOrWhiteSpace(
                 priorYearData.AccreditationNumber
             )
@@ -2051,11 +2095,13 @@ public static class AccreditationApplicationEndpoints
     // three ways: (1) Selected/RegisteredNowAccredited are deliberately left untouched - the site
     // is already selected/accredited, this isn't a promotion; (2) OperationCodes go through the
     // same application/material-type-aware ValidateOperationCodesForSite check
-    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) a
-    // BES-evidence invalidation on Country/ConditionsOfExport change (gap 5), and an audit record
-    // of any operation-code change (gap 3, matching PatchRecyclingOperations' regulator-driven
-    // audit trail). RA-486 removed the old gap 1 orphaned-interim-site guard - the ORS's
-    // OperationCodes and any attached interim site are independent now.
+    // PatchRecyclingOperations uses (gap 2), which Promote's validator alone doesn't cover; (3) BES
+    // evidence is kept on a Country/ConditionsOfExport change - a Completed BES section is reopened,
+    // via ReopenBesEvidenceIfIncomplete, only when a selected site now needs evidence and has none
+    // (RA-915) - and an audit record of any operation-code change (gap 3, matching
+    // PatchRecyclingOperations' regulator-driven audit trail). RA-486 removed the old gap 1
+    // orphaned-interim-site guard - the ORS's OperationCodes and any attached interim site are
+    // independent now.
     private static async Task<IResult> UpdateOverseasSite(
         string organisationId,
         string applicationId,
@@ -2150,6 +2196,21 @@ public static class AccreditationApplicationEndpoints
         return result;
     }
 
+    // RA-915: editing, promoting or reverting a site never removes its BES evidence (it used to be
+    // cleared whenever the country or conditions-of-export answer changed, even Türkiye→Turkey or a
+    // first answer). Instead the BES section is worked out again from what's uploaded: a Completed
+    // section goes back to InProgress only when some selected site now needs evidence and doesn't
+    // have it, by the same rule that gates marking it Completed (IsBesEvidenceComplete). Any other
+    // status (NotStarted, InProgress, Queried) is left alone.
+    private static void ReopenBesEvidenceIfIncomplete(AccreditationApplicationModel application)
+    {
+        if (
+            application.BesEvidence?.SectionStatus == SectionStatus.Completed
+            && !SectionStatusService.IsBesEvidenceComplete(application.OverseasSites)
+        )
+            application.BesEvidence.SectionStatus = SectionStatus.InProgress;
+    }
+
     // UpdateOverseasSite's read-check-write, inside the unit of work's callback. Reports a failure,
     // or the edited site with the operation codes it had before, for the audit record.
     private static async Task<(
@@ -2198,12 +2259,6 @@ public static class AccreditationApplicationEndpoints
         )
             return (codesError, null, null);
 
-        // Gap 5: BES evidence is tied to Country/ConditionsOfExport - either changing makes any
-        // previously uploaded evidence and a Completed section status stale.
-        var besEvidenceInvalidated =
-            site.Country != request.Country
-            || site.ConditionsOfExport != request.ConditionsOfExport;
-
         // Snapshot current fields (undo target) before overwriting - same as PromoteOverseasSite.
         site.PreviousSites.Add(SnapshotSiteFields(site));
 
@@ -2215,14 +2270,8 @@ public static class AccreditationApplicationEndpoints
         // Deliberately NOT setting Selected/RegisteredNowAccredited here, unlike Promote - this is
         // an in-place edit of an already-selected/accredited site, not a promotion.
 
-        if (besEvidenceInvalidated)
-        {
-            site.BesEvidence?.BesEvidenceUploads.Clear();
-            if (application.BesEvidence?.SectionStatus == SectionStatus.Completed)
-                application.BesEvidence.SectionStatus = SectionStatus.InProgress;
-        }
-
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         var updated = await persistence.UpdateAsync(application, session);
@@ -2313,6 +2362,7 @@ public static class AccreditationApplicationEndpoints
         site.RegisteredNowAccredited = true;
 
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         if (application.ApplicationStatus == ApplicationStatus.Saved)
@@ -2383,6 +2433,7 @@ public static class AccreditationApplicationEndpoints
         site.RegisteredNowAccredited = false;
 
         RecomputeOverseasSitesSectionStatus(application.OverseasSites!);
+        ReopenBesEvidenceIfIncomplete(application);
         application.DateLastEdited = DateTime.UtcNow;
 
         var updated = await persistence.UpdateAsync(application, session);
@@ -3323,8 +3374,9 @@ public static class AccreditationApplicationEndpoints
         // RA-470 gap 6: OverseasSites/BesEvidence are exporter-only sections (both are null for a
         // non-exporter application, see AccreditationApplicationModel), so these two checks are
         // gated on IsExporter - a non-exporter must not be blocked by sections it never has. This
-        // is what gives UpdateOverseasSite's BES-evidence InProgress reset (gap 5) real teeth:
-        // without it, that reset would only change a task-list label, never actually block submit.
+        // is what gives the BES-evidence InProgress reset on a site edit/promote/revert (RA-915,
+        // ReopenBesEvidenceIfIncomplete) real teeth: without it, that reset would only change a
+        // task-list label, never actually block submit.
         if (
             application.Prns.SectionStatus != SectionStatus.Completed
             || application.BusinessPlan.SectionStatus != SectionStatus.Completed
@@ -4415,6 +4467,42 @@ public static class AccreditationApplicationEndpoints
         return result;
     }
 
+    // RA-927: Case Management issues the accreditation number before it pushes "approved", so an
+    // approval for an application with no number is refused (409, nothing written) rather than
+    // leaving an Approved application with no number, which the manage pages would show as the
+    // current accreditation with a blank number. Same rule and response as the dual-write sync
+    // (DomainRule.AccreditationNumberMissing, built by DomainRuleProblem), so Case Management gets
+    // one answer whichever write path runs. Logged at Error, not at the dual-write path's Warning:
+    // there a rule break is a refused write from any caller, but here Case Management has approved
+    // an application it should already have numbered, so the two services disagree and someone
+    // needs to investigate (the existing "5xx and Errors" alert reports it).
+    private static IResult? GuardApprovalNeedsAccreditationNumber(
+        ILogger logger,
+        AccreditationApplicationModel application,
+        ApplicationStatus? mappedStatus,
+        Guid workItemId,
+        string? correlationId
+    )
+    {
+        if (
+            mappedStatus != ApplicationStatus.Approved
+            || !string.IsNullOrWhiteSpace(application.AccreditationReference)
+        )
+            return null;
+
+        logger.LogError(
+            "StatusChangedFromCaseManagement: approved push refused, rule {Rule}: the application holds no accreditation number for workItemId={WorkItemId} applicationId={ApplicationId} correlationId={CorrelationId}",
+            DomainRule.AccreditationNumberMissing,
+            workItemId,
+            application.Id,
+            correlationId ?? "(absent)"
+        );
+        return DomainRuleProblem.Create(
+            DomainRule.AccreditationNumberMissing,
+            "The application holds no accreditation number, so it cannot be approved."
+        );
+    }
+
     private sealed record CaseManagementStatusPush(
         Guid WorkItemId,
         StatusChangedFromCaseManagementRequest Request,
@@ -4500,6 +4588,16 @@ public static class AccreditationApplicationEndpoints
                 false
             );
         }
+
+        var numberResult = GuardApprovalNeedsAccreditationNumber(
+            logger,
+            application,
+            mappedStatus,
+            workItemId,
+            correlationId
+        );
+        if (numberResult is not null)
+            return (numberResult, false);
 
         // RA-884: a determination made whilst a query is open closes the query. Case Management
         // pushes its close action (to awaiting-decision) for it; landing on a Queried application,

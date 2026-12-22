@@ -62,6 +62,23 @@ public class OverseasSiteBsonDefaultsTests
         deserialised.IsNewSite.Should().BeFalse("a legacy site must not arrive wearing a badge");
     }
 
+    // RA-914: there is no migration; a site saved with more than 10 d.p. before they were trimmed reads back cut to
+    // 10 d.p., so every reader sees the trimmed value and the next save stores it.
+    [Fact]
+    public void OverseasSite_StoredWithMoreThanTenDecimalPlaces_ReadsBackTrimmed()
+    {
+        var document = new BsonDocument
+        {
+            { "siteId", 1 },
+            { "siteName", "Legacy Site" },
+            { "coordinates", "51.12345678901234, -0.12345678909999" },
+        };
+
+        var deserialised = BsonSerializer.Deserialize<OverseasSiteModel>(document);
+
+        deserialised.Coordinates.Should().Be("51.1234567890, -0.1234567890");
+    }
+
     [Fact]
     public void InterimSite_StoredWithoutIsNewSite_IsNotFlaggedNew()
     {

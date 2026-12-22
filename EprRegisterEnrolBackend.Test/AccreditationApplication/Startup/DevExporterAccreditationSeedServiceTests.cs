@@ -290,6 +290,32 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         accredited.ValidTo.Should().BeNull();
     }
 
+    // RA-932: org 50051, a Scotland (SEPA) exporter for fe-tests' resume-to-pay spec: one accredited ORS and three
+    // registered ones, each of which costs a charge to add.
+    [Fact]
+    public async Task SeedAsync_SeedsTheResumePayScotlandExporterInScotlandWithOneAccreditedAndThreeRegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50051");
+
+        seeded.Id.Should().Be(ObjectId.Parse("a20260000000000000050051"));
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.OrganisationName.Should().Be("Resume Pay Scotland Ltd");
+        seeded.Nation.Should().Be(Nation.Scotland);
+        seeded.MaterialType.Should().Be(MaterialType.Plastic);
+        seeded.RegistrationId.Should().Be("aaa000000000000000050051");
+        seeded.RegistrationReference.Should().Be("R26SX0500510001PL");
+        seeded.AccreditationReference.Should().Be("A26SX0500510001PL");
+        seeded.OverseasSites!.Sites.Select(s => (s.SiteId, s.OrsId, s.SiteName, s.Selected))
+            .Should()
+            .Equal(
+                (905101, "001", "Resume Site 01 (France)", true),
+                (905102, "002", "Resume Site 02 (Germany)", false),
+                (905103, "003", "Resume Site 03 (Spain)", false),
+                (905104, "004", "Resume Site 04 (Italy)", false)
+            );
+        seeded.OverseasSites.Sites.Should().OnlyContain(s => s.IsEu == true && s.IsOecd == true);
+    }
+
     // RA-495: the registered ORS already holds Clean BES evidence, which the add-ORS journey lists read-only.
     [Fact]
     public async Task SeedAsync_GivesTheNoChangeRequestsExportersRegisteredOrsBesEvidence()
@@ -559,6 +585,78 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         rotterdam.InterimSite!.SiteId.Should().Be(901915);
     }
 
+    private static List<(int SiteId, string? OrsId)> Accredited(AccreditationApplicationModel application) =>
+        [.. application.OverseasSites!.Sites.Where(s => s.Selected).Select(s => (s.SiteId, s.OrsId))];
+
+    private static List<(int SiteId, string? OrsId)> Registered(AccreditationApplicationModel application) =>
+        [.. application.OverseasSites!.Sites.Where(s => !s.Selected && !s.IsNewSite).Select(s => (s.SiteId, s.OrsId))];
+
+    // <paramref name="count"/> sites, ids and ORS ids counting up together.
+    private static IEnumerable<(int SiteId, string? OrsId)> Block(int firstSiteId, int firstOrs, int count) =>
+        Enumerable
+            .Range(0, count)
+            .Select(i =>
+                (firstSiteId + i, (string?)(firstOrs + i).ToString("D3", System.Globalization.CultureInfo.InvariantCulture))
+            );
+
+    // RA-934: org 50044 keeps the ORSs fe-tests' payment journeys use (accredited 904401, registered 904402 to 904421,
+    // ORS 001 to 021) and gains a block of 153 registered ones (910001 to 910153, ORS 022 to 174) to go over the limit.
+    [Fact]
+    public async Task SeedAsync_PaymentJourneysExporterKeepsItsSitesAndHasA153SiteOverLimitBlock()
+    {
+        var seeded = await SeedOnce(organisationId: "50044");
+
+        Accredited(seeded).Should().Equal((904401, "001"));
+        Registered(seeded)
+            .Should()
+            .Equal([.. Block(904402, 2, 20), .. Block(910001, 22, DevExporterOrg.OverCardLimitSites)]);
+    }
+
+    // RA-934: org 50043 keeps its sixteen registered ORSs (904302 to 904317, ORS 002 to 017) and gains 137 more
+    // (911001 to 911137, ORS 018 to 154), so adding all 153 is over the card limit.
+    [Fact]
+    public async Task SeedAsync_OverCardLimitExporterHas153RegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50043");
+
+        Accredited(seeded).Should().Equal((904301, "001"));
+        Registered(seeded)
+            .Should()
+            .HaveCount(DevExporterOrg.OverCardLimitSites)
+            .And.Equal([.. Block(904302, 2, 16), .. Block(911001, 18, DevExporterOrg.OverCardLimitExtraSites)]);
+    }
+
+    // RA-934: scenario org 50035 ("Pay Test F Over Limit") has one accredited ORS (912001) and 153 registered ones
+    // (912002 to 912154, ORS 002 to 154), which the umbrella repo's payment-test-data.sh submits.
+    [Fact]
+    public async Task SeedAsync_OverLimitPaymentScenarioHas153RegisteredOrss()
+    {
+        var seeded = await SeedOnce(organisationId: "50035");
+
+        Accredited(seeded).Should().Equal((912001, "001"));
+        Registered(seeded).Should().Equal(Block(912002, 2, DevExporterOrg.OverCardLimitSites));
+    }
+
+    // RA-934: the over-limit blocks sit outside the orgs' own blocks of 100, so no two orgs share a site id.
+    [Fact]
+    public async Task SeedAsync_GivesNoTwoExportersTheSameSiteId()
+    {
+        var persistence = new FakeAccreditationApplicationPersistence();
+        await CreateSut(persistence).SeedAsync(Ct);
+
+        var siteIds = new List<int>();
+        foreach (var org in DevExporterOrg.All)
+            siteIds.AddRange(
+                (await persistence.GetByOrganisationAsync(org.OrganisationId))
+                    .Where(a => a.IsExporter && a.Year == 2026)
+                    .SelectMany(a => a.OverseasSites?.Sites ?? [])
+                    .Select(s => s.SiteId)
+                    .Distinct()
+            );
+
+        siteIds.Should().OnlyHaveUniqueItems();
+    }
+
     [Fact]
     public async Task SeedAsync_InterimSitesIncludeARemovedOneAndOneSiteServingTwoOrss()
     {
@@ -789,12 +887,17 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         (await ExporterRegistrationVersion()).Should().NotBeNull();
     }
 
-    // Guards drift: the stub ReEx registry's orgs 50018, 50019 and 50020 are the organisations,
+    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043, 50044 and 50051 are the organisations,
     // registrations and ORSs the seed writes.
     [Theory]
     [InlineData(50018)]
     [InlineData(50019)]
     [InlineData(50020)]
+    // RA-934: the over card limit orgs, with their extra blocks.
+    [InlineData(50043)]
+    [InlineData(50044)]
+    [InlineData(50035)]
+    [InlineData(50051)]
     public async Task StubOrganisationStore_MatchesTheSeededExporter(int orgId)
     {
         var seeded = await SeedOnce(organisationId: orgId.ToString());

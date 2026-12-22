@@ -22,7 +22,7 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Adapters;
 /// </summary>
 public partial class HttpReExApiAdapterTests
 {
-    private static HttpReExApiAdapter BuildSut(
+    private static IReExApiAdapter BuildSut(
         string organisationJson,
         // ORS-A: sites tied to this specific accreditation — the only overseas-sites endpoint
         // called since RA-580-1 (see HttpReExApiAdapter.cs for why ORS-R was redundant).
@@ -467,6 +467,36 @@ public partial class HttpReExApiAdapterTests
         result.Value!.OverseasSites[0].Coordinates.Should().Be("51.5034, -0.1275");
     }
 
+    // RA-914: more than 10 d.p. comes in trimmed to 10 (cut, not rounded), not blank.
+    [Theory]
+    [InlineData("51.50341234567891, -0.12759999999999", "51.5034123456, -0.1275999999")]
+    [InlineData(
+        "51.123456789012345678901234567890,-0.123456789012345678901234567890",
+        "51.1234567890, -0.1234567890"
+    )]
+    public async Task GetAccreditationAsync_ExporterRegistration_TrimsCoordinatesOverTenDecimalPlaces(
+        string coordinates,
+        string expected
+    )
+    {
+        var overseasSitesJson = $$"""
+            {
+              "001": { "name": "Site With Long Coordinates", "country": "France", "coordinates": "{{coordinates}}" }
+            }
+            """;
+        var sut = BuildSut(OrganisationJson, overseasSitesJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-exporter-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.OverseasSites[0].Coordinates.Should().Be(expected);
+    }
+
     // RA-580-2: DMS (degrees/minutes/seconds) input, ReEx mapping path only — MapCoordinates
     // accepts a DMS string as an alternative to decimal and converts it to decimal degrees
     // before storing, tolerant of unicode vs ASCII degree/minute/second marks, whitespace, and
@@ -739,7 +769,7 @@ public partial class HttpReExApiAdapterTests
         var httpClient = new HttpClient(handler);
         var config = Options.Create(new ReExConfig { BaseUrl = "http://localhost:5000/" });
         var reExClient = new ReExClient(httpClient, config, EnabledNullLogger<ReExClient>.Instance);
-        var sut = new HttpReExApiAdapter(
+        IReExApiAdapter sut = new HttpReExApiAdapter(
             reExClient,
             EnabledNullLogger<HttpReExApiAdapter>.Instance
         );

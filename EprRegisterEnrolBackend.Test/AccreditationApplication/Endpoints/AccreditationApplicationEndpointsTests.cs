@@ -10,6 +10,7 @@ using EprRegisterEnrolBackend.CdpUploader.Services;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
 using EprRegisterEnrolBackend.ReEx;
+using EprRegisterEnrolBackend.Utils;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -126,7 +127,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -158,7 +160,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(adapterResult));
         var writer = Substitute.For<ISeedDualWriter>();
@@ -203,7 +206,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(adapterResult));
         var writer = Substitute.For<ISeedDualWriter>();
@@ -242,7 +246,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -264,7 +269,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -326,7 +337,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -368,7 +385,13 @@ public class AccreditationApplicationEndpointsTests
     {
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -430,7 +453,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess(material: MaterialType.Plastic)));
 
@@ -489,7 +513,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -521,7 +546,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -577,7 +603,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -607,7 +634,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -656,7 +684,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             );
     }
 
@@ -668,7 +697,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess()));
 
@@ -731,7 +761,13 @@ public class AccreditationApplicationEndpointsTests
         // AC2: the prior-year ReEx lookup is unchanged — still year - 1.
         await _factory
             .MockReExAdapter.Received(1)
-            .GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025);
+            .GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            );
         body.SourceYear.Should().Be(2025);
     }
 
@@ -790,7 +826,8 @@ public class AccreditationApplicationEndpointsTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             );
     }
 
@@ -1753,7 +1790,13 @@ public class AccreditationApplicationEndpointsTests
         // before the application, so the regulator must not see them badged as new.
         Reset();
         _factory
-            .MockReExAdapter.GetAccreditationAsync("org-123", "reg-1", MaterialType.Steel, 2025)
+            .MockReExAdapter.GetAccreditationAsync(
+                "org-123",
+                "reg-1",
+                MaterialType.Steel,
+                2025,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(
                 Task.FromResult(
                     ReExResult<ReExAccreditationDto>.Success(
@@ -1826,6 +1869,38 @@ public class AccreditationApplicationEndpointsTests
         SeedApplication(configure: a =>
             a.OverseasSites = new AccreditationApplicationOverseasSites { Sites = [.. sites] }
         );
+
+    // RA-914: the selection save stores coordinates trimmed to 10 d.p. (cut, not rounded), as an edit of the site does.
+    [Fact]
+    public async Task PatchOverseasSites_CoordinatesOverTenDecimalPlaces_SavesThemTrimmed()
+    {
+        Reset();
+        var app = SeedApplicationWithSites(new OverseasSiteModel { SiteId = 1, SiteName = "Registered" });
+
+        // Raw JSON, so the value reaches the endpoint untrimmed.
+        var sites = await PatchSites(
+            app,
+            new
+            {
+                sites = new[]
+                {
+                    new
+                    {
+                        siteId = 1,
+                        siteName = "Registered",
+                        coordinates = "51.12345678901234,-0.12345678909999",
+                    },
+                },
+            }
+        );
+
+        sites.Should().ContainSingle().Which.Coordinates.Should().Be("51.1234567890, -0.1234567890");
+        (await StoredApplication(app))
+            .OverseasSites!.Sites.Should()
+            .ContainSingle()
+            .Which.Coordinates.Should()
+            .Be("51.1234567890, -0.1234567890");
+    }
 
     [Fact]
     public async Task PatchOverseasSites_ClientOmitsIsNewSite_DoesNotFlipRegisteredSiteToNew()
@@ -3993,6 +4068,41 @@ public class AccreditationApplicationEndpointsTests
         site.SiteId.Should().Be(1);
     }
 
+    // RA-914: more than 10 d.p. is trimmed to 10 (cut, not rounded) and saved trimmed, not refused.
+    [Fact]
+    public async Task AddOverseasSite_CoordinatesOverTenDecimalPlaces_SavesThemTrimmed()
+    {
+        Reset();
+        var app = SeedApplication();
+        var request = ValidAddOrsRequest();
+
+        // Raw JSON, so the value reaches the endpoint untrimmed.
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites",
+            new
+            {
+                request.SiteName,
+                request.AddressLine1,
+                request.TownOrCity,
+                request.Country,
+                Coordinates = "51.12345678901234,-0.12345678909999",
+                request.ContactName,
+                request.ContactEmail,
+                request.OperationCodes,
+                request.Code1,
+                request.RepatriatedLoads,
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var stored = await _factory.FakePersistence.GetByIdAsync(
+            app.OrganisationId,
+            app.Id!.Value.ToString()
+        );
+        stored!.OverseasSites!.Sites.Single().Coordinates.Should().Be("51.1234567890, -0.1234567890");
+    }
+
     [Fact]
     public async Task AddOverseasSite_DeriveIsEuAndIsOecd_CorrectlyClassifiesCountry()
     {
@@ -5354,39 +5464,28 @@ public class AccreditationApplicationEndpointsTests
             .RecordAsync(Arg.Any<RecyclingOperationsAuditRecord>(), Arg.Any<CancellationToken>());
     }
 
-    // Gap 5: BES evidence is tied to Country/ConditionsOfExport - either changing makes any
-    // previously uploaded evidence, and a Completed section status, stale.
-    [Fact]
-    public async Task UpdateOverseasSite_CountryChanged_ClearsBesEvidenceUploadsAndResetsCompletedStatus()
+    // RA-915: editing a site never removes its BES evidence, whatever changes - the country (even a spelling-only
+    // change), the conditions-of-export answer (even a first answer, null to false), or both. With every upload
+    // kept and Clean, a Completed BES section stays Completed.
+    [Theory]
+    [InlineData("France", false, "Germany", false)]
+    [InlineData("Türkiye", false, "Turkey", false)]
+    [InlineData("China", false, "India", false)]
+    [InlineData("China", null, "China", false)]
+    [InlineData("China", true, "China", false)]
+    public async Task UpdateOverseasSite_CountryOrConditionsChanged_KeepsBesEvidenceAndCompletedStatus(
+        string seededCountry,
+        bool? seededConditions,
+        string country,
+        bool? conditions
+    )
     {
         Reset();
         var app = SeedApplication(configure: a =>
         {
             a.OverseasSites = new AccreditationApplicationOverseasSites
             {
-                Sites =
-                [
-                    new OverseasSiteModel
-                    {
-                        SiteId = 900001,
-                        SiteName = "Registered Only Site",
-                        Country = "France",
-                        OperationCodes = ["R4"],
-                        ConditionsOfExport = false,
-                        BesEvidence = new BesEvidenceModel
-                        {
-                            BesEvidenceUploads =
-                            [
-                                new BesEvidenceFileModel
-                                {
-                                    FileId = "file-1",
-                                    Filename = "evidence.pdf",
-                                    S3Key = "bes-evidence/file-1",
-                                },
-                            ],
-                        },
-                    },
-                ],
+                Sites = [SiteWithBesEvidence(seededCountry, seededConditions, withUpload: true)],
             };
             a.BesEvidence = new AccreditationApplicationBesEvidence
             {
@@ -5394,22 +5493,160 @@ public class AccreditationApplicationEndpointsTests
             };
         });
 
-        // ValidUpdateOverseasSiteRequest's Country is "Germany" - differs from the seeded "France".
         var response = await _client.PatchAsJsonAsync(
             UpdateOverseasSiteUrl(app, 900001),
-            ValidUpdateOverseasSiteRequest(),
+            ValidUpdateOverseasSiteRequest() with { Country = country, ConditionsOfExport = conditions },
             TestContext.Current.CancellationToken
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var stored = await _factory.FakePersistence.GetByIdAsync(
-            app.OrganisationId,
-            app.Id!.Value.ToString()
-        );
-        var storedSite = stored!.OverseasSites!.Sites.Single(s => s.SiteId == 900001);
-        storedSite.BesEvidence!.BesEvidenceUploads.Should().BeEmpty();
-        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.InProgress);
+        var stored = await StoredApplication(app);
+        var storedSite = stored.OverseasSites!.Sites.Single(s => s.SiteId == 900001);
+        storedSite.BesEvidence!.BesEvidenceUploads.Should().ContainSingle().Which.FileId.Should().Be("file-1");
+        stored.BesEvidence!.SectionStatus.Should().Be(SectionStatus.Completed);
     }
+
+    // RA-915: the BES section is worked out again from what's uploaded - a Completed section goes back to In
+    // progress only when the edited site now needs evidence and has none.
+    [Theory]
+    [InlineData("France", "China", SectionStatus.Completed, SectionStatus.InProgress)]
+    [InlineData("France", "Germany", SectionStatus.Completed, SectionStatus.Completed)]
+    [InlineData("France", "China", SectionStatus.NotStarted, SectionStatus.NotStarted)]
+    // RA-903's Queried state is never touched, even when the edited site now needs evidence it lacks.
+    [InlineData("France", "China", SectionStatus.Queried, SectionStatus.Queried)]
+    public async Task UpdateOverseasSite_SiteWithNoBesEvidence_SetsBesStatusFromWhetherItNowNeedsIt(
+        string seededCountry,
+        string country,
+        SectionStatus seededStatus,
+        SectionStatus expectedStatus
+    )
+    {
+        Reset();
+        var app = SeedApplication(configure: a =>
+        {
+            a.OverseasSites = new AccreditationApplicationOverseasSites
+            {
+                Sites = [SiteWithBesEvidence(seededCountry, conditionsOfExport: false, withUpload: false)],
+            };
+            a.BesEvidence = new AccreditationApplicationBesEvidence { SectionStatus = seededStatus };
+        });
+
+        var response = await _client.PatchAsJsonAsync(
+            UpdateOverseasSiteUrl(app, 900001),
+            ValidUpdateOverseasSiteRequest() with { Country = country, ConditionsOfExport = false },
+            TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredApplication(app)).BesEvidence!.SectionStatus.Should().Be(expectedStatus);
+    }
+
+    // RA-915: promote follows the same rule as an edit, and also leaves RA-903's Queried state alone.
+    [Theory]
+    [InlineData("China", SectionStatus.Completed, SectionStatus.InProgress)]
+    [InlineData("Germany", SectionStatus.Completed, SectionStatus.Completed)]
+    [InlineData("China", SectionStatus.Queried, SectionStatus.Queried)]
+    public async Task PromoteOverseasSite_SetsBesStatusFromWhetherThePromotedSiteNeedsEvidence(
+        string country,
+        SectionStatus seededStatus,
+        SectionStatus expectedStatus
+    )
+    {
+        Reset();
+        var app = SeedApplication(configure: a =>
+        {
+            a.OverseasSites = new AccreditationApplicationOverseasSites
+            {
+                Sites = [RegisteredOnlySite()],
+            };
+            a.BesEvidence = new AccreditationApplicationBesEvidence
+            {
+                SectionStatus = seededStatus,
+            };
+        });
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/900001/promote",
+            ValidPromoteRequest() with { Country = country, ConditionsOfExport = false },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredApplication(app)).BesEvidence!.SectionStatus.Should().Be(expectedStatus);
+    }
+
+    // RA-915: revert follows the same rule. Reverting only ever deselects a site, so a Completed section moves to In
+    // progress only when another selected site already needs evidence and has none.
+    [Theory]
+    [InlineData(false, SectionStatus.InProgress)]
+    [InlineData(true, SectionStatus.Completed)]
+    public async Task RevertOverseasSite_SetsCompletedBesStatusFromWhetherTheSelectedSitesHaveTheirEvidence(
+        bool otherSiteHasEvidence,
+        SectionStatus expectedStatus
+    )
+    {
+        Reset();
+        var otherSite = SiteWithBesEvidence("China", conditionsOfExport: false, withUpload: otherSiteHasEvidence);
+        otherSite.SiteId = 900002;
+        var app = SeedApplication(configure: a =>
+        {
+            a.OverseasSites = new AccreditationApplicationOverseasSites
+            {
+                Sites = [RegisteredOnlySite(), otherSite],
+            };
+            a.BesEvidence = new AccreditationApplicationBesEvidence
+            {
+                SectionStatus = SectionStatus.Completed,
+            };
+        });
+        await _client.PostAsJsonAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/900001/promote",
+            ValidPromoteRequest(),
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        var promoted = await StoredApplication(app);
+        promoted.BesEvidence!.SectionStatus = SectionStatus.Completed;
+        await _factory.FakePersistence.UpdateAsync(promoted);
+
+        var response = await _client.PostAsync(
+            $"/api/v1/accreditation-applications/org-123/{app.Id!.Value}/overseas-sites/900001/revert",
+            content: null,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredApplication(app)).BesEvidence!.SectionStatus.Should().Be(expectedStatus);
+    }
+
+    private static OverseasSiteModel SiteWithBesEvidence(string country, bool? conditionsOfExport, bool withUpload) =>
+        new()
+        {
+            SiteId = 900001,
+            SiteName = "Registered Only Site",
+            Country = country,
+            IsEu = CountryClassifications.IsEu(country),
+            IsOecd = CountryClassifications.IsOecd(country),
+            OperationCodes = ["R4"],
+            ConditionsOfExport = conditionsOfExport,
+            BesEvidence = new BesEvidenceModel
+            {
+                BesEvidenceUploads = withUpload
+                    ?
+                    [
+                        new BesEvidenceFileModel
+                        {
+                            FileId = "file-1",
+                            Filename = "evidence.pdf",
+                            S3Key = "bes-evidence/file-1",
+                            ScanStatus = "Clean",
+                        },
+                    ]
+                    : [],
+            },
+        };
+
+    private async Task<AccreditationApplicationModel> StoredApplication(AccreditationApplicationModel app) =>
+        (await _factory.FakePersistence.GetByIdAsync(app.OrganisationId, app.Id!.Value.ToString()))!;
 
     [Fact]
     public async Task UpdateOverseasSite_NoCountryOrConditionsChange_LeavesBesEvidenceUntouched()
@@ -7215,6 +7452,15 @@ public class AccreditationApplicationEndpointsTests
 
     // --- StatusChangedFromCaseManagement ---
 
+    // Case Management issues the accreditation number before it pushes "approved"; a push for an
+    // application with no number is refused (RA-927).
+    private static Action<AccreditationApplicationModel> ApprovableBy(Guid workItemId) =>
+        a =>
+        {
+            a.CaseManagementWorkItemId = workItemId;
+            a.AccreditationReference = "A26ER5000260001ST";
+        };
+
     [Theory]
     [InlineData("submitted", ApplicationStatus.Submitted)]
     [InlineData("duly-made", ApplicationStatus.DulyMade)]
@@ -7265,7 +7511,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         SeedApplication(
             status: fromStatus,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
 
         var request = new StatusChangedFromCaseManagementRequest
@@ -7305,7 +7551,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         var app = SeedApplication(
             status: ApplicationStatus.Submitted,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
         Task<HttpResponseMessage> Push(string? effectiveDate, DateTime occurredAt) =>
             _client.PostAsJsonAsync(
@@ -7823,7 +8069,7 @@ public class AccreditationApplicationEndpointsTests
         var workItemId = Guid.NewGuid();
         SeedApplication(
             status: ApplicationStatus.AwaitingDecision,
-            configure: a => a.CaseManagementWorkItemId = workItemId
+            configure: ApprovableBy(workItemId)
         );
 
         var request = new StatusChangedFromCaseManagementRequest

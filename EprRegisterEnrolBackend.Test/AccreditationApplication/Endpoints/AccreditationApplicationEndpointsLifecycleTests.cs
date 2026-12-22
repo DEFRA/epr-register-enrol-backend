@@ -109,7 +109,8 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(
                 Task.FromResult(
@@ -139,7 +140,8 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 Arg.Any<string>(),
                 Arg.Any<string>(),
                 Arg.Any<MaterialType>(),
-                Arg.Any<int>()
+                Arg.Any<int>(),
+                Arg.Any<OverseasSitesNotFound>()
             )
             .Returns(Task.FromResult(MinimalAdapterSuccess(isExporter: true)));
 
@@ -1362,6 +1364,8 @@ public class AccreditationApplicationEndpointsLifecycleTests
                 a.CaseManagementWorkItemId = workItemId;
                 a.CaseManagementStatusUpdatedAt = DateTime.UtcNow.AddMinutes(-10);
                 a.BusinessPlan.SectionStatus = SectionStatus.Queried;
+                // Case Management issues the number before its approved push (RA-927).
+                a.AccreditationReference = "A26ER5000260001ST";
                 a.Query = new AccreditationApplicationQuery
                 {
                     QueryNote = "clarify",

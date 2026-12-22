@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
+using EprRegisterEnrolBackend.Utils;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolBackend.DomainModel.Migration;
@@ -157,6 +158,8 @@ public static class LegacySiteMapper
     public static bool IsThreeDigitNumber(string? siteNumber) =>
         siteNumber is { Length: 3 } && siteNumber.All(char.IsAsciiDigit);
 
+    // RA-914: coordinates as an application's copy holds them (OverseasSiteModel trims to 10 d.p. as it is set), so an
+    // ORS stored with more before that rule does not differ from the application copy it was made from.
     internal static BsonDocument Details(OverseasSiteEntity site) =>
         new()
         {
@@ -166,7 +169,7 @@ public static class LegacySiteMapper
             { "country", Value(site.Country) },
             { "isEu", site.IsEu },
             { "isOecd", site.IsOecd },
-            { "coordinates", Value(site.Coordinates) },
+            { "coordinates", Value(CoordinatesValidation.TrimToMaxDecimalPlaces(site.Coordinates)) },
             { "contact", site.Contact?.ToBsonDocument() ?? (BsonValue)BsonNull.Value },
             { "operationCodes", new BsonArray(site.OperationCodes) },
             { "baselOecdCodes", new BsonArray(site.BaselOecdCodes) },

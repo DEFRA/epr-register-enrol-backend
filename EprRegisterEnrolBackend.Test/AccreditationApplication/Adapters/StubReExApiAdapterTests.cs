@@ -20,7 +20,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetAccreditationAsync_SeededOverseasSites_AreFlaggedIsNewSiteFalse()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -42,13 +42,34 @@ public partial class StubReExApiAdapterTests
             );
     }
 
+    // RA-928: the stub holds an accreditation for every year, so the latest before a year is the
+    // year before.
+    [Fact]
+    public async Task GetAccreditationBeforeAsync_ReturnsTheYearBefore()
+    {
+        IReExApiAdapter sut = new StubReExApiAdapter(
+            new FakeOrganisationPersistence(),
+            EnabledNullLogger<StubReExApiAdapter>.Instance
+        );
+
+        var result = await sut.GetAccreditationBeforeAsync(
+            "50005",
+            FakeOrganisationPersistence.Reg50005.ToString(),
+            MaterialType.Plastic,
+            2028
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.Year.Should().Be(2027);
+    }
+
     // RA-424: mirrors HttpReExApiAdapter's FormatAddress(RegisteredAddressDto) coverage — the
     // stub builds this from a different type (Organisation.Models.RegisteredAddressModel) so it
     // needs its own test rather than sharing the live adapter's.
     [Fact]
     public async Task GetAccreditationAsync_MapsCompanyRegisteredAddressFromFakeOrg()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -70,7 +91,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetAccreditationAsync_Exporter_SiteAddressIsNull()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -90,7 +111,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetAccreditationAsync_UnknownOrganisationId_FallsBackToStubRegisteredAddress()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -117,7 +138,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetAccreditationAsync_NumericOrgIdNotInStore_FallsBackToAllDefaults()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -173,7 +194,7 @@ public partial class StubReExApiAdapterTests
                 ],
             }
         );
-        var sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
+        IReExApiAdapter sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
 
         var result = await sut.GetAccreditationAsync(
             "70001",
@@ -222,7 +243,7 @@ public partial class StubReExApiAdapterTests
                 ],
             }
         );
-        var sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
+        IReExApiAdapter sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
 
         var result = await sut.GetAccreditationAsync(
             "70002",
@@ -262,7 +283,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetOrganisationNumberAsync_NumericOrganisationId_ReturnsParsedOrgId()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -279,7 +300,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetOrganisationNumberAsync_UuidOrganisationId_ReturnsSuccessWithNullValue()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -298,7 +319,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetNationAsync_NonPerfTestOrgWithNoRegulatorCode_DefaultsToEngland()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -312,7 +333,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetNationAsync_PerfTestOrg_ResolvesItsAssignedNation()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -331,7 +352,7 @@ public partial class StubReExApiAdapterTests
     [Fact]
     public async Task GetAccreditationAsync_PerfTestOrg_ResolvesItsAssignedNation()
     {
-        var sut = new StubReExApiAdapter(
+        IReExApiAdapter sut = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             EnabledNullLogger<StubReExApiAdapter>.Instance
         );
@@ -355,8 +376,11 @@ public partial class StubReExApiAdapterTests
 
     // ---------------- RA-000: e2e- test organisations ----------------
 
-    private static StubReExApiAdapter NewSut() =>
-        new(new FakeOrganisationPersistence(), EnabledNullLogger<StubReExApiAdapter>.Instance);
+    private static IReExApiAdapter NewSut() =>
+        new StubReExApiAdapter(
+            new FakeOrganisationPersistence(),
+            EnabledNullLogger<StubReExApiAdapter>.Instance
+        );
 
     // RA-690: the operator landing page's 2027 links. The parent repo's
     // .tasks/ra-690-testing-guidelines.md quotes these references for manual testing, so update it
@@ -716,7 +740,7 @@ public partial class StubReExApiAdapterTests
                 ],
             }
         );
-        var sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
+        IReExApiAdapter sut = new StubReExApiAdapter(fakeOrgs, EnabledNullLogger<StubReExApiAdapter>.Instance);
 
         var result = await sut.GetAccreditationAsync(
             "70003",

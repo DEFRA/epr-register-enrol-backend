@@ -917,6 +917,24 @@ public class HttpCaseWorkingApiAdapterTests
         return JsonDocument.Parse(handler.CapturedRequestBody!).RootElement.GetProperty("sections");
     }
 
+    // RA-914: a site saved with more than 10 d.p. before they were trimmed is sent to Case Management cut to 10 d.p.
+    [Fact]
+    public async Task SubmitApplicationAsync_SiteSavedWithMoreThanTenDecimalPlaces_SendsCoordinatesTrimmed()
+    {
+        var application = ApplicationWithRa292Data();
+        application.OverseasSites!.Sites[0].Coordinates = "48.85661111111111,2.35222222222222";
+
+        var payload = await CapturedSubmitPayload(application);
+
+        payload
+            .GetProperty("overseasSites")
+            .GetProperty("sites")[0]
+            .GetProperty("coordinates")
+            .GetString()
+            .Should()
+            .Be("48.8566111111, 2.3522222222");
+    }
+
     [Fact]
     public async Task SubmitApplicationAsync_EmitsFullOverseasSitesContract()
     {

@@ -26,6 +26,52 @@ public static class CoordinatesValidation
         TimeSpan.FromMilliseconds(100)
     );
 
+    private const int MaxDecimalPlaces = 10;
+
+    // RA-914: a value with more than 10 decimal places (old saved data, a value pasted from a
+    // map, a Re/Ex import) is trimmed to 10 rather than refused. The string is cut, never
+    // rounded, and a trimmed value is rebuilt in the usual "lat, lng" form. Anything that isn't
+    // two decimal numbers, or needs no trimming, comes back unchanged for validation to judge.
+    // Plain string handling rather than a regex, so it is safe on unbounded input and can run
+    // ahead of ValidCoordinates' MaximumLength.
+    public static string? TrimToMaxDecimalPlaces(string? coordinates)
+    {
+        if (string.IsNullOrWhiteSpace(coordinates))
+            return coordinates;
+
+        var parts = coordinates.Split(',');
+        if (parts.Length != 2)
+            return coordinates;
+
+        if (
+            TrimPart(parts[0].Trim()) is not { } latitude
+            || TrimPart(parts[1].Trim()) is not { } longitude
+            || (!latitude.Trimmed && !longitude.Trimmed)
+        )
+            return coordinates;
+
+        return $"{latitude.Text}, {longitude.Text}";
+    }
+
+    private static (string Text, bool Trimmed)? TrimPart(string part)
+    {
+        var point = part.IndexOf('.');
+        if (point < 0)
+            return null;
+        var whole = part.StartsWith('-') ? part[1..point] : part[..point];
+        var fraction = part[(point + 1)..];
+        if (
+            whole.Length == 0
+            || fraction.Length == 0
+            || !whole.All(char.IsAsciiDigit)
+            || !fraction.All(char.IsAsciiDigit)
+        )
+            return null;
+        return fraction.Length > MaxDecimalPlaces
+            ? (part[..(point + 1 + MaxDecimalPlaces)], true)
+            : (part, false);
+    }
+
     public static bool IsWithinRange(string coordinates)
     {
         var parts = coordinates.Split(',');
@@ -34,6 +80,10 @@ public static class CoordinatesValidation
         return latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180;
     }
 
+    // RA-914: the request models trim Coordinates with TrimToMaxDecimalPlaces as they are set, so
+    // by the time this runs a value with more than 10 d.p. has already been cut to 10 (and so also
+    // fits MaximumLength). The 10 d.p. ceiling in FormatRegex therefore never refuses anything
+    // from a request; only the 4 d.p. minimum, the shape and the range still can.
     public static IRuleBuilderOptions<T, string?> ValidCoordinates<T>(
         this IRuleBuilderInitial<T, string?> ruleBuilder
     ) =>

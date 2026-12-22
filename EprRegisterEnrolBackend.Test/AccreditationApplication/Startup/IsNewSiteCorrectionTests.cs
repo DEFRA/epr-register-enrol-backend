@@ -188,13 +188,15 @@ public sealed class IsNewSiteCorrectionTests : IDisposable
             _factory,
             NullLoggerFactory.Instance
         );
-        // ReEx holds sites 1 and 2 on the registration.
+        // ReEx holds sites 1 and 2 on the registration. RA-928: the scanner asks for an
+        // overseas-sites 404 to fail the lookup, so a site it can't check is refused.
         _reEx
             .GetAccreditationAsync(
                 ReExOrganisationId,
                 ReExRegistrationId,
                 MaterialType.Plastic,
-                2026
+                2026,
+                OverseasSitesNotFound.Fail
             )
             .Returns(
                 ReExResult<ReExAccreditationDto>.Success(

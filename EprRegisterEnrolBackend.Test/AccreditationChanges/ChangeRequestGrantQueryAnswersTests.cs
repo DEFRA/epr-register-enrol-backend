@@ -258,13 +258,111 @@ public class ChangeRequestGrantQueryAnswersTests
         ors.SiteName.Should().BeNull();
     }
 
+    // RA-933: the legacy site keeps the interim site's old number until the cut; the model holds it under the number
+    // the migration gave it, with the old one in PreviousSiteNumbers.
     [Fact]
-    public void ApplyToOrs_InterimSiteAnswerWithoutAnEntry_IsSkipped()
+    public void ApplyToOrs_InterimSiteTheMigrationRenumbered_TakesTheQueriedChange()
+    {
+        var site = LegacySite();
+        site.InterimSites.Single().SiteNumber = "SN-0101";
+        var answers = new ChangeRequestSiteAnswers
+        {
+            InterimSites =
+            [
+                new ChangeRequestInterimSiteAnswers
+                {
+                    SiteId = 7,
+                    SiteName = "Graz Hub Renamed",
+                    Country = "Austria",
+                    OperationCodes = ["R3", "R4"],
+                    AddressLine1 = "20 Strasse",
+                    TownOrCity = "Graz",
+                    Postcode = "8010",
+                    ContactName = "New Interim Contact",
+                    ContactEmail = "newinterim@example.com",
+                    ContactPhone = "0400",
+                },
+            ],
+        };
+        ChangeRequestGrant.ApplySuppliedAnswers(site, answers);
+        var ors = new OverseasSiteEntity
+        {
+            InterimSites =
+            [
+                new InterimSiteEntry
+                {
+                    SiteNumber = "003",
+                    PreviousSiteNumbers = ["SN-0101"],
+                    SiteName = "Graz Transfer Hub",
+                },
+            ],
+        };
+
+        ChangeRequestGrant.ApplySuppliedAnswers(ors, answers, site);
+
+        var entry = ors.InterimSites.Single();
+        entry.SiteNumber.Should().Be("003");
+        entry.SiteName.Should().Be("Graz Hub Renamed");
+        entry.OperationCodes.Should().Equal("R3", "R4");
+        entry.Address.Should()
+            .BeEquivalentTo(
+                new PostalAddress
+                {
+                    Country = "Austria",
+                    Line1 = "20 Strasse",
+                    TownOrCity = "Graz",
+                    Postcode = "8010",
+                }
+            );
+        entry.Contact.Should()
+            .BeEquivalentTo(
+                new ContactPerson
+                {
+                    FullName = "New Interim Contact",
+                    Email = "newinterim@example.com",
+                    Phone = "0400",
+                }
+            );
+    }
+
+    // RA-933: a legacy interim site the model holds under no number is left for the unit of work's sync to add (see
+    // ChangeRequestGrantDualWriteTests), and no other interim site takes its change.
+    [Fact]
+    public void ApplyToOrs_LegacyInterimSiteMissingFromTheModel_IsLeftForTheSync()
     {
         var site = LegacySite();
         var answers = new ChangeRequestSiteAnswers
         {
             InterimSites = [new ChangeRequestInterimSiteAnswers { SiteId = 7, SiteName = "x" }],
+        };
+        var ors = new OverseasSiteEntity
+        {
+            InterimSites =
+            [
+                new InterimSiteEntry
+                {
+                    SiteNumber = "004",
+                    PreviousSiteNumbers = ["SN-0104"],
+                    SiteName = "Other",
+                },
+            ],
+        };
+
+        var act = () => ChangeRequestGrant.ApplySuppliedAnswers(ors, answers, site);
+
+        act.Should().NotThrow();
+        ors.InterimSites.Single().SiteName.Should().Be("Other");
+    }
+
+    // An answer for an interim site the legacy site no longer holds changed nothing there either, so the model has
+    // nothing to take.
+    [Fact]
+    public void ApplyToOrs_InterimSiteAnswerNotOnTheLegacySite_IsSkipped()
+    {
+        var site = LegacySite();
+        var answers = new ChangeRequestSiteAnswers
+        {
+            InterimSites = [new ChangeRequestInterimSiteAnswers { SiteId = 99, SiteName = "x" }],
         };
         var ors = new OverseasSiteEntity();
 

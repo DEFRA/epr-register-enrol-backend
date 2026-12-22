@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.DevSeed;
+using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.Payments;
 using FluentAssertions;
 
@@ -38,4 +39,24 @@ public sealed class PaymentAgencyScenarioTests
     [Fact]
     public void The_other_dev_orgs_stay_English() =>
         DevExporterOrg.All.Where(o => o.OrgId < 50038).Should().OnlyContain(o => o.Nation == Nation.England);
+
+    // RA-932: fe-tests' resume-to-pay spec has its own Scotland org, which takes no card payments, so the operator
+    // goes straight to bank transfer. Not a payment scenario, so payment-test-data.sh never resets it.
+    [Fact]
+    public async Task The_resume_pay_org_is_seeded_in_Scotland_and_named_for_SEPA_in_the_stub_registry()
+    {
+        var org = DevExporterOrg.Find(50051)!;
+
+        org.Name.Should().Be("Resume Pay Scotland Ltd");
+        org.Nation.Should().Be(Nation.Scotland);
+        org.RegistrationNumberFor(Year).Should().Be("R26SX0500510001PL");
+        org.AccreditationNumberFor(Year).Should().Be("A26SX0500510001PL");
+        PaymentRules.RegulatorFor(org.Nation).Should().BeNull();
+        DevExporterOrg.PaymentScenarios.Should().NotContain(s => s.Org.OrgId == 50051);
+
+        var stub = await new FakeOrganisationPersistence(TimeProvider.System, includeDevExporters: true)
+            .GetByOrgIdAsync(50051);
+        stub!.SubmittedToRegulator.Should().Be("sepa");
+        stub.ReprocessingNations.Should().Equal("scotland");
+    }
 }

@@ -21,10 +21,10 @@ public partial class StubReExApiAdapterTests
         FakeOrganisationPersistence? fakeOrgs = null,
         CapturingLogger<StubReExApiAdapter>? logger = null
     ) =>
-        new StubReExApiAdapter(
+        ((IReExApiAdapter)new StubReExApiAdapter(
             fakeOrgs ?? new FakeOrganisationPersistence(),
             logger ?? (ILogger<StubReExApiAdapter>)EnabledNullLogger<StubReExApiAdapter>.Instance
-        ).GetAccreditationAsync(organisationId, registrationId, MaterialType.Plastic, 2026);
+        )).GetAccreditationAsync(organisationId, registrationId, MaterialType.Plastic, 2026);
 
     private static async Task<ReExAccreditationDto> StubAccreditationAsync(
         string organisationId,
