@@ -112,8 +112,10 @@ public static class PaymentEndpoints
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
         if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
             return notConfigured;
-        if ((await CancelOpenAttemptsAsync(previous, payments, ct) ?? PaidRefusal(charged, previous)) is { } openRefusal)
+        if (await CancelOpenAttemptsAsync(previous, payments, ct) is { } openRefusal)
             return openRefusal;
+        if (PaidRefusal(charged, previous) is { } paidOnCancel)
+            return paidOnCancel;
 
         var token = NewToken();
         var description = DescriptionFor(request, accreditation, charged.Count);
@@ -260,7 +262,7 @@ public static class PaymentEndpoints
     {
         for (var i = 0; i < previous.Count; i++)
         {
-            if (previous[i].Finished || previous[i].GovUkPay?.PaymentId is null)
+            if (!previous[i].IsOpenInGovPay)
                 continue;
             if (await payments.Lifecycle.CancelAsync(previous[i], ct) is not { } current)
                 return StatusUnknown;
@@ -319,7 +321,7 @@ public static class PaymentEndpoints
         if (payment is null || payment.OrganisationId != organisationId)
             return Results.NotFound();
 
-        if (!payment.Finished && payment.GovUkPay?.PaymentId is not null)
+        if (payment.IsOpenInGovPay)
             payment = await payments.Lifecycle.RefreshAsync(payment, PaymentHistorySources.Return, ct) ?? payment;
 
         // Also retries any work item Case Management wasn't told about last time.

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
@@ -50,6 +51,13 @@ public class PaymentRecord
     public PaymentStatus Status { get; set; }
 
     public bool Finished { get; set; }
+
+    /// <summary>
+    /// An unfinished attempt GOV.UK Pay has given an id: one it can be asked about, or asked to cancel. Not stored.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsOpenInGovPay => !Finished && GovUkPay?.PaymentId is not null;
 
     /// <summary>True for Succeeded and Received, for the one-payment-per-application index.</summary>
     public bool Paid { get; set; }

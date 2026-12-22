@@ -216,7 +216,7 @@ public sealed class PaymentLifecycle(
         var unknown = false;
         for (var i = 0; i < records.Count; i++)
         {
-            if (records[i].Finished || records[i].GovUkPay?.PaymentId is null)
+            if (!records[i].IsOpenInGovPay)
                 continue;
             if (await RefreshAsync(records[i], source, ct) is { } current)
                 records[i] = current;
@@ -242,12 +242,12 @@ public sealed class PaymentLifecycle(
         if (payment.GovUkPay.CancelRequestedAt is null)
         {
             payment.GovUkPay.CancelRequestedAt = Now;
-            if (!await store.UpdateAsync(payment, CancellationToken.None))
+            if (!await store.UpdateAsync(payment, ct))
             {
                 // Changed since it was read: one since finished is answered as it stands; one still open is unknown,
                 // as nothing was asked of GOV.UK Pay.
                 logger.LogWarning("Payment {PaymentId} changed before it could be cancelled", payment.PaymentId);
-                var stored = await store.GetAsync(payment.PaymentId, CancellationToken.None);
+                var stored = await store.GetAsync(payment.PaymentId, ct);
                 return stored is { Finished: true } ? stored : null;
             }
         }
@@ -256,7 +256,18 @@ public sealed class PaymentLifecycle(
         {
             response = await govPay.CancelPaymentAsync(service, govUkPayId, ct);
         }
-        catch (Exception ex) when (ex is GovPayNotConfiguredException or HttpRequestException or TaskCanceledException)
+        // RA-860: a service with no API key set can't be asked; the attempt is left as it stands.
+        catch (GovPayNotConfiguredException ex)
+        {
+            logger.LogError(
+                ex,
+                "GOV.UK Pay ({GovUkPayService}) is not configured, so payment {PaymentId} could not be cancelled",
+                service,
+                payment.PaymentId
+            );
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(
                 ex,
@@ -290,7 +301,7 @@ public sealed class PaymentLifecycle(
             return false;
         }
         // Read again whatever the code, but a refusal GOV.UK Pay doesn't document for this is worth looking into.
-        if (refused && response.ErrorCode != (response.HttpStatus == StatusCodes.Status409Conflict ? "P0502" : "P0501"))
+        if (refused && !IsExpectedCancelRefusal(response.HttpStatus, response.ErrorCode))
             logger.LogWarning(
                 "GOV.UK Pay ({GovUkPayService}) answered HTTP {Status} {GovUkPayCode} cancelling payment {PaymentId}; reading how it stands",
                 service,
@@ -300,6 +311,14 @@ public sealed class PaymentLifecycle(
             );
         return true;
     }
+
+    // GOV.UK Pay's documented refusals to cancel: 400 P0501 (it can't be cancelled in its current state, such as while
+    // the card is being authorised) and 409 P0502 (cancelling isn't possible, as it has already finished).
+    private const string CancelWrongStateCode = "P0501";
+    private const string CancelNotPossibleCode = "P0502";
+
+    private static bool IsExpectedCancelRefusal(int status, string? code) =>
+        code == (status == StatusCodes.Status409Conflict ? CancelNotPossibleCode : CancelWrongStateCode);
 
     // RA-720 (F29): follows up payments without the operator: closes attempts that never reached GOV.UK Pay, retries
     // Case Management for paid ones it hasn't been told about, and asks GOV.UK Pay how each open attempt ended (an
@@ -311,7 +330,7 @@ public sealed class PaymentLifecycle(
         await ExpireOrphansAsync(records);
         foreach (var paid in records.Where(p => p.Paid))
             await NotifyCaseManagementAsync(paid);
-        var open = records.Where(p => !p.Finished && p.GovUkPay?.PaymentId is not null).ToList();
+        var open = records.Where(p => p.IsOpenInGovPay).ToList();
         var unknown = 0;
         foreach (var payment in open)
         {

@@ -788,6 +788,32 @@ public sealed class PaymentEndpointsTests : IDisposable
         _govPay.Created.Should().BeEmpty();
     }
 
+    // RA-860, RA-920: a service with no API key set can't be asked to cancel; that is logged as an error, not as
+    // GOV.UK Pay being unreachable, and the earlier attempt is still unknown.
+    [Fact]
+    public async Task Create_cannot_confirm_an_earlier_attempt_when_its_GOV_UK_Pay_service_is_not_configured()
+    {
+        Client();
+        var request = Seed(Charged);
+        SeedPayment(request, PaymentMethod.GovUkPay, PaymentStatus.InProgress, finished: false);
+        _govPay.States["govpay-seeded"] = ("started", null, null);
+        _govPay.CancelThrows = new GovPayNotConfiguredException("EA");
+
+        var response = await Create(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ProblemTitle(response)).Should().Be(PaymentEndpoints.StatusUnknownTitle);
+        _govPay.Created.Should().BeEmpty();
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e =>
+                e.LogLevel == LogLevel.Error
+                && e.Message.Contains("is not configured, so payment")
+                && e.Message.Contains("could not be cancelled")
+            );
+        _lifecycleLog.Entries.Should().NotContain(e => e.Message.Contains("could not be reached to cancel payment"));
+    }
+
     // RA-920: nothing is cancelled for a request refused anyway; its open attempt expires in GOV.UK Pay.
     [Fact]
     public async Task Create_does_not_cancel_an_earlier_attempt_for_a_request_paying_by_bank_transfer()
@@ -1072,7 +1098,7 @@ public sealed class PaymentEndpointsTests : IDisposable
             PaymentStatus.Created,
             finished: false,
             govUkPayId: null,
-            createdAt: DateTime.UtcNow
+            createdAt: _clock.GetUtcNow().UtcDateTime
         );
 
         var response = await Create(request);
@@ -1094,7 +1120,7 @@ public sealed class PaymentEndpointsTests : IDisposable
             PaymentStatus.Created,
             finished: false,
             govUkPayId: null,
-            createdAt: DateTime.UtcNow
+            createdAt: _clock.GetUtcNow().UtcDateTime
         );
 
         var response = await Create(request);
