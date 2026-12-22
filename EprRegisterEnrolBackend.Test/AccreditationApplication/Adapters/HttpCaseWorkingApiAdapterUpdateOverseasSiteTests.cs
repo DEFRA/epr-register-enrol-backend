@@ -389,6 +389,64 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         site["operationCodes"]!.AsArray().Should().BeEmpty();
     }
 
+    // RA-935: the added answers join every proposed detail as sent without them: none is dropped or changed.
+    [Fact]
+    public async Task An_updates_added_answers_keep_every_proposed_detail()
+    {
+        var accreditation = AccreditationLackingAnswers(902501);
+        var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0033", (902501, "IYC-ORS-2026-00033"))));
+        var update = Update(902501, "001", "Gdansk Recycling Renamed");
+        update.Proposed = new OverseasSiteDetails
+        {
+            SiteName = "Gdansk Recycling Renamed",
+            AddressLine1 = "1 Quay",
+            AddressLine2 = "Unit 2",
+            TownOrCity = "Gdansk",
+            ContactName = "Ola Nowak",
+            ContactEmail = "ola@example.com",
+            ContactPhone = "0048 58 000 0000",
+            RepatriatedLoads = "Returned by sea",
+            StateOrRegion = "Pomerania",
+            Postcode = "80-001",
+            Country = "Poland",
+            Coordinates = "54.35, 18.65",
+        };
+        update.Answers = new ChangeRequestSiteAnswers
+        {
+            BaselCodes = ["B3011", "A1181", "GC030"],
+            OperationCodes = ["R3"],
+            ConditionsOfExport = true,
+        };
+
+        await AdapterFor(handler).SubmitChangeRequestAsync(Request(update), accreditation, Ct);
+
+        var proposed = handler.Bodies.Single()["payload"]!["sites"]![0]!["proposed"]!.AsObject();
+        proposed.ToDictionary(p => p.Key, p => p.Value?.ToJsonString())
+            .Should()
+            .BeEquivalentTo(
+                new Dictionary<string, string?>
+                {
+                    ["siteName"] = "\"Gdansk Recycling Renamed\"",
+                    ["addressLine1"] = "\"1 Quay\"",
+                    ["addressLine2"] = "\"Unit 2\"",
+                    ["townOrCity"] = "\"Gdansk\"",
+                    ["contactName"] = "\"Ola Nowak\"",
+                    ["contactEmail"] = "\"ola@example.com\"",
+                    ["contactPhone"] = "\"0048 58 000 0000\"",
+                    ["repatriatedLoads"] = "\"Returned by sea\"",
+                    ["stateOrRegion"] = "\"Pomerania\"",
+                    ["postcode"] = "\"80-001\"",
+                    ["country"] = "\"Poland\"",
+                    ["coordinates"] = "\"54.35, 18.65\"",
+                    ["code1"] = "\"B3011\"",
+                    ["code2"] = "\"A1181\"",
+                    ["code3"] = "\"GC030\"",
+                    ["operationCodes"] = "[\"R3\"]",
+                    ["conditionsOfExport"] = "true",
+                }
+            );
+    }
+
     // RA-935: nothing extra when the update adds nothing, or when the ORS has come to hold what it added (the grant
     // leaves a held value alone, so it is not offered to Case Management as a change).
     [Fact]

@@ -185,18 +185,36 @@ public static class QueriedItemEndpoints
         AccreditationChangeEndpoints.ChangeServices services
     )
     {
-        // RA-935: an approved ORS's update may add the accreditation answers the ORS lacks, which needs the item and its
-        // ORS, so the body is checked once they are loaded.
+        // The body is checked before the item is found. RA-935: but for the accreditation answers an approved ORS's
+        // update may add (QueriedItemRules.AddableOrsFields), which need the item and its ORS.
+        var locked = QueriedItemRules.LockedViolations(
+            body,
+            interim: false,
+            addable: QueriedItemRules.AccreditationAnswerFields
+        );
+        if (locked.Count > 0)
+            return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
+        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
+
         var (error, queried) = await load();
         if (error is not null)
             return error;
         var item = queried!.Item;
-        var addable = QueriedItemRules.AddableOrsFields(item, queried.Site, queried.Request.MaterialType);
 
-        var locked = QueriedItemRules.LockedViolations(body, interim: false, addable: addable);
+        // RA-935: an accreditation answer is locked unless the item may add it, and held to an add's rules if so.
+        var addable = QueriedItemRules.AddableOrsFields(item, queried.Site, queried.Request.MaterialType);
+        locked = QueriedItemRules.LockedViolations(body, interim: false, addable: addable);
         if (locked.Count > 0)
             return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
-        var validation = await validator.ValidateAsync(body, services.CancellationToken);
+        validation = await validator.ValidateAsync(
+            new ValidationContext<PatchQueriedSiteRequest>(body)
+            {
+                RootContextData = { [PatchQueriedSiteRequestValidator.AddableContextKey] = addable },
+            },
+            services.CancellationToken
+        );
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
 

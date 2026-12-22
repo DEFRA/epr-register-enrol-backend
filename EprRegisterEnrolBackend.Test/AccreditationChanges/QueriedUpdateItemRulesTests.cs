@@ -123,11 +123,11 @@ public class QueriedUpdateItemRulesTests
         QueriedItemRules.HasNoAccreditationAnswers(Update(registered: true)).Should().BeTrue();
         QueriedItemRules.HasNoAccreditationAnswers(Update()).Should().BeFalse();
         QueriedItemRules
-            .EditableOrsFieldsOf(Update(registered: true))
+            .EditableOrsFieldsOf(Update(registered: true), [])
             .Should()
             .NotContain([QueriedItemRules.RejectedLoadsArrangements, ChangeRequestRules.BesEvidence]);
         QueriedItemRules
-            .EditableOrsFieldsOf(Update())
+            .EditableOrsFieldsOf(Update(), [])
             .Should()
             .Contain([QueriedItemRules.RejectedLoadsArrangements, ChangeRequestRules.BesEvidence]);
     }

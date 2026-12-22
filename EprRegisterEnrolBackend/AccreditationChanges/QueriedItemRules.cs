@@ -344,34 +344,39 @@ public static class QueriedItemRules
         item.IsUpdate ? UpdateOverseasSiteRules.AddableFields(site, item, material) : [];
 
     /// <summary>
+    /// RA-935: every accreditation answer an item may add (<see cref="AddableOrsFields"/>), whether this one may or
+    /// not: what a body's checks before the item is found leave for after.
+    /// </summary>
+    public static readonly IReadOnlyList<string> AccreditationAnswerFields =
+    [
+        ChangeRequestRules.OperationCodes,
+        BaselCodes,
+        ChangeRequestRules.ConditionsOfExport,
+    ];
+
+    /// <summary>
     /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
     /// evidence; RA-856: nor does an update of a registered ORS. RA-935: plus those it may add
     /// (<see cref="AddableOrsFields"/>).
     /// </summary>
-    public static IReadOnlyList<string> EditableOrsFieldsOf(
-        ChangeRequestSite item,
-        IReadOnlyCollection<string>? addable = null
-    )
+    public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item, IReadOnlyCollection<string> addable)
     {
         IReadOnlyList<string> editable = HasNoAccreditationAnswers(item)
             ? [.. EditableOrsFields.Where(f => f is not (RejectedLoadsArrangements or ChangeRequestRules.BesEvidence))]
             : EditableOrsFields;
-        return addable is { Count: > 0 } ? [.. editable, .. addable] : editable;
+        return addable.Count > 0 ? [.. editable, .. addable] : editable;
     }
 
     /// <summary>
     /// RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads). RA-935:
     /// less those it may add (<see cref="AddableOrsFields"/>).
     /// </summary>
-    public static IReadOnlyList<string> LockedOrsFieldsOf(
-        ChangeRequestSite item,
-        IReadOnlyCollection<string>? addable = null
-    )
+    public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item, IReadOnlyCollection<string> addable)
     {
         IReadOnlyList<string> locked = HasNoAccreditationAnswers(item)
             ? [.. LockedOrsFields, RejectedLoadsArrangements]
             : LockedOrsFields;
-        return addable is { Count: > 0 } ? [.. locked.Where(f => !addable.Contains(f))] : locked;
+        return addable.Count > 0 ? [.. locked.Where(f => !addable.Contains(f))] : locked;
     }
 
     private static void ApplyFields<TAnswers, TBase>(
@@ -727,6 +732,17 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
     private static bool IsInterim(ValidationContext<PatchQueriedSiteRequest> context) =>
         context.RootContextData.TryGetValue(InterimContextKey, out var value) && value is true;
 
+    /// <summary>
+    /// RA-935: set in the validation context's root data to the ORS fields the queried item may add
+    /// (<see cref="QueriedItemRules.AddableOrsFields"/>); only those are held to an add's rules.
+    /// </summary>
+    internal const string AddableContextKey = "addable";
+
+    private static bool IsAddable(ValidationContext<PatchQueriedSiteRequest> context, string field) =>
+        context.RootContextData.TryGetValue(AddableContextKey, out var value)
+        && value is IReadOnlyCollection<string> addable
+        && addable.Contains(field);
+
     public PatchQueriedSiteRequestValidator()
     {
         AddRules(QueriedItemRules.OrsFields.Select(f => (f.Key, f.FromBody, f.Required)), interim: false);
@@ -750,21 +766,21 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
 
         // RA-935: the ORS's recycling operations and Basel/OECD codes, which an approved ORS's update may add while the
         // ORS holds none (the endpoint refuses them otherwise), with an add's rules
-        // (PatchChangeRequestSiteRequestValidator).
+        // (PatchChangeRequestSiteRequestValidator). Only those the item may add are checked: recycling operations it
+        // may not, sent back as the ORS holds them (or empty), are no change, and the endpoint refuses its other ones.
         RuleFor(r => r.OperationCodes)
-            .NotEmpty()
-            .WithMessage("operationCodes must not be empty.")
-            .Must(codes => codes!.TrueForAll(RecyclingOperationCodes.AllCodes.Contains))
-            .WithMessage($"operationCodes must each be one of: {string.Join(", ", RecyclingOperationCodes.AllCodes)}.")
-            .Must(codes => RecyclingOperationCodes.HasMandatoryOrsCode(codes!))
-            .WithMessage(
-                $"operationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
+            .ChangeRequestOperationCodes()
+            .When(
+                (r, ctx) =>
+                    !IsInterim(ctx) && IsAddable(ctx, ChangeRequestRules.OperationCodes) && r.OperationCodes is not null
             )
-            .When((r, ctx) => !IsInterim(ctx) && r.OperationCodes is not null)
             .OverridePropertyName(ChangeRequestRules.OperationCodes);
         RuleFor(r => r.BaselCodes)
             .ChangeRequestBaselCodes()
-            .When((r, ctx) => !IsInterim(ctx) && r.BaselCodes is not null)
+            .When(
+                (r, ctx) =>
+                    !IsInterim(ctx) && IsAddable(ctx, ChangeRequestRules.BaselCodes) && r.BaselCodes is not null
+            )
             .OverridePropertyName(ChangeRequestRules.BaselCodes);
     }
 

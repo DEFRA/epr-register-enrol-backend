@@ -870,6 +870,36 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         Assert.True(ors.ConditionsOfExport);
     }
 
+    // RA-935: the model's ORS is written the answers only where it holds none itself, as the legacy site is, though
+    // the two have drifted apart.
+    [Fact]
+    public async Task ApprovedUpdate_LeavesTheAnswersTheModelOrsHolds_ThoughTheLegacySiteLacksThem()
+    {
+        var application = await SubmittedUpdateAsync(WithoutAccreditationAnswers, AddedAnswers);
+        await MigrateAsync(application);
+        var held = await OrsAsync(UpdatedOrsId);
+        held.BaselOecdCodes = ["A1181"];
+        held.OperationCodes = ["R4"];
+        held.ConditionsOfExport = true;
+        await Stores.OverseasSites.Versions.UpdateAsync(
+            held,
+            held.Version,
+            new ChangeInfo { Reason = ChangeReason.ReExRefresh },
+            cancellationToken: Ct
+        );
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.Equal(("B3011", "GC030"), (site.Code1, site.Code2));
+        var ors = await OrsAsync(UpdatedOrsId);
+        Assert.Equal(["A1181"], ors.BaselOecdCodes);
+        Assert.Equal(["R4"], ors.OperationCodes);
+        Assert.True(ors.ConditionsOfExport);
+        Assert.Equal("Site 001 Renamed", ors.SiteName);
+    }
+
     private static InterimSiteEntry ModelInterim(OverseasSiteEntity ors, string siteNumber) =>
         Assert.Single(ors.InterimSites, i => i.SiteNumber == siteNumber);
 

@@ -219,6 +219,44 @@ public sealed class QueriedUpdateAddedAnswersEndpointTests : IDisposable
         Strings(item.GetProperty("query").GetProperty("lockedFields")).Should().Contain(field);
     }
 
+    // As before RA-935: the recycling operations the ORS holds, sent back empty, are no change, not a refused one.
+    [Fact]
+    public async Task EmptyOperationCodes_AreANoOp_WhenTheOrsHoldsThem()
+    {
+        Site.OperationCodes = ["R3"];
+        await Queried();
+
+        var response = await PatchJson("""{"operationCodes":[]}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+        Item().Answers.OperationCodes.Should().BeNull();
+    }
+
+    // As before RA-935: a body refused whatever the item is (a locked field, a blank required one) is refused before
+    // the item is looked up, so a missing or unqueried item answers as an existing queried one does.
+    [Theory]
+    [InlineData("""{"country":"Spain"}""", HttpStatusCode.UnprocessableEntity, true)]
+    [InlineData("""{"country":"Spain"}""", HttpStatusCode.UnprocessableEntity, false)]
+    [InlineData("""{"siteName":""}""", HttpStatusCode.BadRequest, true)]
+    [InlineData("""{"siteName":""}""", HttpStatusCode.BadRequest, false)]
+    public async Task ABodyRefusedWhateverTheItem_IsRefused_BeforeTheItemIsFound(
+        string json,
+        HttpStatusCode expected,
+        bool missing
+    )
+    {
+        SeedRequest(MaterialType.Steel);
+        var itemId = missing ? Guid.NewGuid() : Item().ItemId;
+
+        var response = await _client.PatchAsync(
+            $"{Base}/items/{itemId}/answers",
+            new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            Ct
+        );
+
+        response.StatusCode.Should().Be(expected);
+    }
+
     [Fact]
     public async Task ConditionsOfExport_StayLocked_ForAMaterialTheyDoNotApplyTo()
     {

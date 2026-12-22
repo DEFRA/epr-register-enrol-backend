@@ -179,8 +179,8 @@ public static class UpdateOverseasSiteRules
     /// </summary>
     public static Dictionary<string, string[]> WithoutLockedOrsFieldErrors(
         ValidationResult validation,
-        IReadOnlyCollection<string>? addable = null
-    ) => WithoutErrorsOn(validation, [.. s_lockedOrsFields.Where(f => addable?.Contains(f) != true)]);
+        IReadOnlyCollection<string> addable
+    ) => WithoutErrorsOn(validation, [.. s_lockedOrsFields.Where(f => !addable.Contains(f))]);
 
     /// <summary>
     /// RA-682 AC04: validation errors with those on a changed interim site's country and recycling operations left
@@ -210,13 +210,13 @@ public static class UpdateOverseasSiteRules
     public static Dictionary<string, string[]> ChangedLockedOrsFields(
         OverseasSiteModel site,
         PatchChangeRequestSiteRequest body,
-        IReadOnlyCollection<string>? addable = null
+        IReadOnlyCollection<string> addable
     )
     {
         var changed = new Dictionary<string, string[]>();
         void Locked(string field, bool isChanged)
         {
-            if (isChanged && addable?.Contains(field) != true)
+            if (isChanged && !addable.Contains(field))
                 changed[field] = [$"{field} {LockedOrsFieldMessage}"];
         }
         Locked(ChangeRequestRules.Country, body.Country is not null && !SameText(body.Country, site.Country));

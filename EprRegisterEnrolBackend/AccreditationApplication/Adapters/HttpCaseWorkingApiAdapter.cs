@@ -540,22 +540,22 @@ public class HttpCaseWorkingApiAdapter(
     /// shows each as changed from blank, and ManagementBe reads a later query response's "from" from them. Sent as
     /// they are when the update adds none.
     /// </summary>
-    private static object? ProposedForCaseManagement(OverseasSiteDetails? proposed, ChangeRequestSiteAnswers added)
+    private static CaseManagementProposedDetails? ProposedForCaseManagement(
+        OverseasSiteDetails? proposed,
+        ChangeRequestSiteAnswers added
+    )
     {
         if (added is { BaselCodes: null, OperationCodes: null, ConditionsOfExport: null })
-            return proposed;
-        var details = JsonSerializer.SerializeToNode(proposed ?? new OverseasSiteDetails(), JsonOptions)!.AsObject();
+            return CaseManagementProposedDetails.From(proposed);
         var (code1, code2, code3) = BaselOecdCodes.ToSlots(added.BaselCodes);
-        foreach (var (key, code) in new[] { ("code1", code1), ("code2", code2), ("code3", code3) })
+        return CaseManagementProposedDetails.From(proposed ?? new OverseasSiteDetails()) with
         {
-            if (code is not null)
-                details[key] = code;
-        }
-        if (added.OperationCodes is { } operations)
-            details["operationCodes"] = new JsonArray([.. operations.Select(c => JsonValue.Create(c))]);
-        if (added.ConditionsOfExport is { } conditions)
-            details["conditionsOfExport"] = conditions;
-        return details;
+            Code1 = code1,
+            Code2 = code2,
+            Code3 = code3,
+            OperationCodes = added.OperationCodes is { } operations ? [.. operations] : proposed?.OperationCodes,
+            ConditionsOfExport = added.ConditionsOfExport,
+        };
     }
 
     private static CaseManagementSite AddForCaseManagement(OverseasSiteModel? ors, ChangeRequestSite site)
@@ -627,7 +627,7 @@ public class HttpCaseWorkingApiAdapter(
             InterimSites = [],
             BesEvidence = BesEvidenceFiles(null),
             Previous = site.Previous,
-            Proposed = site.Proposed,
+            Proposed = CaseManagementProposedDetails.From(site.Proposed),
             InterimSiteChanges = [],
             ChargePence = 0,
         };
@@ -1696,11 +1696,59 @@ public class HttpCaseWorkingApiAdapter(
         // RA-682: an update's details as they were and as proposed, and its interim site changes.
         public OverseasSiteDetails? Previous { get; init; }
         // RA-935: an approved ORS's update's proposed details also carry the answers it adds (ProposedForCaseManagement).
-        public object? Proposed { get; init; }
+        public CaseManagementProposedDetails? Proposed { get; init; }
         public List<InterimSiteChange>? InterimSiteChanges { get; init; }
 
         // RA-682 AC02: the BES evidence files an update adds to the ORS's own (BesEvidence). Absent when it adds none.
         public object? AddedBesEvidence { get; init; }
+    }
+
+    /// <summary>
+    /// RA-935: an update's proposed details as Case Management takes them: <see cref="OverseasSiteDetails"/>, in its
+    /// order, and the accreditation answers the update adds to an approved ORS that holds none, under the keys Case
+    /// Management holds them by on a site (<see cref="ProposedForCaseManagement"/>). Nulls are dropped by JsonOptions,
+    /// so an update that adds none sends its details alone.
+    /// </summary>
+    private sealed record CaseManagementProposedDetails
+    {
+        public string? SiteName { get; init; }
+        public string? AddressLine1 { get; init; }
+        public string? AddressLine2 { get; init; }
+        public string? TownOrCity { get; init; }
+        public string? ContactName { get; init; }
+        public string? ContactEmail { get; init; }
+        public string? ContactPhone { get; init; }
+        public string? RepatriatedLoads { get; init; }
+        public string? StateOrRegion { get; init; }
+        public string? Postcode { get; init; }
+        public string? Country { get; init; }
+        public string? Coordinates { get; init; }
+        public List<string>? OperationCodes { get; init; }
+        public string? Code1 { get; init; }
+        public string? Code2 { get; init; }
+        public string? Code3 { get; init; }
+        public bool? ConditionsOfExport { get; init; }
+
+        [return: NotNullIfNotNull(nameof(details))]
+        public static CaseManagementProposedDetails? From(OverseasSiteDetails? details) =>
+            details is null
+                ? null
+                : new()
+                {
+                    SiteName = details.SiteName,
+                    AddressLine1 = details.AddressLine1,
+                    AddressLine2 = details.AddressLine2,
+                    TownOrCity = details.TownOrCity,
+                    ContactName = details.ContactName,
+                    ContactEmail = details.ContactEmail,
+                    ContactPhone = details.ContactPhone,
+                    RepatriatedLoads = details.RepatriatedLoads,
+                    StateOrRegion = details.StateOrRegion,
+                    Postcode = details.Postcode,
+                    Country = details.Country,
+                    Coordinates = details.Coordinates,
+                    OperationCodes = details.OperationCodes,
+                };
     }
 
     // RA-659: a change request site names the accreditation application its item belongs to, null for a

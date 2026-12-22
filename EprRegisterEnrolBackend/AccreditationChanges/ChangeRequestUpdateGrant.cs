@@ -154,7 +154,8 @@ internal static class ChangeRequestUpdateGrant
         if (!interimOnly)
         {
             ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
-            ChangeRequestGrant.ApplySuppliedAnswers(site, added);
+            if (AddsAny(added))
+                ChangeRequestGrant.ApplySuppliedAnswers(site, added);
         }
         var interims = ApplyInterimChanges(site, item, validFrom, inTransaction: session is not null);
         if (!interimOnly)
@@ -181,6 +182,20 @@ internal static class ChangeRequestUpdateGrant
 
         return null;
     }
+
+    // RA-935: whether the update adds an accreditation answer; a grant that adds none applies only what it did before.
+    private static bool AddsAny(ChangeRequestSiteAnswers added) =>
+        added.BaselCodes is not null || added.OperationCodes is not null || added.ConditionsOfExport is not null;
+
+    // RA-935: the added answers the model's ORS holds none of itself, so one it holds is never overwritten, though the
+    // legacy site lacked it.
+    private static ChangeRequestSiteAnswers NotHeldBy(OverseasSiteEntity ors, ChangeRequestSiteAnswers added) =>
+        new()
+        {
+            BaselCodes = ors.BaselOecdCodes.Count == 0 ? added.BaselCodes : null,
+            OperationCodes = ors.OperationCodes.Count == 0 ? added.OperationCodes : null,
+            ConditionsOfExport = ors.ConditionsOfExport is null ? added.ConditionsOfExport : null,
+        };
 
     private static DateTime ToMilliseconds(DateTime instant)
     {
@@ -504,7 +519,7 @@ internal static class ChangeRequestUpdateGrant
         if (!interimOnly)
         {
             ApplyDetails(ors, UpdateOverseasSiteRules.GrantedDetails(Details(ors), item));
-            ChangeRequestGrant.ApplySuppliedAnswers(ors, addedAnswers, site);
+            ChangeRequestGrant.ApplySuppliedAnswers(ors, NotHeldBy(ors, addedAnswers), site);
         }
         foreach (var (interim, status) in interims)
             ApplyInterim(ors, interim, status);
