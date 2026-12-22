@@ -194,7 +194,7 @@ public static class PreMigrationChecks
         );
         // ... and one whose number another ORS of the registration already holds. A site's interim sites are its list,
         // or the older singular one when the list is empty (InterimSiteSync.All, which the migrator reads). A site with
-        // no ORS id is its own ORS in each application (the migrator keys it by application and site id).
+        // a null ORS id (only null: the migrator groups every "" site of a registration as one ORS) is its own ORS in each application (the migrator keys it by application and site id).
         yield return new Check(
             "M2",
             "interim site number held by 2+ ORSs of a registration (renumbered)",
@@ -219,7 +219,7 @@ public static class PreMigrationChecks
                     { $group: {
                         _id: { o: "$organisationId", r: "$registrationId", n: "$interims.siteNumber" },
                         values: { $addToSet: { $cond: [
-                            { $in: [{ $ifNull: ["$overseasSites.sites.orsId", ""] }, [""]] },
+                            { $eq: [{ $ifNull: ["$overseasSites.sites.orsId", null] }, null] },
                             { $concat: [{ $toString: "$_id" }, ":", { $toString: { $ifNull: ["$overseasSites.sites.siteId", ""] } }] },
                             "$overseasSites.sites.orsId"] } },
                         ids: { $addToSet: "$_id" } } }

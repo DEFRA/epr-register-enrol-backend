@@ -521,6 +521,20 @@ public sealed class PreMigrationChecksTests : IDisposable
     }
 
     [Fact]
+    public async Task M2_SitesWithAnEmptyOrsId_AreOneOrsPerRegistration_AsTheMigratorGroupsThem()
+    {
+        await _applications.InsertManyAsync(
+            [
+                App(("overseasSites", Sites(Ors("", "001")))),
+                App(("overseasSites", Sites(Ors("", "001")))),
+            ],
+            cancellationToken: Ct
+        );
+
+        (await CountAsync("M2")).Should().Be(0);
+    }
+
+    [Fact]
     public async Task M2_SitesWithNoOrsId_AreEachTheirOwnOrsPerApplication()
     {
         await _applications.InsertManyAsync(
