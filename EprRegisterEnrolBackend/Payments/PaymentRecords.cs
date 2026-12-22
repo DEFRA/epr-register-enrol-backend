@@ -78,6 +78,16 @@ internal static class PaymentRecords
     /// </summary>
     internal static bool MoneyTaken(PaymentRecord payment) =>
         !payment.Paid && payment.Method == PaymentMethod.GovUkPay && payment.GovUkPay?.State?.Status == "success";
+
+    /// <summary>
+    /// RA-920: why the service cancelled the attempt, when GOV.UK Pay has it cancelled (CancelledByService) and the
+    /// service asked for that (CancelRequestedAt). A cancel saved before the reason was recorded was for a new payment.
+    /// Null when the service didn't cancel it (cancelled in GOV.UK Pay's admin tool, say, or paid before the cancel).
+    /// </summary>
+    internal static CancelReason? ServiceCancelReason(PaymentRecord payment) =>
+        payment.Status == PaymentStatus.CancelledByService && payment.GovUkPay?.CancelRequestedAt is not null
+            ? payment.GovUkPay.CancelReason ?? CancelReason.NewPayment
+            : null;
 }
 
 /// <summary>What a new payment starts as: how it is paid, its first status and the reference the operator quotes.</summary>

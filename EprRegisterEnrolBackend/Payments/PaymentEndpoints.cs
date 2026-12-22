@@ -18,6 +18,8 @@ namespace EprRegisterEnrolBackend.Payments;
 /// <item>GOV.UK Pay sends the operator back to the frontend's return URL, which carries only our token.</item>
 /// <item>GET <c>payments/{token}</c> asks GOV.UK Pay for the outcome, records it and answers with it.</item>
 /// </list>
+/// RA-920: POST <c>requests/{requestId}/payments/cancel-open</c> cancels any unfinished card attempt for the request
+/// when the operator chooses bank transfer instead.
 /// An operator who pays and never comes back is followed up by <see cref="OpenPaymentFollowUpService"/>; GOV.UK Pay
 /// webhooks are not used.
 /// </summary>
@@ -52,6 +54,7 @@ public static class PaymentEndpoints
             );
 
         group.MapPost("requests/{requestId}/payments", CreatePayment);
+        group.MapPost("requests/{requestId}/payments/cancel-open", CancelOpenPayment);
         group.MapGet("payments/{token}", GetPayment);
         group.MapGet("requests/{requestId}/payment-status", GetRequestPaymentStatus);
         group.MapGet("payment-status", GetPaymentStatuses);
@@ -79,23 +82,16 @@ public static class PaymentEndpoints
         var logger = payments.LoggerFactory.CreateLogger(typeof(PaymentEndpoints));
         var config = payments.Config.Value;
 
-        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedAsync(
+        var (error, accreditation, request) = await LoadPayableRequestAsync(
             organisationId,
             applicationId,
+            requestId,
             changes
         );
         if (error is not null)
             return error;
 
-        var request = (await changes.Requests.ListAsync(organisationId, applicationId, ct)).FirstOrDefault(r =>
-            r.RequestId == requestId
-        );
-        if (request is null)
-            return Results.NotFound();
-        if (RequestRefusal(accreditation!, request) is { } requestRefusal)
-            return requestRefusal;
-
-        var charged = PaymentRules.ChargedItems(request);
+        var charged = PaymentRules.ChargedItems(request!);
         if (charged.Count == 0)
             return Problem(NothingToPay, StatusCodes.Status409Conflict);
 
@@ -112,7 +108,7 @@ public static class PaymentEndpoints
             return Problem(OverLimit, StatusCodes.Status422UnprocessableEntity, OverCardLimitTitle);
         if (NotConfiguredRefusal(regulator, config, logger) is { } notConfigured)
             return notConfigured;
-        if (await CancelOpenAttemptsAsync(previous, payments, ct) is { } openRefusal)
+        if (await CancelOpenAttemptsAsync(previous, CancelReason.NewPayment, payments, ct) is { } openRefusal)
             return openRefusal;
         if (PaidRefusal(charged, previous) is { } paidOnCancel)
             return paidOnCancel;
@@ -185,6 +181,74 @@ public static class PaymentEndpoints
         return Results.Ok(new CreatePaymentResponse(payment.PaymentId, response.NextUrl));
     }
 
+    // The Submitted request, by id, that its granted accreditation pays for, or why it can't be paid for: the
+    // accreditation's refusal, 404 for no such (or unsubmitted) request, or 409 for one its accreditation doesn't pay.
+    private static async Task<(
+        IResult? Error,
+        AccreditationApplicationModel? Accreditation,
+        AccreditationChangeRequest? Request
+    )> LoadPayableRequestAsync(
+        string organisationId,
+        string applicationId,
+        string requestId,
+        AccreditationChangeEndpoints.ChangeServices changes
+    )
+    {
+        var (error, accreditation) = await AccreditationChangeEndpoints.LoadGrantedAsync(
+            organisationId,
+            applicationId,
+            changes
+        );
+        if (error is not null)
+            return (error, null, null);
+
+        var request = (
+            await changes.Requests.ListAsync(organisationId, applicationId, changes.CancellationToken)
+        ).FirstOrDefault(r => r.RequestId == requestId);
+        if (request is null)
+            return (Results.NotFound(), null, null);
+        return (RequestRefusal(accreditation!, request), accreditation, request);
+    }
+
+    // RA-920: the operator chose bank transfer (each way into the bank details page asks this first), so any
+    // unfinished card attempt for the request is cancelled with GOV.UK Pay, reason BankTransfer: it can't then also
+    // be paid in an old GOV.UK Pay tab. 204 once none is left open; asking again is harmless. Refused as creating a
+    // payment is: paid (now, or found paid when GOV.UK Pay won't cancel it) is 409 already-paid (or
+    // paying-by-bank-transfer once the regulator is recording one); still being paid is 409 payment-in-progress;
+    // GOV.UK Pay can't say how one stands is 503 payment-status-unknown. An agency that takes no card payments (or a
+    // request with no charge) has nothing to cancel: 204, GOV.UK Pay isn't asked and nothing is logged. The card
+    // limit doesn't apply: bank transfer is the way round it.
+    private static async Task<IResult> CancelOpenPayment(
+        string organisationId,
+        string applicationId,
+        string requestId,
+        [AsParameters] AccreditationChangeEndpoints.ChangeServices changes,
+        [AsParameters] PaymentServices payments
+    )
+    {
+        var ct = changes.CancellationToken;
+        var (error, accreditation, request) = await LoadPayableRequestAsync(
+            organisationId,
+            applicationId,
+            requestId,
+            changes
+        );
+        if (error is not null)
+            return error;
+
+        var charged = PaymentRules.ChargedItems(request!);
+        var regulator = PaymentRules.RegulatorFor(accreditation!.Nation);
+        if (charged.Count == 0 || !payments.Config.Value.TakesCardsFor(regulator))
+            return Results.NoContent();
+
+        var previous = await payments.Lifecycle.PaymentsForAsync(charged, ct);
+        await payments.Lifecycle.ExpireOrphansAsync(previous);
+        return await RecheckRefusalAsync(charged, previous, payments, ct)
+            ?? await CancelOpenAttemptsAsync(previous, CancelReason.BankTransfer, payments, ct)
+            ?? PaidRefusal(charged, previous)
+            ?? Results.NoContent();
+    }
+
     // An attempt left open (the operator never came back) is checked with GOV.UK Pay first: it may have finished, so
     // the request may now be paid. RA-777 AC08: when GOV.UK Pay can't be asked, no new payment is started.
     private static async Task<IResult?> RecheckRefusalAsync(
@@ -248,14 +312,16 @@ public static class PaymentEndpoints
     }
 
     // RA-920: an attempt still open once rechecked (the operator left GOV.UK Pay without finishing) doesn't block a
-    // new one, whatever its age: it is cancelled with GOV.UK Pay, so no money can be taken for it, and saved finished
-    // before the new attempt is inserted (the one-open-attempt index stays the backstop). Asked just before the new
-    // attempt is started, so nothing is cancelled for a request that is refused anyway. Each element of previous is
+    // new one, whatever its age, or a bank transfer (reason says which): it is cancelled with GOV.UK Pay, so no money
+    // can be taken for it, and saved finished before any new attempt is inserted (the one-open-attempt index stays
+    // the backstop). Creating a payment asks just before the new attempt is started, so nothing is cancelled for a
+    // request that is refused anyway. Callers recheck previous first (RecheckRefusalAsync). Each element of previous is
     // replaced with the record as now saved, so one GOV.UK Pay says has since been paid is refused as paid. One whose
     // card is being authorised can't be cancelled and is still in progress; one GOV.UK Pay can't be asked about is
     // unknown, so no new payment is started (RA-777 AC08).
     private static async Task<IResult?> CancelOpenAttemptsAsync(
         List<PaymentRecord> previous,
+        CancelReason reason,
         PaymentServices payments,
         CancellationToken ct
     )
@@ -264,7 +330,7 @@ public static class PaymentEndpoints
         {
             if (!previous[i].IsOpenInGovPay)
                 continue;
-            if (await payments.Lifecycle.CancelAsync(previous[i], ct) is not { } current)
+            if (await payments.Lifecycle.CancelAsync(previous[i], reason, ct) is not { } current)
                 return StatusUnknown;
             previous[i] = current;
             if (!current.Finished)

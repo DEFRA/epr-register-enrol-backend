@@ -152,6 +152,14 @@ public class GovUkPayDetails
     /// a new payment, not as a failure. Null unless the service cancelled it.
     /// </summary>
     public DateTime? CancelRequestedAt { get; set; }
+
+    /// <summary>
+    /// RA-920: why the service cancelled this attempt, saved with <see cref="CancelRequestedAt"/>: so the operator could
+    /// start a new card payment, or because they chose to pay by bank transfer instead. Null on a cancel saved before
+    /// the reason was recorded, which was always for a new payment.
+    /// </summary>
+    [BsonRepresentation(BsonType.String)]
+    public CancelReason? CancelReason { get; set; }
 }
 
 public class GovUkPayState
@@ -194,6 +202,16 @@ public enum PaymentMethod
 {
     GovUkPay,
     Offline,
+}
+
+/// <summary>RA-920: why the service asked GOV.UK Pay to cancel an unfinished attempt.</summary>
+public enum CancelReason
+{
+    /// <summary>The operator chose Pay by card again, so a new attempt could start.</summary>
+    NewPayment,
+
+    /// <summary>The operator chose to pay by bank transfer instead.</summary>
+    BankTransfer,
 }
 
 public enum PaymentStatus

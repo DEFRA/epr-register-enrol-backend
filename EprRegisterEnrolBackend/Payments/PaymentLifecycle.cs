@@ -227,21 +227,27 @@ public sealed class PaymentLifecycle(
         return unknown;
     }
 
-    // RA-920: asks GOV.UK Pay to cancel an unfinished attempt, so the operator can start a new one, then reads and
-    // records how it stands: cancelled (CancelledByService), or, when GOV.UK Pay won't cancel it (400 P0501 or 409
-    // P0502: the card is being authorised, or it has already finished), however it stands now. Answers the record as
-    // now saved, or null when GOV.UK Pay could not be asked or answered anything else (404, 429, 5xx). The request is
-    // saved on the attempt (CancelRequestedAt) before GOV.UK Pay is asked, so whichever check records it cancelled
-    // (this one, or the follow-up, a return or a recheck after a read here fails or loses the version check) logs it
-    // as cancelled to start a new payment, not as a failure.
-    public async Task<PaymentRecord?> CancelAsync(PaymentRecord payment, CancellationToken ct)
+    // RA-920: asks GOV.UK Pay to cancel an unfinished attempt, so the operator can start a new one or pay by bank
+    // transfer instead (reason), then reads and records how it stands: cancelled (CancelledByService), or, when
+    // GOV.UK Pay won't cancel it (400 P0501 or 409 P0502: the card is being authorised, or it has already finished),
+    // however it stands now. Answers the record as now saved, or null when GOV.UK Pay could not be asked or answered
+    // anything else (404, 429, 5xx). The request and its reason are saved on the attempt (CancelRequestedAt,
+    // CancelReason) before GOV.UK Pay is asked, so whichever check records it cancelled (this one, or the follow-up, a
+    // return or a recheck after a read here fails or loses the version check) logs it as the service's cancel, not as
+    // a failure. Asked again for another reason (a cancel for a new payment GOV.UK Pay couldn't confirm, then bank
+    // transfer), the latest reason is saved.
+    public async Task<PaymentRecord?> CancelAsync(PaymentRecord payment, CancelReason reason, CancellationToken ct)
     {
         // Callers recheck first, which already answers unknown for one without either.
         if (payment.GovUkPay is not { Service: { } service, PaymentId: { } govUkPayId })
             return null;
-        if (payment.GovUkPay.CancelRequestedAt is null)
+        var requested =
+            payment.GovUkPay.CancelRequestedAt is not null
+            && (payment.GovUkPay.CancelReason ?? CancelReason.NewPayment) == reason;
+        if (!requested)
         {
-            payment.GovUkPay.CancelRequestedAt = Now;
+            payment.GovUkPay.CancelRequestedAt ??= Now;
+            payment.GovUkPay.CancelReason = reason;
             if (!await store.UpdateAsync(payment, ct))
             {
                 // Changed since it was read: one since finished is answered as it stands; one still open is unknown,
@@ -349,10 +355,11 @@ public sealed class PaymentLifecycle(
     // (with how many attempts it took), each failure, and, as an error, money taken that wasn't applied. RA-860: each
     // names the GOV.UK Pay service, which is where a refund is made. RA-844: the Grafana dashboard and alerts match
     // the wording of these messages ("succeeded in GOV.UK Pay", "ended {Status}", "on attempt N",
-    // "cancelled to start a new payment"), so change docs/monitoring.md and the Grafana queries with them. RA-920: an
-    // attempt the service cancelled so the operator could start a new one (CancelRequestedAt, whichever check records
-    // it) is not a failure, so it is not "ended" and the failure alerts don't fire for it; the dashboard still counts
-    // it as cancelled. Cancelled any other way (in GOV.UK Pay's admin tool, say), it is "ended CancelledByService".
+    // "cancelled to start a new payment", "cancelled as the operator chose bank transfer"), so change
+    // docs/monitoring.md and the Grafana queries with them. RA-920: an attempt the service cancelled so the operator
+    // could start a new one, or pay by bank transfer instead (CancelRequestedAt, whichever check records it), is not a
+    // failure, so it is not "ended" and the failure alerts don't fire for it; the dashboard still counts it as
+    // cancelled. Cancelled any other way (in GOV.UK Pay's admin tool, say), it is "ended CancelledByService".
     private void LogOutcome(PaymentRecord payment)
     {
         if (!payment.Finished)
@@ -377,15 +384,8 @@ public sealed class PaymentLifecycle(
                 payment.SubmissionReference,
                 payment.Status
             );
-        else if (payment.Status == PaymentStatus.CancelledByService && payment.GovUkPay?.CancelRequestedAt is not null)
-            logger.LogInformation(
-                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
-                    + "was cancelled to start a new payment (attempt {Attempt})",
-                payment.PaymentId,
-                service,
-                payment.SubmissionReference,
-                payment.Attempt
-            );
+        else if (PaymentRecords.ServiceCancelReason(payment) is { } reason)
+            LogServiceCancel(payment, service, reason);
         else
             logger.LogWarning(
                 "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
@@ -397,6 +397,28 @@ public sealed class PaymentLifecycle(
                 payment.Attempt,
                 state?.Code,
                 state?.Message
+            );
+    }
+
+    private void LogServiceCancel(PaymentRecord payment, string service, CancelReason reason)
+    {
+        if (reason == CancelReason.BankTransfer)
+            logger.LogInformation(
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "was cancelled as the operator chose bank transfer (attempt {Attempt})",
+                payment.PaymentId,
+                service,
+                payment.SubmissionReference,
+                payment.Attempt
+            );
+        else
+            logger.LogInformation(
+                "Card payment {PaymentId} in GOV.UK Pay ({GovUkPayService}) for submission {SubmissionReference} "
+                    + "was cancelled to start a new payment (attempt {Attempt})",
+                payment.PaymentId,
+                service,
+                payment.SubmissionReference,
+                payment.Attempt
             );
     }
 
