@@ -413,11 +413,41 @@ public sealed class ModelBackedApplicationPersistence(
             .FirstOrDefault();
     }
 
-    public async Task<AccreditationApplicationModel?> GetLatestPreviousAccreditationAsync(
+    public Task<AccreditationApplicationModel?> GetLatestPreviousAccreditationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
         int beforeYear
+    ) =>
+        LatestPreviousApprovalAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            beforeYear,
+            // As legacy's query: null or empty, not blank, unlike the accreditation API's lookups.
+            a => !string.IsNullOrEmpty(a.AccreditationReference)
+        );
+
+    public Task<AccreditationApplicationModel?> GetLatestPreviousApprovalAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) =>
+        LatestPreviousApprovalAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            beforeYear,
+            _ => true
+        );
+
+    private async Task<AccreditationApplicationModel?> LatestPreviousApprovalAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear,
+        Func<AccreditationApplicationModel, bool> referenceFilter
     )
     {
         var envelope = OnRegistration(organisationId, registrationId);
@@ -428,8 +458,7 @@ public sealed class ModelBackedApplicationPersistence(
                 a.MaterialType == materialType
                 && a.Year < beforeYear
                 && a.ApplicationStatus == ApplicationStatus.Approved
-                // As legacy's query: null or empty, not blank, unlike the accreditation API's lookups.
-                && !string.IsNullOrEmpty(a.AccreditationReference)
+                && referenceFilter(a)
             )
             .OrderByDescending(a => a.Year)
             .ThenByDescending(a => a.DateLastEdited)

@@ -49,11 +49,29 @@ public class StubReExApiAdapter(
     private const int ReferenceOrganisationNumberRange = 1_000_000;
     private const uint RegistrationSequenceRange = 10_000;
 
+    // RA-928: the stub holds an accreditation for whichever year is asked for, so the latest one
+    // before the year is the year before.
+    public Task<ReExResult<ReExAccreditationDto>> GetAccreditationBeforeAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    ) =>
+        GetAccreditationAsync(
+            organisationId,
+            registrationId,
+            materialType,
+            beforeYear - 1,
+            OverseasSitesNotFound.NoSites
+        );
+
+    // The stub calls no overseas-sites endpoint, so it has no 404 for overseasSitesNotFound to act on.
     public async Task<ReExResult<ReExAccreditationDto>> GetAccreditationAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,
-        int year
+        int year,
+        OverseasSitesNotFound overseasSitesNotFound = OverseasSitesNotFound.Fail
     )
     {
         if (logger.IsEnabled(LogLevel.Information))
