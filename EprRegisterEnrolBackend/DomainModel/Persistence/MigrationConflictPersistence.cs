@@ -32,6 +32,15 @@ public class MigrationConflictPersistence(
         }
     }
 
+    /// <summary>RA-872: every conflict of <paramref name="kind"/>, for a backfill that reads them all once.</summary>
+    public Task<List<MigrationConflict>> ListByKindAsync(
+        MigrationConflictKind kind,
+        CancellationToken cancellationToken = default
+    ) =>
+        Collection
+            .Find(Builders<MigrationConflict>.Filter.Eq(c => c.Kind, kind))
+            .ToListAsync(cancellationToken);
+
     /// <summary>The kinds of conflict recorded for the application.</summary>
     public Task<List<MigrationConflictKind>> KindsForApplicationAsync(
         ObjectId applicationId,

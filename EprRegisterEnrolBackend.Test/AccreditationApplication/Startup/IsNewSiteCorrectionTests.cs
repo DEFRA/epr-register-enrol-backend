@@ -807,7 +807,8 @@ public sealed class IsNewSiteCorrectionTests : IDisposable
             new OverseasSitePersistence(_factory, logs, clock),
             new ApplicationVersionPersistence(_factory, logs, clock),
             new AccreditationPersistence(_factory, logs, clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         var migrator = new ApplicationGroupMigrator(_applications, stores, clock);
         var unitOfWork = new DualWriteUnitOfWork(

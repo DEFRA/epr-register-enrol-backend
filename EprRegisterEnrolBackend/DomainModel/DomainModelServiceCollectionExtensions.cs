@@ -111,6 +111,11 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<IDomainModelCollection>(sp =>
             sp.GetRequiredService<MigrationConflictPersistence>()
         );
+        // RA-872: written by the migration next to the conflicts, whichever phase runs it.
+        services.AddSingleton<InterimSiteRenumberingPersistence>();
+        services.AddSingleton<IDomainModelCollection>(sp =>
+            sp.GetRequiredService<InterimSiteRenumberingPersistence>()
+        );
 
         services.AddSingleton<IDomainModelSchemaStatus, DomainModelSchemaStatus>();
         services
@@ -182,6 +187,10 @@ public static class DomainModelServiceCollectionExtensions
         // RA-870: backfill organisation numbers from legacy applications
         services.AddSingleton<OrganisationNumberBackfill>();
         services.AddHostedService<OrganisationNumberBackfillService>();
+        // RA-872: record for Case Management the interim sites renumbered before the migration recorded them
+        services.TryAddSingleton<ApplicationGroupStores>();
+        services.AddSingleton<InterimSiteRenumberingBackfill>();
+        services.AddHostedService<InterimSiteRenumberingBackfillService>();
     }
 
     // Phase 4: the projection the reads will switch to, and the report comparing it with the legacy documents.

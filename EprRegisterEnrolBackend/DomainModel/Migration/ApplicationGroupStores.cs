@@ -10,5 +10,6 @@ public sealed record ApplicationGroupStores(
     IVersionedPersistence<OverseasSiteEntity> OverseasSites,
     IVersionedPersistence<ApplicationEntity> Applications,
     IVersionedPersistence<AccreditationEntity> Accreditations,
-    MigrationConflictPersistence Conflicts
+    MigrationConflictPersistence Conflicts,
+    InterimSiteRenumberingPersistence Renumberings
 );
