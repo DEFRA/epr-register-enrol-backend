@@ -185,17 +185,20 @@ public static class QueriedItemEndpoints
         AccreditationChangeEndpoints.ChangeServices services
     )
     {
-        var locked = QueriedItemRules.LockedViolations(body, interim: false);
+        // RA-935: an approved ORS's update may add the accreditation answers the ORS lacks, which needs the item and its
+        // ORS, so the body is checked once they are loaded.
+        var (error, queried) = await load();
+        if (error is not null)
+            return error;
+        var item = queried!.Item;
+        var addable = QueriedItemRules.AddableOrsFields(item, queried.Site, queried.Request.MaterialType);
+
+        var locked = QueriedItemRules.LockedViolations(body, interim: false, addable: addable);
         if (locked.Count > 0)
             return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
         var validation = await validator.ValidateAsync(body, services.CancellationToken);
         if (!validation.IsValid)
             return Results.ValidationProblem(validation.ToDictionary());
-
-        var (error, queried) = await load();
-        if (error is not null)
-            return error;
-        var item = queried!.Item;
 
         // RA-667: a new registered ORS has no rejected loads to change; RA-856: nor has an update of a registered ORS.
         if (QueriedItemRules.HasNoAccreditationAnswers(item) && body.RejectedLoadsArrangements is not null)
@@ -214,6 +217,8 @@ public static class QueriedItemEndpoints
         {
             // RA-856: an update is answered over what it proposes (the answer is kept beside it, not over it).
             QueriedItemRules.Apply(item.Answers, body, QueriedItemRules.BaseSite(item, queried.Site)!);
+            // RA-935: kept in the item's answers, as the update's own are, for its grant to write onto the ORS.
+            UpdateOverseasSiteRules.ApplyAddedAnswers(item.Answers, body, addable);
         }
         return await SaveAndViewAsync(queried, services);
     }
@@ -840,6 +845,17 @@ public static class QueriedItemEndpoints
                     ["changes"] = ["Change at least one field or upload a BES file before you resubmit."],
                 },
                 title: "Nothing has changed.",
+                statusCode: StatusCodes.Status422UnprocessableEntity
+            );
+        // RA-935: as the update itself can't be submitted without them, the required accreditation answers its
+        // approved ORS lacks (QueriedItemRules.AddableOrsFields) have to be added.
+        var missingAnswers = item.IsUpdate ? UpdateOverseasSiteRules.MissingAnswers(site, item, material) : [];
+        if (missingAnswers.Count > 0)
+            return Results.ValidationProblem(
+                missingAnswers.ToDictionary(
+                    field => field,
+                    field => new[] { ChangeRequestRules.MissingFieldMessages[field] }
+                ),
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
         // Required BES evidence still has to be in place and scanned clean. RA-667: a new ORS's by its own answers.

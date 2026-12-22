@@ -42,12 +42,19 @@ public static class UpdateOverseasSiteRules
         var missing = new List<string>();
         if (!HasChanges(requestSite))
             missing.Add(ChangeRequestRules.Changes);
-        missing.AddRange(AddableFields(site, requestSite, material).Where(field => !Added(requestSite.Answers, field)));
+        missing.AddRange(MissingAnswers(site, requestSite, material));
         var uploadedEvidence = requestSite.BesEvidence is { BesEvidenceUploads.Count: > 0 };
         if (uploadedEvidence && !ChangeRequestRules.HasCleanBesEvidence(requestSite.BesEvidence))
             missing.Add(ChangeRequestRules.BesEvidence);
         return missing;
     }
+
+    /// <summary>
+    /// RA-935: the required accreditation answers the update may add (<see cref="AddableFields(OverseasSiteModel?,
+    /// ChangeRequestSite, MaterialType)"/>) that it has not yet added, in the order the ORS's summary shows them.
+    /// </summary>
+    public static List<string> MissingAnswers(OverseasSiteModel? site, ChangeRequestSite requestSite, MaterialType material) =>
+        [.. AddableFields(site, requestSite, material).Where(field => !Added(requestSite.Answers, field))];
 
     // RA-935: whether the update has added an answer for the field.
     private static bool Added(ChangeRequestSiteAnswers answers, string field) =>
@@ -126,14 +133,33 @@ public static class UpdateOverseasSiteRules
     /// RA-935: the answers a PATCH adds to an update, for the fields it may add (<see cref="AddableFields"/>): Basel
     /// codes normalised as an add's are. A field not sent keeps the item's answer.
     /// </summary>
-    public static void ApplyAddedAnswers(ChangeRequestSiteAnswers answers, PatchChangeRequestSiteRequest body, IReadOnlyCollection<string> addable)
+    public static void ApplyAddedAnswers(
+        ChangeRequestSiteAnswers answers,
+        PatchChangeRequestSiteRequest body,
+        IReadOnlyCollection<string> addable
+    ) =>
+        ApplyAddedAnswers(answers, (body.BaselCodes, body.OperationCodes, body.ConditionsOfExport), addable);
+
+    /// <summary>RA-935: as above, for a response to a query on the update (<see cref="QueriedItemRules.AddableOrsFields"/>).</summary>
+    public static void ApplyAddedAnswers(
+        ChangeRequestSiteAnswers answers,
+        PatchQueriedSiteRequest body,
+        IReadOnlyCollection<string> addable
+    ) =>
+        ApplyAddedAnswers(answers, (body.BaselCodes, body.OperationCodes, body.ConditionsOfExport), addable);
+
+    private static void ApplyAddedAnswers(
+        ChangeRequestSiteAnswers answers,
+        (List<string>? BaselCodes, List<string>? OperationCodes, bool? ConditionsOfExport) sent,
+        IReadOnlyCollection<string> addable
+    )
     {
-        if (addable.Contains(ChangeRequestRules.BaselCodes) && body.BaselCodes is not null)
-            answers.BaselCodes = BaselOecdCodes.Normalise(body.BaselCodes);
-        if (addable.Contains(ChangeRequestRules.OperationCodes) && body.OperationCodes is not null)
-            answers.OperationCodes = [.. body.OperationCodes];
-        if (addable.Contains(ChangeRequestRules.ConditionsOfExport) && body.ConditionsOfExport is not null)
-            answers.ConditionsOfExport = body.ConditionsOfExport;
+        if (addable.Contains(ChangeRequestRules.BaselCodes) && sent.BaselCodes is not null)
+            answers.BaselCodes = BaselOecdCodes.Normalise(sent.BaselCodes);
+        if (addable.Contains(ChangeRequestRules.OperationCodes) && sent.OperationCodes is not null)
+            answers.OperationCodes = [.. sent.OperationCodes];
+        if (addable.Contains(ChangeRequestRules.ConditionsOfExport) && sent.ConditionsOfExport is not null)
+            answers.ConditionsOfExport = sent.ConditionsOfExport;
     }
 
     // RA-682's AC02 locks the ORS's own fields; locking an interim site's as well is still to be confirmed with product.
