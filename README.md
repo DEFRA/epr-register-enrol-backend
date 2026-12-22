@@ -123,6 +123,11 @@ alone in a rollback. See §6 of the design doc for the release plan.
   model, and nothing writes them back to legacy. Turn it off only after the soak and sign-off in
   `tools/domain-model/cut-readiness.md`, and run that runbook's checks first.
 - `DomainModel__DiagnosticsEnabled=true` (test environments only) runs the diagnostics below.
+- `DomainModel__PreMigrationChecksEnabled=true` (RA-929, off by default; needs nothing else) runs the legacy-data survey
+  and the read-only pre-migration checks once at startup, on each running instance, and logs the results (see
+  "Pre-migration data checks" below). Set it for one release, **before** `MigrateEnabled` is turned on, and read the
+  `DomainModelPreMigration` lines. It only reads: it writes nothing and runs no transaction. Turning it off again is
+  the rollback, and nothing needs undoing.
 
 #### Domain model diagnostics (test environments only)
 
@@ -130,8 +135,10 @@ Set `DomainModel__DiagnosticsEnabled=true` to make the service run, once at star
 (does this Mongo support multi-document transactions?) and a **read-only survey** of `accreditationApplications`
 for the legacy shapes the domain model migration must handle. Each logs one line, `DomainModelDiagnostics
 transactions ...` and `DomainModelDiagnostics survey ...`, with counts only and no personal data. It is off by
-default and is not meant for production, where this team cannot examine the data. For production, the same
-survey is packaged as `tools/domain-model/legacy-data-survey.js`, which someone with production access runs with
+default and is not meant for production, because the transaction smoke test writes throwaway data. For production,
+turn on `DomainModel__PreMigrationChecksEnabled` instead (below): it runs the same read-only survey, never the smoke
+test, and adds the checks. The survey is also packaged as `tools/domain-model/legacy-data-survey.js`, which someone
+with production access runs with
 `mongosh "<connection string>" --quiet --file tools/domain-model/legacy-data-survey.js`; it prints counts only. See
 `docs/analysis/register-enrol-domain-model-design.md` (B0, B1).
 
@@ -145,28 +152,34 @@ the host.
 
 Search the logs for `DomainModelPreMigration`. Each check logs `count` (how many documents or groups have the problem)
 and **every** application id involved, with no cap, so the whole problem is known from one run. The ids are split over
-several lines of 50 so none is cut off by the log pipeline: `part=1/3` to `part=3/3`, with `idCount` the total. For example
+several lines of 350 (about 10 KB, as the logging section below asks) so none is cut off by the log pipeline, and most
+checks fit on one: `part=1/3` to `part=3/3`, with `idCount` the total. For example
 `DomainModelPreMigration check=A name="registration number used by 2+ registrations" count=1 idCount=2 part=1/1 ids=...`.
 A check with findings is logged as a warning, a clean one as information, and one that could not run as an error with
-the exception type. A last line, `DomainModelPreMigration complete checks=N withFindings=N failed=N`, ends the run.
-Each running instance logs its own copy. Turn the flag off again after the run.
+the exception type. The first line is the summary, `DomainModelPreMigration complete checks=N withFindings=N failed=N`,
+so the outcome is in the log even if the detail is not; then the survey, then each check. A survey that fails is logged
+(`survey failed error=...`) and the checks still run. These lines are at `Information`, which has its own entry in
+`appsettings.json` because the default level is `Warning`: a clean run is told by its `complete` line. Each running
+instance logs its own copy. Turn the flag off again after the run.
 
-| Check | Finds | Why it matters |
-| --- | --- | --- |
-| A | A registration number used by two or more registrations | The migration's unique index rejects it: the group fails |
-| B | An organisation number used by two or more organisations | The unique index rejects it |
-| C | A registration held under two or more organisations | One registration belongs to one organisation |
-| D | Two Approved applications for one registration and year | The unique accreditation index rejects it |
-| E | A duplicate application reference | The unique index rejects it |
-| F | A registration with more than 100 applications | Too many to migrate in one transaction: the group fails |
-| G | No organisation id or registration id | Cannot be grouped |
-| H | An `_id` that is not an ObjectId | Skipped by the migration (the ids are not reported) |
-| I | A registration with two or more materials | The model holds one material per registration |
-| J | A value that differs, or is partly blank, between the applications of one organisation or registration | The model stores it once, so it serves a value an application did not have (RA-905) |
-| K | A site with no ORS ID | Recorded as a conflict |
-| L | An Approved application with no accreditation reference | Recorded as a conflict |
-| M1, M2 | An interim site number that is not three digits, or one number on two ORSs of a registration | The migration renumbers it (RA-872) |
-| N | An ORS with a withdrawn interim site list | Needs the withdrawal cause backfill (RA-869) |
+What to do about a result (a draft, to be confirmed with the team). A check with count 0 needs nothing.
+
+| Check | Finds | Why it matters | What to do if it is not zero |
+| --- | --- | --- | --- |
+| A | A registration number used by two or more registrations | The migration's unique index rejects it: the group fails | Fix the data before migrating: correct one registration's number |
+| B | An organisation number used by two or more organisations | The unique index rejects it | Fix the data before migrating: correct the duplicate number |
+| C | A registration held under two or more organisations | One registration belongs to one organisation | Fix the data before migrating: decide which organisation owns it |
+| D | Two Approved applications for one registration and year | The unique accreditation index rejects it | Fix the data before migrating: withdraw or correct one of them |
+| E | A duplicate application reference | The unique index rejects it | Fix the data before migrating: correct the duplicate reference |
+| F | A registration with more than 100 applications | Too many to migrate in one transaction: the group fails | Needs a decision: the group cannot migrate until its data or the group size limit changes |
+| G | No organisation id or registration id | Cannot be grouped | Fix it if the application should migrate; otherwise accept that it stays in legacy only |
+| H | An `_id` that is not an ObjectId | Skipped by the migration (the ids are not reported) | Accept that it is skipped, or move it to an ObjectId id; find the documents with a query, since the ids are not logged |
+| I | A registration with two or more materials | The model holds one material per registration | Needs a decision: check what the migration makes of it before migrating |
+| J | A value that differs, or is partly blank, between the applications of one organisation or registration | The model stores it once, so it serves a value an application did not have (RA-905) | Nothing blocks the migration. Expect the RA-905 differences, and decide before phase 5 whether serving the shared value is acceptable |
+| K | A site with no ORS ID | Recorded as a conflict | Nothing before migrating: the migration records a conflict to review afterwards |
+| L | An Approved application with no accreditation reference | Recorded as a conflict | Nothing before migrating: the migration records a conflict to review afterwards |
+| M1, M2 | An interim site number that is not three digits, or one number on two ORSs of a registration | The migration renumbers it (RA-872) | Nothing blocks the migration, which renumbers it. Case Management work items keep the old number until RA-872 is done: count them and plan for it |
+| N | An ORS with a withdrawn interim site list | Needs the withdrawal cause backfill (RA-869) | Nothing before migrating if the build includes the RA-869 fix; otherwise release it first |
 
 ### Inspect MongoDB
 

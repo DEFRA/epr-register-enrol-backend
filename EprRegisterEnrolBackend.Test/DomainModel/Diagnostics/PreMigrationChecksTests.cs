@@ -416,7 +416,7 @@ public sealed class PreMigrationChecksTests : IDisposable
     public async Task Service_LogsEveryIdAcrossLines_WhenThereAreMoreThanOneLineHolds()
     {
         await _applications.InsertManyAsync(
-            Enumerable.Range(0, 120).Select(i => App(("overseasSites", Sites(Ors("001", "SN-" + i))))),
+            Enumerable.Range(0, 800).Select(i => App(("overseasSites", Sites(Ors("001", "SN-" + i))))),
             cancellationToken: Ct
         );
         var logger = new CapturingLogger<PreMigrationChecksService>();
@@ -425,9 +425,113 @@ public sealed class PreMigrationChecksTests : IDisposable
 
         var m1 = logger.Entries.Select(e => e.Message).Where(l => l.Contains("check=M1")).ToList();
         m1.Should().HaveCount(3);
-        m1.Should().OnlyContain(l => l.Contains("count=120") && l.Contains("idCount=120"));
+        m1.Should().OnlyContain(l => l.Contains("count=800") && l.Contains("idCount=800"));
         var logged = m1.SelectMany(l => l[(l.IndexOf("ids=", StringComparison.Ordinal) + 4)..].Split(',')).ToList();
-        logged.Should().HaveCount(120).And.OnlyHaveUniqueItems();
+        logged.Should().HaveCount(800).And.OnlyHaveUniqueItems();
+        m1.Should().OnlyContain(l => l.Length < 12_000);
+    }
+
+    [Fact]
+    public async Task Service_LogsTheSummaryFirst_ThenTheSurveyAndTheChecks()
+    {
+        await _applications.InsertOneAsync(App(("overseasSites", Sites(Ors("001", "SN-0101")))), cancellationToken: Ct);
+        var logger = new CapturingLogger<PreMigrationChecksService>();
+
+        await Service(_factory, enabled: true, logger).RunAsync(Ct);
+
+        var lines = logger.Entries.Select(e => e.Message).ToList();
+        lines.First().Should().Contain("complete");
+        lines.FindIndex(l => l.Contains("survey")).Should().BeLessThan(lines.FindIndex(l => l.Contains("check=A")));
+    }
+
+    [Fact]
+    public async Task Service_SurveyFails_IsLoggedAndTheChecksStillRun()
+    {
+        await _applications.InsertOneAsync(App(("overseasSites", Sites(Ors("001", "SN-0101")))), cancellationToken: Ct);
+        var collection = Substitute.For<IMongoCollection<BsonDocument>>();
+        collection
+            .CountDocumentsAsync(
+                Arg.Any<FilterDefinition<BsonDocument>>(),
+                Arg.Any<CountOptions>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(Task.FromException<long>(new TimeoutException("mongodb://user:secret@host")));
+        collection
+            .AggregateAsync(
+                Arg.Any<PipelineDefinition<BsonDocument, BsonDocument>>(),
+                Arg.Any<AggregateOptions>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(call =>
+                _applications.AggregateAsync(
+                    call.Arg<PipelineDefinition<BsonDocument, BsonDocument>>(),
+                    call.Arg<AggregateOptions>(),
+                    call.Arg<CancellationToken>()
+                )
+            );
+        var factory = Substitute.For<IMongoDbClientFactory>();
+        factory.GetCollection<BsonDocument>(Arg.Any<string>()).Returns(collection);
+        var logger = new CapturingLogger<PreMigrationChecksService>();
+
+        await Service(factory, enabled: true, logger).RunAsync(Ct);
+
+        logger.Entries.Should().Contain(e =>
+            e.LogLevel == LogLevel.Error && e.Message.Contains("survey failed") && e.Message.Contains("TimeoutException")
+        );
+        logger.Entries.Should().NotContain(e => e.Message.Contains("secret"));
+        logger.Entries.Select(e => e.Message).Should().Contain(l => l.Contains("check=M1") && l.Contains("count=1"));
+        logger.Entries.Select(e => e.Message).Should().ContainSingle(l => l.Contains("complete") && l.Contains("failed=0"));
+    }
+
+    [Fact]
+    public async Task Survey_BoundedAndOneAtATime_GivesTheSameReportAsUnbounded()
+    {
+        await _applications.InsertManyAsync(
+            [App(("overseasSites", Sites(Ors("001", "SN-0101")))), App(("registrationId", "r2"))],
+            cancellationToken: Ct
+        );
+
+        var unbounded = await LegacyDataSurvey.RunAsync(_applications, Ct);
+        var bounded = await LegacyDataSurvey.RunAsync(
+            _applications,
+            Ct,
+            PreMigrationChecks.QueryTimeout,
+            oneAtATime: true
+        );
+
+        bounded.Should().BeEquivalentTo(unbounded);
+    }
+
+    [Fact]
+    public async Task M2_AnInterimNumberHeldThroughTheSingularShape_IsCompared()
+    {
+        var singular = new BsonDocument
+        {
+            { "siteId", 1 },
+            { "orsId", "001" },
+            { "interimSites", new BsonArray() },
+            { "interimSite", new BsonDocument("siteNumber", "001") },
+        };
+        await _applications.InsertManyAsync(
+            [App(("overseasSites", Sites(singular))), App(("overseasSites", Sites(Ors("002", "001"))))],
+            cancellationToken: Ct
+        );
+
+        (await CountAsync("M2")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task M2_SitesWithNoOrsId_AreEachTheirOwnOrsPerApplication()
+    {
+        await _applications.InsertManyAsync(
+            [
+                App(("overseasSites", Sites(Ors(null, "001")))),
+                App(("overseasSites", Sites(Ors(null, "001")))),
+            ],
+            cancellationToken: Ct
+        );
+
+        (await CountAsync("M2")).Should().Be(1);
     }
 
     [Fact]

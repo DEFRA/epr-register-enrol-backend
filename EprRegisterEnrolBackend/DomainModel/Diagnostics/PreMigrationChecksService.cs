@@ -27,7 +27,8 @@ public class PreMigrationChecksService(
         await RunAsync(stoppingToken);
     }
 
-    private const int IdsPerLine = 50;
+    // About 10 KB a line (an id and its comma are 25 characters), as the README asks of a job's log lines.
+    private const int IdsPerLine = 350;
 
     // Extracted so tests can await it deterministically.
     internal async Task RunAsync(CancellationToken cancellationToken)
@@ -43,21 +44,42 @@ public class PreMigrationChecksService(
                 DomainModelCollections.LegacyApplications
             );
 
-            var survey = await LegacyDataSurvey.RunAsync(applications, cancellationToken);
-            logger.LogInformation("DomainModelPreMigration survey {Report}", survey.ToLogLine());
-
-            var results = await PreMigrationChecks.RunAsync(applications, cancellationToken);
-            foreach (var result in results)
+            // The survey has its own try, so one that fails does not stop the checks, and the same bounds as the checks.
+            string? survey = null;
+            try
             {
-                Log(result);
+                var report = await LegacyDataSurvey.RunAsync(
+                    applications,
+                    cancellationToken,
+                    PreMigrationChecks.QueryTimeout,
+                    oneAtATime: true
+                );
+                survey = report.ToLogLine();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError("DomainModelPreMigration survey failed error={ErrorKind}", ex.GetType().Name);
             }
 
+            var results = await PreMigrationChecks.RunAsync(applications, cancellationToken);
+
+            // The summary first (README, logging from one-off jobs): the outcome is in the log even if the detail is not.
             logger.LogInformation(
                 "DomainModelPreMigration complete checks={Checks} withFindings={WithFindings} failed={Failed}",
                 results.Count,
                 results.Count(r => r.ErrorKind is null && r.Count > 0),
                 results.Count(r => r.ErrorKind is not null)
             );
+
+            if (survey is not null)
+            {
+                logger.LogInformation("DomainModelPreMigration survey {Report}", survey);
+            }
+
+            foreach (var result in results)
+            {
+                Log(result);
+            }
         }
         catch (OperationCanceledException)
         {

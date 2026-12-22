@@ -192,20 +192,36 @@ public static class PreMigrationChecks
                 """
             )
         );
-        // ... and one whose number another ORS of the registration already holds.
+        // ... and one whose number another ORS of the registration already holds. A site's interim sites are its list,
+        // or the older singular one when the list is empty (InterimSiteSync.All, which the migrator reads). A site with
+        // no ORS id is its own ORS in each application (the migrator keys it by application and site id).
         yield return new Check(
             "M2",
             "interim site number held by 2+ ORSs of a registration (renumbered)",
             [
                 Doc($$"""{ $match: { organisationId: {{Present}}, registrationId: {{Present}} } }"""),
                 Doc("""{ $unwind: "$overseasSites.sites" }"""),
-                Doc("""{ $unwind: "$overseasSites.sites.interimSites" }"""),
-                Doc($$"""{ $match: { "overseasSites.sites.interimSites.siteNumber": {{Present}} } }"""),
+                Doc(
+                    """
+                    { $addFields: { interims: { $cond: [
+                        { $gt: [{ $size: { $ifNull: ["$overseasSites.sites.interimSites", []] } }, 0] },
+                        "$overseasSites.sites.interimSites",
+                        { $cond: [
+                            { $eq: [{ $type: "$overseasSites.sites.interimSite" }, "object"] },
+                            ["$overseasSites.sites.interimSite"],
+                            [] ] } ] } } }
+                    """
+                ),
+                Doc("""{ $unwind: "$interims" }"""),
+                Doc($$"""{ $match: { "interims.siteNumber": {{Present}} } }"""),
                 Doc(
                     """
                     { $group: {
-                        _id: { o: "$organisationId", r: "$registrationId", n: "$overseasSites.sites.interimSites.siteNumber" },
-                        values: { $addToSet: { $ifNull: ["$overseasSites.sites.orsId", { $toString: "$overseasSites.sites.siteId" }] } },
+                        _id: { o: "$organisationId", r: "$registrationId", n: "$interims.siteNumber" },
+                        values: { $addToSet: { $cond: [
+                            { $in: [{ $ifNull: ["$overseasSites.sites.orsId", ""] }, [""]] },
+                            { $concat: [{ $toString: "$_id" }, ":", { $toString: { $ifNull: ["$overseasSites.sites.siteId", ""] } }] },
+                            "$overseasSites.sites.orsId"] } },
                         ids: { $addToSet: "$_id" } } }
                     """
                 ),

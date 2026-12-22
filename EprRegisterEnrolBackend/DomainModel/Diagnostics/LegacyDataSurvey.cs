@@ -15,18 +15,30 @@ public static class LegacyDataSurvey
 {
     private static readonly BsonArray s_numeric = new() { "int", "long" };
 
+    /// <summary>
+    /// RA-929: <paramref name="queryTimeout"/> bounds each query (and lets the aggregations spill to disk) and
+    /// <paramref name="oneAtATime"/> runs them one after the other, as the pre-migration checks do, so production is
+    /// never asked for more than one at once. Left out, the queries run together and unbounded, as before.
+    /// </summary>
     public static async Task<LegacyDataSurveyReport> RunAsync(
         IMongoCollection<BsonDocument> applications,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        TimeSpan? queryTimeout = null,
+        bool oneAtATime = false
     )
     {
-        var total = await applications.CountDocumentsAsync(
-            new BsonDocument(),
-            cancellationToken: cancellationToken
+        var limits = new Limits(queryTimeout, oneAtATime);
+
+        var total = await limits.RunAsync(
+            () => applications.CountDocumentsAsync(new BsonDocument(), limits.Count, cancellationToken),
+            cancellationToken
         );
 
         Task<long> Count(BsonDocument filter) =>
-            applications.CountDocumentsAsync(filter, cancellationToken: cancellationToken);
+            limits.RunAsync(
+                () => applications.CountDocumentsAsync(filter, limits.Count, cancellationToken),
+                cancellationToken
+            );
 
         var int32Enums = Count(
             Doc(
@@ -117,6 +129,7 @@ public static class LegacyDataSurvey
                 ("year", "$year"),
                 ("materialType", "$materialType")
             ),
+            limits,
             cancellationToken
         );
 
@@ -124,6 +137,7 @@ public static class LegacyDataSurvey
             applications,
             "registrationId",
             "registrationReference",
+            limits,
             cancellationToken
         );
 
@@ -131,6 +145,7 @@ public static class LegacyDataSurvey
             applications,
             Doc("accreditationReference", Doc("$nin", new BsonArray { BsonNull.Value, "" })),
             Doc("ref", "$accreditationReference"),
+            limits,
             cancellationToken
         );
 
@@ -164,6 +179,7 @@ public static class LegacyDataSurvey
         IMongoCollection<BsonDocument> applications,
         BsonDocument match,
         BsonDocument groupKey,
+        Limits limits,
         CancellationToken cancellationToken
     )
     {
@@ -174,7 +190,7 @@ public static class LegacyDataSurvey
             Doc("$match", Doc("n", Doc("$gt", 1))),
             Doc("$count", "groups"),
         };
-        return await SingleCount(applications, pipeline, cancellationToken);
+        return await SingleCount(applications, pipeline, limits, cancellationToken);
     }
 
     // Groups whose documents carry more than one distinct non-empty value of `field`.
@@ -182,6 +198,7 @@ public static class LegacyDataSurvey
         IMongoCollection<BsonDocument> applications,
         string groupBy,
         string field,
+        Limits limits,
         CancellationToken cancellationToken
     )
     {
@@ -198,21 +215,51 @@ public static class LegacyDataSurvey
             Doc("$match", Doc("$expr", Doc("$gt", new BsonArray { Doc("$size", "$values"), 1 }))),
             Doc("$count", "groups"),
         };
-        return await SingleCount(applications, pipeline, cancellationToken);
+        return await SingleCount(applications, pipeline, limits, cancellationToken);
     }
 
-    private static async Task<long> SingleCount(
+    private static Task<long> SingleCount(
         IMongoCollection<BsonDocument> applications,
         BsonDocument[] pipeline,
+        Limits limits,
         CancellationToken cancellationToken
-    )
-    {
-        using var cursor = await applications.AggregateAsync<BsonDocument>(
-            PipelineDefinition<BsonDocument, BsonDocument>.Create(pipeline),
-            cancellationToken: cancellationToken
+    ) =>
+        limits.RunAsync(
+            async () =>
+            {
+                using var cursor = await applications.AggregateAsync<BsonDocument>(
+                    PipelineDefinition<BsonDocument, BsonDocument>.Create(pipeline),
+                    limits.Aggregate,
+                    cancellationToken
+                );
+                var result = await cursor.FirstOrDefaultAsync(cancellationToken);
+                return result is null ? 0 : result["groups"].ToInt64();
+            },
+            cancellationToken
         );
-        var result = await cursor.FirstOrDefaultAsync(cancellationToken);
-        return result is null ? 0 : result["groups"].ToInt64();
+
+    // The bounds on a run's queries, and the gate that lets one run at a time when asked.
+    private sealed class Limits(TimeSpan? timeout, bool oneAtATime)
+    {
+        private readonly SemaphoreSlim _gate = new(oneAtATime ? 1 : int.MaxValue);
+
+        public CountOptions Count => new() { MaxTime = timeout };
+
+        public AggregateOptions Aggregate =>
+            new() { MaxTime = timeout, AllowDiskUse = timeout is null ? null : true };
+
+        public async Task<long> RunAsync(Func<Task<long>> query, CancellationToken cancellationToken)
+        {
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                return await query();
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
     }
 
     private static BsonDocument Doc(string name, BsonValue value) => new(name, value);
