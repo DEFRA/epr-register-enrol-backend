@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using EprRegisterEnrolBackend.Utils.Logging;
 using FluentAssertions;
@@ -106,27 +107,39 @@ public class BurstSmoothingConfigurationTests
     [InlineData("Development")]
     public void The_shipped_config_resolves_every_entry_with_nothing_on_self_log(string environment)
     {
-        var originalError = Console.Error;
-        using var captured = new StringWriter();
-        Console.SetError(captured);
-        try
-        {
-            var context = new HostBuilderContext(new Dictionary<object, object>())
-            {
-                Configuration = AppSettings(environment),
-            };
-            var config = new LoggerConfiguration();
-            CdpLogging.Configuration(context, config);
-            using var logger = config.CreateLogger();
-            logger.Warning("resolved {Number}", 1);
-        }
-        finally
-        {
-            Console.SetError(originalError);
-            SelfLog.Enable(originalError);
-        }
+        var selfLog = SelfLogDuring(() => LogThroughCdpLogging(AppSettings(environment)));
 
-        captured.ToString().Should().BeEmpty();
+        selfLog.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_self_log_check_sees_an_entry_that_does_not_resolve()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddConfiguration(AppSettings("Production"))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Serilog:WriteTo:1:Name"] = "NoSuchSink" })
+            .Build();
+
+        var selfLog = SelfLogDuring(() => LogThroughCdpLogging(configuration));
+
+        selfLog.Should().Contain("NoSuchSink");
+    }
+
+    // SelfLog is process-wide, and other tests write to it while this one watches: a host's BurstSmoothingSink, once
+    // disposed, reports every later line there (RA-939). Those lines come from the other tests' threads.
+    [Fact]
+    public void The_self_log_check_sees_only_lines_written_on_the_test_thread()
+    {
+        var selfLog = SelfLogDuring(() =>
+        {
+            SelfLog.Enable(Console.Error);
+            SelfLog.WriteLine("from this test");
+            var otherTest = new Thread(() => SelfLog.WriteLine("from another test"));
+            otherTest.Start();
+            otherTest.Join();
+        });
+
+        selfLog.Should().Contain("from this test").And.NotContain("from another test");
     }
 
     // An environment variable such as Serilog__WriteTo__0__Args__linesPerSecond overrides a setting, and a bad
@@ -182,6 +195,34 @@ public class BurstSmoothingConfigurationTests
             .AddJsonFile($"appsettings.{environment}.json", optional: true)
             .Build();
 
+    private static void LogThroughCdpLogging(IConfiguration configuration)
+    {
+        var context = new HostBuilderContext(new Dictionary<object, object>()) { Configuration = configuration };
+        var config = new LoggerConfiguration();
+        CdpLogging.Configuration(context, config);
+        using var logger = config.CreateLogger();
+        logger.Warning("resolved {Number}", 1);
+    }
+
+    // CdpLogging points SelfLog at Console.Error, so swapping Console.Error captures what it reports. Serilog reports a
+    // config entry it can't resolve on the thread reading the config, which is this one.
+    private static string SelfLogDuring(Action log)
+    {
+        var originalError = Console.Error;
+        using var captured = new ThisThreadOnlyWriter();
+        Console.SetError(captured);
+        try
+        {
+            log();
+        }
+        finally
+        {
+            Console.SetError(originalError);
+            SelfLog.Enable(originalError);
+        }
+        return captured.ToString();
+    }
+
     private static string CaptureConsole(Action log)
     {
         var original = Console.Out;
@@ -196,6 +237,23 @@ public class BurstSmoothingConfigurationTests
             Console.SetOut(original);
         }
         return captured.ToString();
+    }
+
+    /// <summary>Keeps only what is written on the thread that created it. Every other write ends in Write(char).</summary>
+    private sealed class ThisThreadOnlyWriter : TextWriter
+    {
+        private readonly int _owner = Environment.CurrentManagedThreadId;
+        private readonly StringBuilder _written = new();
+
+        public override Encoding Encoding => Encoding.Unicode;
+
+        public override void Write(char value)
+        {
+            if (Environment.CurrentManagedThreadId == _owner)
+                _written.Append(value);
+        }
+
+        public override string ToString() => _written.ToString();
     }
 
     private sealed class DisposalProbe : ILogEventSink, IDisposable
