@@ -29,13 +29,13 @@ public static class LegacyDataSurvey
     {
         var limits = new Limits(queryTimeout, oneAtATime);
 
-        var total = await limits.RunAsync(
+        var total = await limits.Gated(
             () => applications.CountDocumentsAsync(new BsonDocument(), limits.Count, cancellationToken),
             cancellationToken
         );
 
         Task<long> Count(BsonDocument filter) =>
-            limits.RunAsync(
+            limits.Gated(
                 () => applications.CountDocumentsAsync(filter, limits.Count, cancellationToken),
                 cancellationToken
             );
@@ -224,7 +224,7 @@ public static class LegacyDataSurvey
         Limits limits,
         CancellationToken cancellationToken
     ) =>
-        limits.RunAsync(
+        limits.Gated(
             async () =>
             {
                 using var cursor = await applications.AggregateAsync<BsonDocument>(
@@ -248,7 +248,7 @@ public static class LegacyDataSurvey
         public AggregateOptions Aggregate =>
             new() { MaxTime = timeout, AllowDiskUse = timeout is null ? null : true };
 
-        public async Task<long> RunAsync(Func<Task<long>> query, CancellationToken cancellationToken)
+        public async Task<long> Gated(Func<Task<long>> query, CancellationToken cancellationToken)
         {
             await _gate.WaitAsync(cancellationToken);
             try

@@ -58,7 +58,10 @@ public class PreMigrationChecksService(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // The exception type only, never its message: the log must hold no data. (S6667 asks for the exception.)
+#pragma warning disable S6667
                 logger.LogError("DomainModelPreMigration survey failed error={ErrorKind}", ex.GetType().Name);
+#pragma warning restore S6667
             }
 
             var results = await PreMigrationChecks.RunAsync(applications, cancellationToken);
