@@ -132,7 +132,7 @@ public class DevAccreditationHistorySeedServiceTests
     [Fact]
     public async Task SeededRegistrationReference_MatchesWhatTheStubGivesA2026Application()
     {
-        var stub = new StubReExApiAdapter(
+        IReExApiAdapter stub = new StubReExApiAdapter(
             new FakeOrganisationPersistence(),
             NullLogger<StubReExApiAdapter>.Instance
         );

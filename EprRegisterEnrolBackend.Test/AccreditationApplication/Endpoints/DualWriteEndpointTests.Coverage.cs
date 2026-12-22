@@ -728,7 +728,13 @@ public sealed partial class DualWriteEndpointTests
 
     private void ReExHoldsTheRegistration() =>
         _reEx
-            .GetAccreditationAsync(OrganisationId, ReExRegistrationId, MaterialType.Steel, 2026)
+            .GetAccreditationAsync(
+                OrganisationId,
+                ReExRegistrationId,
+                MaterialType.Steel,
+                2026,
+                OverseasSitesNotFound.NoSites
+            )
             .Returns(ReExResult<ReExAccreditationDto>.Success(SeededReEx(), 200));
 
     // The application a seed created, read back through its Location: the JSON body does not carry a usable id.

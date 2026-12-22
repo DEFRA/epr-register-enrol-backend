@@ -44,9 +44,23 @@ public interface IAccreditationApplicationPersistence
     /// <paramref name="beforeYear"/>, status Approved and a non-empty accreditation reference.
     /// Highest year wins, then most recently edited, so a lapsed renewal (e.g. 2026 to 2028)
     /// still finds the 2026 accreditation, which makes it a renewal after a break. Runs
-    /// server-side and returns at most one; null when nothing matches.
+    /// server-side and returns at most one; null when nothing matches. Numbered approvals only:
+    /// <see cref="GetLatestPreviousApprovalAsync"/> finds one with or without a number.
     /// </summary>
     Task<AccreditationApplicationModel?> GetLatestPreviousAccreditationAsync(
+        string organisationId,
+        string registrationId,
+        MaterialType materialType,
+        int beforeYear
+    );
+
+    /// <summary>
+    /// RA-928: as <see cref="GetLatestPreviousAccreditationAsync"/> (numbered approvals only),
+    /// but any approval, whether or not it has an accreditation reference, so
+    /// <see cref="ReaccreditationRule"/> can tell an approval made without one (before RA-927)
+    /// from none.
+    /// </summary>
+    Task<AccreditationApplicationModel?> GetLatestPreviousApprovalAsync(
         string organisationId,
         string registrationId,
         MaterialType materialType,

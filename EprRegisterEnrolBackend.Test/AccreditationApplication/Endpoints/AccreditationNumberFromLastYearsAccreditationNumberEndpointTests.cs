@@ -254,6 +254,29 @@ public class AccreditationNumberFromLastYearsAccreditationNumberEndpointTests
         (await IssuedReference(app)).Should().Be("A27ER0001230055PL");
     }
 
+    // RA-928 AC6: a re-accreditation seed copies ReEx's latest accreditation, which can be from
+    // Y-2 when the Y-1 accreditation was approved here, so last year's number is for Y-2. At
+    // approval the Y-1 approval held here is the history: a continuous renewal of its number.
+    [Fact]
+    public async Task A_reaccreditation_seeded_from_a_two_year_old_ReEx_number_renews_the_approval_held_here()
+    {
+        SeedApplication(
+            2027,
+            a =>
+            {
+                a.ApplicationStatus = ApplicationStatus.Approved;
+                a.AccreditationReference = "A27ER0001230055PL";
+            }
+        );
+        var app = SeedApplication(
+            2028,
+            a => a.LastYearsAccreditationNumber = LastYears(LastYearsNumber, year: 2026)
+        );
+
+        (await IssuedReference(app)).Should().Be("A28ER0001230055PL");
+        (await Stored(app)).AccreditationReference.Should().Be("A28ER0001230055PL");
+    }
+
     // RA-783: a renewal's number is fixed, so another live application holding it is a conflict,
     // not a reason to draw again.
     [Fact]

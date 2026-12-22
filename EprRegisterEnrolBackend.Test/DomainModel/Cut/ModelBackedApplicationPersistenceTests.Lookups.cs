@@ -319,6 +319,47 @@ public sealed partial class ModelBackedApplicationPersistenceTests
         Assert.Equal(legacy?.Id, model?.Id);
     }
 
+    // RA-928: with a numberless approval (made before RA-927) newer than the numbered one.
+    [Theory]
+    [InlineData(2028)]
+    [InlineData(2027)]
+    [InlineData(2026)]
+    public async Task GetLatestPreviousApproval_FindsTheSameApplication(int beforeYear)
+    {
+        await LookupDataAsync();
+        var numberless = Variant(
+            Day1.AddDays(5),
+            a =>
+            {
+                a.Year = 2027;
+                a.ApplicationStatus = ApplicationStatus.Approved;
+                a.AccreditationReference = null;
+                a.OverseasSites = new AccreditationApplicationOverseasSites
+                {
+                    Sites = [Site(5, "005")],
+                };
+            }
+        );
+        await MigratedAsync(numberless);
+
+        var legacy = await _legacy.GetLatestPreviousApprovalAsync(
+            ReExOrganisationId,
+            ReExRegistrationId,
+            MaterialType.Plastic,
+            beforeYear
+        );
+        var model = await _model.GetLatestPreviousApprovalAsync(
+            ReExOrganisationId,
+            ReExRegistrationId,
+            MaterialType.Plastic,
+            beforeYear
+        );
+
+        Assert.Equal(legacy?.Id, model?.Id);
+        if (beforeYear == 2028)
+            Assert.Equal(numberless.Id, model?.Id);
+    }
+
     // --- not scoped to an organisation ----------------------------------------------------------------------------
 
     [Fact]

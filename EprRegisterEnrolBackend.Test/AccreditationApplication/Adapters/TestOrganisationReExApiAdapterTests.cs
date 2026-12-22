@@ -14,7 +14,7 @@ public class TestOrganisationReExApiAdapterTests
 
     private readonly IReExApiAdapter _real = Substitute.For<IReExApiAdapter>();
     private readonly IReExApiAdapter _stub = Substitute.For<IReExApiAdapter>();
-    private readonly TestOrganisationReExApiAdapter _sut;
+    private readonly IReExApiAdapter _sut;
 
     public TestOrganisationReExApiAdapterTests()
     {
@@ -74,6 +74,31 @@ public class TestOrganisationReExApiAdapterTests
         await Other(toStub)
             .DidNotReceiveWithAnyArgs()
             .GetAccreditationAsync(default!, default!, default, default);
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task GetAccreditationBeforeAsync_RoutesByPrefix(string organisationId, bool toStub)
+    {
+        var expected = ReExResult<ReExAccreditationDto>.Success(
+            new ReExAccreditationDto { RegistrationStatus = RegistrationStatus.Approved },
+            200
+        );
+        Chosen(toStub)
+            .GetAccreditationBeforeAsync(organisationId, "reg", MaterialType.Plastic, 2028)
+            .Returns(expected);
+
+        var result = await _sut.GetAccreditationBeforeAsync(
+            organisationId,
+            "reg",
+            MaterialType.Plastic,
+            2028
+        );
+
+        result.Should().BeSameAs(expected);
+        await Other(toStub)
+            .DidNotReceiveWithAnyArgs()
+            .GetAccreditationBeforeAsync(default!, default!, default, default);
     }
 
     [Theory]
