@@ -82,7 +82,7 @@ public static class PaymentEndpoints
         var logger = payments.LoggerFactory.CreateLogger(typeof(PaymentEndpoints));
         var config = payments.Config.Value;
 
-        var (error, accreditation, request) = await LoadPayableRequestAsync(
+        var (error, accreditation, payable) = await LoadPayableRequestAsync(
             organisationId,
             applicationId,
             requestId,
@@ -91,7 +91,8 @@ public static class PaymentEndpoints
         if (error is not null)
             return error;
 
-        var charged = PaymentRules.ChargedItems(request!);
+        var request = payable!;
+        var charged = PaymentRules.ChargedItems(request);
         if (charged.Count == 0)
             return Problem(NothingToPay, StatusCodes.Status409Conflict);
 
@@ -229,7 +230,7 @@ public static class PaymentEndpoints
     )
     {
         var ct = changes.CancellationToken;
-        var (error, accreditation, request) = await LoadPayableRequestAsync(
+        var (error, accreditation, payable) = await LoadPayableRequestAsync(
             organisationId,
             applicationId,
             requestId,
@@ -238,7 +239,8 @@ public static class PaymentEndpoints
         if (error is not null)
             return error;
 
-        var charged = PaymentRules.ChargedItems(request!);
+        var request = payable!;
+        var charged = PaymentRules.ChargedItems(request);
         var regulator = PaymentRules.RegulatorFor(accreditation!.Nation);
         if (charged.Count == 0 || regulator is null || payments.Config.Value.ApiKeyFor(regulator.Code) is null)
             return Results.NoContent();
