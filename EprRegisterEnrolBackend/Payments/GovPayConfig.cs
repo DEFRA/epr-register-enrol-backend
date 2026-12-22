@@ -21,10 +21,10 @@ public class GovPayConfig
     public string FrontendBaseUrl { get; set; } = "";
 
     /// <summary>
-    /// The most that may be paid by card, in pence (EA and NRW both £5,000). The only setting for it: the frontend
-    /// reads it from the payment status rather than keeping its own.
+    /// The most that may be paid by card, in pence (EA and NRW both £50,000, RA-934). The only setting for it: the
+    /// frontend reads it from the payment status rather than keeping its own.
     /// </summary>
-    public int CardLimitPence { get; set; } = 500_000;
+    public int CardLimitPence { get; set; } = 5_000_000;
 
     /// <summary>Recorded on each payment: test or live.</summary>
     public string Account { get; set; } = "test";
