@@ -781,7 +781,7 @@ public static class AccreditationApplicationEndpoints
     }
 
     // RA-928: the year the manage page offers to start or continue, by the rule the seed enforces
-    // (ReaccreditationOffers). 200 { "offer": null } when none.
+    // (ReaccreditationOffers). 200 { "offer": null, "thisYear": <backend year> } when none.
     private static async Task<IResult> GetReaccreditationOffer(
         string organisationId,
         string registrationId,
@@ -795,11 +795,7 @@ public static class AccreditationApplicationEndpoints
         )
             return error;
 
-        return Results.Ok(
-            new ReaccreditationOfferResponse(
-                await offers.FindAsync(organisationId, registrationId, materialTypeEnum)
-            )
-        );
+        return Results.Ok(await offers.FindAsync(organisationId, registrationId, materialTypeEnum));
     }
 
     private static async Task<IResult> Seed(

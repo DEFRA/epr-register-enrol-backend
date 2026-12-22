@@ -15,8 +15,10 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Endpoints;
 // RA-928: the manage page's "apply for <year> accreditation" banner offers only a year the seed
 // will start. The years and the Start/Continue choice are the frontend's (RA-765): this year, then
 // next year; Continue for a Saved or Started application; Start when the year has no live one. A
-// year is offered only when ReaccreditationRule makes it a re-accreditation (a numbered approval
-// held here for an earlier year).
+// year with no live application is offered only when ReaccreditationRule makes it a
+// re-accreditation (a numbered approval held here for an earlier year); a Saved or Started one is
+// offered to continue whatever the rule says, as the seed returns it before applying the rule.
+// The body also carries thisYear, the backend's current year (override included).
 public class ReaccreditationOfferEndpointTests : IClassFixture<AccreditationApplicationTestFactory>
 {
     private const string OrganisationId = "org-123";
@@ -96,8 +98,18 @@ public class ReaccreditationOfferEndpointTests : IClassFixture<AccreditationAppl
             .Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
         body.TryGetProperty("offer", out var offer).Should().BeTrue("offer is always present");
+        body.TryGetProperty("thisYear", out var thisYear)
+            .Should()
+            .BeTrue("thisYear is always present");
+        thisYear.ValueKind.Should().Be(JsonValueKind.Number);
         return offer;
     }
+
+    private static async Task<int> ThisYearOf(HttpResponseMessage response) =>
+        JsonDocument
+            .Parse(await response.Content.ReadAsStringAsync(Ct))
+            .RootElement.GetProperty("thisYear")
+            .GetInt32();
 
     private static async Task ShouldOffer(HttpResponseMessage response, int year, string action)
     {
@@ -168,6 +180,42 @@ public class ReaccreditationOfferEndpointTests : IClassFixture<AccreditationAppl
             a => a.CreatedAt = DateTime.UtcNow.AddDays(-1)
         );
         HeldHere(ThisYear, ApplicationStatus.Saved);
+
+        await ShouldOffer(await GetOffer(), ThisYear, "Continue");
+    }
+
+    // The reverse: the older Saved one is seeded last, so neither "any live draft" nor "last
+    // seeded" picks the newer Submitted one; with it, this year is taken and next year is offered.
+    [Fact]
+    public async Task The_newest_live_application_decides_start_next_year()
+    {
+        HeldHere(ThisYear - 1);
+        HeldHere(ThisYear, ApplicationStatus.Submitted);
+        HeldHere(
+            ThisYear,
+            ApplicationStatus.Saved,
+            a => a.CreatedAt = DateTime.UtcNow.AddDays(-1)
+        );
+
+        await ShouldOffer(await GetOffer(), ThisYear + 1, "Start");
+    }
+
+    // The seed returns a live draft before applying the rule, so the banner offers to continue it
+    // even when the latest earlier approval has no number (approved before RA-927).
+    [Fact]
+    public async Task A_draft_is_offered_to_continue_despite_a_numberless_earlier_approval()
+    {
+        HeldHere(ThisYear - 1, configure: a => a.AccreditationReference = null);
+        HeldHere(ThisYear, ApplicationStatus.Saved);
+
+        await ShouldOffer(await GetOffer(), ThisYear, "Continue");
+    }
+
+    // Likewise with no earlier approval at all: the seed would return the draft.
+    [Fact]
+    public async Task A_draft_with_no_earlier_approval_is_offered_to_continue()
+    {
+        HeldHere(ThisYear, ApplicationStatus.Started);
 
         await ShouldOffer(await GetOffer(), ThisYear, "Continue");
     }
@@ -291,6 +339,33 @@ public class ReaccreditationOfferEndpointTests : IClassFixture<AccreditationAppl
         HeldHere(ThisYear - 2);
 
         await ShouldOffer(await GetOffer(clockYear: ThisYear - 1), ThisYear - 1, "Start");
+    }
+
+    // --- thisYear ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task This_year_is_returned_when_nothing_is_offered()
+    {
+        var response = await GetOffer();
+
+        await ShouldOfferNothing(response);
+        (await ThisYearOf(response)).Should().Be(ThisYear);
+    }
+
+    [Fact]
+    public async Task This_year_follows_the_current_year_override()
+    {
+        var response = await GetOffer(clockYear: ThisYear - 1, currentYearOverride: ThisYear);
+
+        (await ThisYearOf(response)).Should().Be(ThisYear);
+    }
+
+    [Fact]
+    public async Task This_year_is_the_clocks_year_without_the_override()
+    {
+        var response = await GetOffer(clockYear: ThisYear - 1);
+
+        (await ThisYearOf(response)).Should().Be(ThisYear - 1);
     }
 
     // --- bad input, as the seed --------------------------------------------------------------
