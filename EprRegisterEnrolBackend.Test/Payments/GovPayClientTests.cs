@@ -118,6 +118,7 @@ public class GovPayClientTests
 
         response.IsSuccess.Should().BeFalse();
         response.HttpStatus.Should().Be((int)status);
+        response.ErrorCode.Should().Be(code);
     }
 
     [Theory]

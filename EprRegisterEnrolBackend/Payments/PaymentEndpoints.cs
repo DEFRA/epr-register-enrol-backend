@@ -143,7 +143,7 @@ public static class PaymentEndpoints
 
         // Saved before GOV.UK Pay is called: the one-open-attempt index refuses a second, concurrent attempt.
         if (!await payments.Payments.InsertAsync(payment, ct))
-            return Problem(InProgress, StatusCodes.Status409Conflict);
+            return Problem(InProgress, StatusCodes.Status409Conflict, InProgressTitle);
 
         var returnUrl = ReturnUrl(config.FrontendBaseUrl, request.RequestId, accreditation, token);
 

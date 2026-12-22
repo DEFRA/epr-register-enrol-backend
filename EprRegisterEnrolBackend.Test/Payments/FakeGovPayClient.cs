@@ -45,6 +45,11 @@ public sealed class FakeGovPayClient : IGovPayClient
     /// </summary>
     public Dictionary<string, int> CancelHttpStatuses { get; } = [];
 
+    /// <summary>
+    /// RA-920: the GOV.UK Pay error code a refused cancel answers with, by payment id; P0502 for a 409, else P0501.
+    /// </summary>
+    public Dictionary<string, string> CancelErrorCodes { get; } = [];
+
     public Exception? CancelThrows { get; set; }
 
     /// <summary>RA-920: run as a cancel is asked, before it is answered: the payment moving on in GOV.UK Pay meanwhile.</summary>
@@ -113,7 +118,10 @@ public sealed class FakeGovPayClient : IGovPayClient
             throw CancelThrows;
         var status = CancelHttpStatuses.GetValueOrDefault(paymentId, 204);
         if (status != 204)
-            return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = status == 409 ? "P0502" : "P0501" }));
+        {
+            var code = CancelErrorCodes.GetValueOrDefault(paymentId, status == 409 ? "P0502" : "P0501");
+            return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = code }));
+        }
         States[paymentId] = ("cancelled", "P0040", States.TryGetValue(paymentId, out var was) ? was.Amount : null);
         return Task.FromResult(new GovPayResponse(204, new JsonObject()));
     }

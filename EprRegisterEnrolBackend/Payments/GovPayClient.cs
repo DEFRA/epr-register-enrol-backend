@@ -20,6 +20,10 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
     public bool Finished => Body[State]?["finished"]?.GetValue<bool>() ?? false;
     public string? Code => Body[State]?["code"]?.GetValue<string>();
     public string? Message => Body[State]?["message"]?.GetValue<string>();
+
+    /// <summary>The code of an error GOV.UK Pay answered with (P0501, say), not the payment's own state code.</summary>
+    public string? ErrorCode => Body["code"]?.GetValue<string>();
+
     public int? Amount => Body["amount"]?.GetValue<int>();
     public string? WalletType => Body["wallet_type"]?.GetValue<string>();
 

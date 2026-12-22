@@ -137,6 +137,13 @@ public class GovUkPayDetails
     public BsonDocument? LastResponse { get; set; }
 
     public DateTime? LastCheckedAt { get; set; }
+
+    /// <summary>
+    /// RA-920: when the service asked GOV.UK Pay to cancel this attempt so the operator could start a new one; saved
+    /// before GOV.UK Pay is asked. Whichever check then records it as CancelledByService logs it as cancelled to start
+    /// a new payment, not as a failure. Null unless the service cancelled it.
+    /// </summary>
+    public DateTime? CancelRequestedAt { get; set; }
 }
 
 public class GovUkPayState
