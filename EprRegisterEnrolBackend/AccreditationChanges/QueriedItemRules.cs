@@ -334,19 +334,50 @@ public static class QueriedItemRules
     }
 
     /// <summary>
-    /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
-    /// evidence; RA-856: nor does an update of a registered ORS.
+    /// RA-935: the accreditation answers a response to a query on an update of an approved ORS may add because the ORS
+    /// holds none of them, as the update itself may (<see cref="UpdateOverseasSiteRules.AddableFields(OverseasSiteModel?,
+    /// ChangeRequestSite, MaterialType)"/>): its Basel/OECD codes, recycling operations and, for steel and aluminium,
+    /// conditions of export. Judged against the ORS as it is, so an answer added (in the update or the response) stays
+    /// editable. None for any other item.
     /// </summary>
-    public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item) =>
-        HasNoAccreditationAnswers(item)
+    public static List<string> AddableOrsFields(ChangeRequestSite item, OverseasSiteModel? site, MaterialType material) =>
+        item.IsUpdate ? UpdateOverseasSiteRules.AddableFields(site, item, material) : [];
+
+    /// <summary>
+    /// RA-935: every accreditation answer an item may add (<see cref="AddableOrsFields"/>), whether this one may or
+    /// not: what a body's checks before the item is found leave for after.
+    /// </summary>
+    public static readonly IReadOnlyList<string> AccreditationAnswerFields =
+    [
+        ChangeRequestRules.OperationCodes,
+        BaselCodes,
+        ChangeRequestRules.ConditionsOfExport,
+    ];
+
+    /// <summary>
+    /// RA-667 task 013: the ORS fields a queried item may change. A new registered ORS has no rejected loads or BES
+    /// evidence; RA-856: nor does an update of a registered ORS. RA-935: plus those it may add
+    /// (<see cref="AddableOrsFields"/>).
+    /// </summary>
+    public static IReadOnlyList<string> EditableOrsFieldsOf(ChangeRequestSite item, IReadOnlyCollection<string> addable)
+    {
+        IReadOnlyList<string> editable = HasNoAccreditationAnswers(item)
             ? [.. EditableOrsFields.Where(f => f is not (RejectedLoadsArrangements or ChangeRequestRules.BesEvidence))]
             : EditableOrsFields;
+        return addable.Count > 0 ? [.. editable, .. addable] : editable;
+    }
 
-    /// <summary>RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads).</summary>
-    public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item) =>
-        HasNoAccreditationAnswers(item)
+    /// <summary>
+    /// RA-667 task 013: the ORS fields a queried item may not change (and a new registered ORS's rejected loads). RA-935:
+    /// less those it may add (<see cref="AddableOrsFields"/>).
+    /// </summary>
+    public static IReadOnlyList<string> LockedOrsFieldsOf(ChangeRequestSite item, IReadOnlyCollection<string> addable)
+    {
+        IReadOnlyList<string> locked = HasNoAccreditationAnswers(item)
             ? [.. LockedOrsFields, RejectedLoadsArrangements]
             : LockedOrsFields;
+        return addable.Count > 0 ? [.. locked.Where(f => !addable.Contains(f))] : locked;
+    }
 
     private static void ApplyFields<TAnswers, TBase>(
         IReadOnlyList<Field<TAnswers, TBase>> fields,
@@ -366,28 +397,38 @@ public static class QueriedItemRules
     private static bool SameCodes(IEnumerable<string> sent, IEnumerable<string>? stored) =>
         sent.ToHashSet(StringComparer.Ordinal).SetEquals(stored ?? []);
 
-    /// <summary>The locked fields a body supplies, as validation errors keyed by field. Empty when it supplies none.</summary>
+    /// <summary>
+    /// The locked fields a body supplies, as validation errors keyed by field. Empty when it supplies none. RA-935: the
+    /// ORS's accreditation answers that the item may add (<see cref="AddableOrsFields"/>) aren't locked.
+    /// </summary>
     public static Dictionary<string, string[]> LockedViolations(
         PatchQueriedSiteRequest body,
         bool interim,
         IInterimSiteFields? interimBase = null,
-        bool interimAddedInResponse = false
+        bool interimAddedInResponse = false,
+        IReadOnlyCollection<string>? addable = null
     )
     {
         var supplied = new List<string>();
+        bool Addable(string field) => !interim && addable?.Contains(field) == true;
         // RA-856 AC02B: only an interim site the operator adds in the response can have its country and recycling
         // operations set; an existing or submitted one's, and the ORS's, cannot change (sending them back as they
         // are is not a change).
         var detailsLocked = !(interim && interimAddedInResponse);
         if (detailsLocked && body.Country is not null && !string.Equals(body.Country, interimBase?.Country, StringComparison.OrdinalIgnoreCase))
             supplied.Add(ChangeRequestRules.Country);
-        if (detailsLocked && body.OperationCodes is not null && !SameCodes(body.OperationCodes, interimBase?.OperationCodes))
+        if (
+            detailsLocked
+            && !Addable(ChangeRequestRules.OperationCodes)
+            && body.OperationCodes is not null
+            && !SameCodes(body.OperationCodes, interimBase?.OperationCodes)
+        )
             supplied.Add(ChangeRequestRules.OperationCodes);
         if (body.Coordinates is not null)
             supplied.Add(ChangeRequestRules.Coordinates);
-        if (body.BaselCodes is not null)
+        if (body.BaselCodes is not null && !Addable(BaselCodes))
             supplied.Add(BaselCodes);
-        if (body.ConditionsOfExport is not null)
+        if (body.ConditionsOfExport is not null && !Addable(ChangeRequestRules.ConditionsOfExport))
             supplied.Add(ChangeRequestRules.ConditionsOfExport);
         // An interim site has no rejected loads of its own.
         if (interim && body.RejectedLoadsArrangements is not null)
@@ -399,7 +440,10 @@ public static class QueriedItemRules
         );
     }
 
-    /// <summary>The answers' changed values as field keys ("siteName", "interimSites[12].contactName") to values.</summary>
+    /// <summary>
+    /// The answers' changed values as field keys ("siteName", "interimSites[12].contactName") to values. RA-935: with
+    /// the accreditation answers an approved ORS's update added (<see cref="AddedAnswerValues"/>).
+    /// </summary>
     public static Dictionary<string, string?> Values(ChangeRequestSiteAnswers answers)
     {
         var values = new Dictionary<string, string?>();
@@ -408,6 +452,8 @@ public static class QueriedItemRules
             if (field.Get(answers) is { } value)
                 values[field.Key] = value;
         }
+        foreach (var (key, value) in AddedAnswerValues(answers))
+            values[key] = value;
         foreach (var interim in answers.InterimSites)
         {
             foreach (var field in InterimFields)
@@ -416,6 +462,25 @@ public static class QueriedItemRules
                     values[InterimKey(interim, field.Key)] = value;
             }
         }
+        return values;
+    }
+
+    /// <summary>
+    /// RA-935: the accreditation answers the item holds that an approved ORS's update may add
+    /// (<see cref="AddableOrsFields"/>), each as one value: the Basel/OECD codes comma-joined in order, the recycling
+    /// operations comma-joined and sorted (<see cref="JoinCodes"/>, as an interim site's), and conditions of export
+    /// "true" or "false". Only an update's can change in a response (the field is locked otherwise), so on any other
+    /// item they compare as unchanged.
+    /// </summary>
+    public static Dictionary<string, string> AddedAnswerValues(ChangeRequestSiteAnswers answers)
+    {
+        var values = new Dictionary<string, string>();
+        if (answers.OperationCodes is { Count: > 0 } operations)
+            values[ChangeRequestRules.OperationCodes] = JoinCodes(operations);
+        if (answers.BaselCodes is { Count: > 0 } codes)
+            values[BaselCodes] = string.Join(',', codes);
+        if (answers.ConditionsOfExport is { } conditions)
+            values[ChangeRequestRules.ConditionsOfExport] = conditions ? "true" : "false";
         return values;
     }
 
@@ -667,6 +732,17 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
     private static bool IsInterim(ValidationContext<PatchQueriedSiteRequest> context) =>
         context.RootContextData.TryGetValue(InterimContextKey, out var value) && value is true;
 
+    /// <summary>
+    /// RA-935: set in the validation context's root data to the ORS fields the queried item may add
+    /// (<see cref="QueriedItemRules.AddableOrsFields"/>); only those are held to an add's rules.
+    /// </summary>
+    internal const string AddableContextKey = "addable";
+
+    private static bool IsAddable(ValidationContext<PatchQueriedSiteRequest> context, string field) =>
+        context.RootContextData.TryGetValue(AddableContextKey, out var value)
+        && value is IReadOnlyCollection<string> addable
+        && addable.Contains(field);
+
     public PatchQueriedSiteRequestValidator()
     {
         AddRules(QueriedItemRules.OrsFields.Select(f => (f.Key, f.FromBody, f.Required)), interim: false);
@@ -687,6 +763,25 @@ public class PatchQueriedSiteRequestValidator : AbstractValidator<PatchQueriedSi
             )
             .When((r, ctx) => IsInterim(ctx) && r.OperationCodes is { Count: > 0 })
             .OverridePropertyName(ChangeRequestRules.OperationCodes);
+
+        // RA-935: the ORS's recycling operations and Basel/OECD codes, which an approved ORS's update may add while the
+        // ORS holds none (the endpoint refuses them otherwise), with an add's rules
+        // (PatchChangeRequestSiteRequestValidator). Only those the item may add are checked: recycling operations it
+        // may not, sent back as the ORS holds them (or empty), are no change, and the endpoint refuses its other ones.
+        RuleFor(r => r.OperationCodes)
+            .ChangeRequestOperationCodes()
+            .When(
+                (r, ctx) =>
+                    !IsInterim(ctx) && IsAddable(ctx, ChangeRequestRules.OperationCodes) && r.OperationCodes is not null
+            )
+            .OverridePropertyName(ChangeRequestRules.OperationCodes);
+        RuleFor(r => r.BaselCodes)
+            .ChangeRequestBaselCodes()
+            .When(
+                (r, ctx) =>
+                    !IsInterim(ctx) && IsAddable(ctx, ChangeRequestRules.BaselCodes) && r.BaselCodes is not null
+            )
+            .OverridePropertyName(ChangeRequestRules.BaselCodes);
     }
 
     private void AddRules(

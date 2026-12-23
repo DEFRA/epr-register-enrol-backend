@@ -90,7 +90,9 @@ internal static class ChangeRequestEndpointHelpers
                         pending?.RequestId,
                         pending?.Status,
                         ChangeRequestRules.LockedFields(s.Site),
-                        s.Site
+                        s.Site,
+                        UpdateOverseasSiteRules.AddableFields(s.Site, header.MaterialType),
+                        ChangeRequestRules.HeldBaselCodes(s.Site)
                     );
                 })
                 .ToList(),

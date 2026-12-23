@@ -802,7 +802,10 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
 
     // An update renaming the ORS and moving it, renaming interim site 001, removing 002 and adding one, with a new
     // BES file.
-    private async Task<AccreditationApplicationModel> SubmittedUpdateAsync(Action<OverseasSiteModel>? arrange = null)
+    private async Task<AccreditationApplicationModel> SubmittedUpdateAsync(
+        Action<OverseasSiteModel>? arrange = null,
+        ChangeRequestSiteAnswers? answers = null
+    )
     {
         var site = AccreditedSiteWithInterims();
         arrange?.Invoke(site);
@@ -856,6 +859,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
                             },
                         ],
                         BesEvidence = SuppliedBesEvidence(),
+                        Answers = answers ?? new(),
                     },
                 ],
             },
@@ -863,6 +867,98 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
         );
         Assert.True(inserted);
         return accreditation;
+    }
+
+    // RA-935: the accreditation answers an approved ORS lacked, added on its update.
+    private static readonly ChangeRequestSiteAnswers AddedAnswers = new()
+    {
+        BaselCodes = ["B3011", "GC030"],
+        OperationCodes = ["R3"],
+        ConditionsOfExport = false,
+    };
+
+    private static void WithoutAccreditationAnswers(OverseasSiteModel site)
+    {
+        (site.Code1, site.Code2, site.Code3) = (null, null, null);
+        site.OperationCodes = [];
+        site.ConditionsOfExport = null;
+    }
+
+    // RA-935: the answers an approved ORS lacked, added on its update, are written onto it as an add's are.
+    [Fact]
+    public async Task ApprovedUpdate_WritesTheAnswersItsOrsLackedToLegacyAndTheModel()
+    {
+        var application = await SubmittedUpdateAsync(WithoutAccreditationAnswers, AddedAnswers);
+        await MigrateAsync(application);
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.Equal(("B3011", "GC030", (string?)null), (site.Code1, site.Code2, site.Code3));
+        Assert.Equal(["R3"], site.OperationCodes);
+        Assert.False(site.ConditionsOfExport);
+        Assert.Equal("Site 001 Renamed", site.SiteName);
+
+        var ors = await OrsAsync(UpdatedOrsId);
+        Assert.Equal(["B3011", "GC030"], ors.BaselOecdCodes);
+        Assert.Equal(["R3"], ors.OperationCodes);
+        Assert.False(ors.ConditionsOfExport);
+        Assert.Equal("Site 001 Renamed", ors.SiteName);
+
+        Assert.Empty(await ReconciliationDifferencesAsync());
+    }
+
+    // RA-935: an answer is only ever added: one the ORS has come to hold since is left as it is.
+    [Fact]
+    public async Task ApprovedUpdate_LeavesTheAnswersItsOrsHolds()
+    {
+        var application = await SubmittedUpdateAsync(site => site.ConditionsOfExport = true, AddedAnswers);
+        await MigrateAsync(application);
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.Equal("A1181", site.Code1);
+        Assert.Null(site.Code2);
+        Assert.Equal(["R4"], site.OperationCodes);
+        Assert.True(site.ConditionsOfExport);
+
+        var ors = await OrsAsync(UpdatedOrsId);
+        Assert.Equal(["A1181"], ors.BaselOecdCodes);
+        Assert.Equal(["R4"], ors.OperationCodes);
+        Assert.True(ors.ConditionsOfExport);
+    }
+
+    // RA-935: the model's ORS is written the answers only where it holds none itself, as the legacy site is, though
+    // the two have drifted apart.
+    [Fact]
+    public async Task ApprovedUpdate_LeavesTheAnswersTheModelOrsHolds_ThoughTheLegacySiteLacksThem()
+    {
+        var application = await SubmittedUpdateAsync(WithoutAccreditationAnswers, AddedAnswers);
+        await MigrateAsync(application);
+        var held = await OrsAsync(UpdatedOrsId);
+        held.BaselOecdCodes = ["A1181"];
+        held.OperationCodes = ["R4"];
+        held.ConditionsOfExport = true;
+        await Stores.OverseasSites.Versions.UpdateAsync(
+            held,
+            held.Version,
+            new ChangeInfo { Reason = ChangeReason.ReExRefresh },
+            cancellationToken: Ct
+        );
+
+        var response = await PushAsync("approved", DecidedAt, withEffectiveDate: false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var site = await LegacySiteAsync(application, 1);
+        Assert.Equal(("B3011", "GC030"), (site.Code1, site.Code2));
+        var ors = await OrsAsync(UpdatedOrsId);
+        Assert.Equal(["A1181"], ors.BaselOecdCodes);
+        Assert.Equal(["R4"], ors.OperationCodes);
+        Assert.True(ors.ConditionsOfExport);
+        Assert.Equal("Site 001 Renamed", ors.SiteName);
     }
 
     private static InterimSiteEntry ModelInterim(OverseasSiteEntity ors, string siteNumber) =>

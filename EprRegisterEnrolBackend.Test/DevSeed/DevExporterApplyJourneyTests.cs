@@ -64,7 +64,7 @@ public sealed class DevExporterApplyJourneyTests(DevExporterApplyJourneyTests.Fi
             ? org.Reprocessor!.RegistrationNumberFor(thisYear)
             : org.RegistrationNumberFor(thisYear);
         var registrationId = reprocessor ? org.Reprocessor!.RegistrationId : org.RegistrationId;
-        var material = reprocessor ? org.Reprocessor!.Material : DevExporterOrg.Material;
+        var material = reprocessor ? org.Reprocessor!.Material : org.Material;
         var process = reprocessor ? org.Reprocessor!.GlassRecyclingProcess : null;
         var client = fixture.Client;
 

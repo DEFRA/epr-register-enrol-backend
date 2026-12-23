@@ -117,9 +117,24 @@ public sealed class UpdateOverseasSiteRulesTests
 
         UpdateOverseasSiteRules.WithoutLockedInterimFieldErrors(validation).Keys.Should().Equal("SiteName");
         UpdateOverseasSiteRules
-            .WithoutLockedOrsFieldErrors(new ValidationResult([new ValidationFailure("coordinates", "bad")]))
+            .WithoutLockedOrsFieldErrors(new ValidationResult([new ValidationFailure("coordinates", "bad")]), [])
             .Should()
             .BeEmpty();
+    }
+
+    // RA-935: an ORS holding a Basel/OECD code in any slot holds its codes, though the first slot is blank: they are
+    // neither added on its update nor missing from it.
+    [Fact]
+    public void Basel_codes_held_in_a_later_slot_only_are_held()
+    {
+        var ors = Clone(Ors(902501));
+        (ors.Code1, ors.Code2, ors.Code3) = (null, "A1181", null);
+        var update = Update(902501);
+
+        UpdateOverseasSiteRules.AddableFields(ors, update, MaterialType.Steel).Should().NotContain(ChangeRequestRules.BaselCodes);
+        UpdateOverseasSiteRules.MissingAnswers(ors, update, MaterialType.Steel).Should().NotContain(ChangeRequestRules.BaselCodes);
+        ors.Code2 = null;
+        UpdateOverseasSiteRules.MissingAnswers(ors, update, MaterialType.Steel).Should().Contain(ChangeRequestRules.BaselCodes);
     }
 
     [Fact]
