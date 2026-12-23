@@ -77,16 +77,16 @@ public static class InterimSiteRenumberingWorkItems
             ))
             .ToList();
 
-    // The application's own work item when it selected the ORS (Case Management was sent only its selected ORSs, as
-    // RA-867's correction also assumes), and each of its change request site items for the ORS that has one (an in-year
-    // item carries the ORS whether selected or not).
+    // The application's own work item, and each of its change request site items for the ORS that has one. Not filtered
+    // on Selected, which is no safe guide to what an item holds (a withdrawn ORS stays on an approved item): Case
+    // Management leaves alone, and reports, a site an item does not hold.
     private static IEnumerable<Guid> WorkItemsHolding(
         AccreditationApplicationModel application,
         OverseasSiteModel ors,
         IReadOnlyList<AccreditationChangeRequest> changeRequests
     )
     {
-        if (ors.Selected && application.CaseManagementWorkItemId is { } own)
+        if (application.CaseManagementWorkItemId is { } own)
         {
             yield return own;
         }

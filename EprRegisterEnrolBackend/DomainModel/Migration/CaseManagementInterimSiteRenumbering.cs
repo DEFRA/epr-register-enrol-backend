@@ -37,4 +37,12 @@ public sealed record CaseManagementInterimSiteRenumberingResult(
     public bool Settled => Reached && Outcomes.All(o => o.Outcome is "updated" or "unchanged" or "skipped-closed");
 }
 
-public sealed record CaseManagementInterimSiteOutcome(Guid WorkItemId, string Outcome);
+public sealed record CaseManagementInterimSiteOutcome(Guid WorkItemId, string Outcome)
+{
+    /// <summary>
+    /// The requested interim sites the work item does not hold, which Case Management left alone. Work items are
+    /// snapshots, so this is expected (a site added or removed since, or on an ORS the item never selected): logged,
+    /// not a reason to stop the renumbering settling.
+    /// </summary>
+    public IReadOnlyList<string> NotHeldSiteIds { get; init; } = [];
+}

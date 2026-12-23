@@ -77,7 +77,29 @@ public sealed class HttpCaseWorkingApiAdapterInterimSiteRenumberingTests
 
         result.Reached.Should().BeTrue();
         result.Settled.Should().BeTrue();
-        result.Outcomes.Should().Equal(new CaseManagementInterimSiteOutcome(First, "updated"), new CaseManagementInterimSiteOutcome(Second, "skipped-closed"));
+        result.Outcomes.Select(o => (o.WorkItemId, o.Outcome)).Should().Equal((First, "updated"), (Second, "skipped-closed"));
+    }
+
+    [Fact]
+    public async Task RenumberInterimSitesAsync_ReadsTheSitesAWorkItemDoesNotHold()
+    {
+        var handler = new RecordingHandler(
+            HttpStatusCode.OK,
+            new
+            {
+                workItems = new object[]
+                {
+                    new { workItemId = First, outcome = "updated", notHeldSiteIds = new[] { "9", "10" } },
+                    new { workItemId = Second, outcome = "unchanged" },
+                },
+            }
+        );
+
+        var result = await AdapterFor(handler).RenumberInterimSitesAsync(Renumbering, Ct);
+
+        result.Settled.Should().BeTrue();
+        result.Outcomes[0].NotHeldSiteIds.Should().Equal("9", "10");
+        result.Outcomes[1].NotHeldSiteIds.Should().BeEmpty();
     }
 
     [Fact]
@@ -92,7 +114,7 @@ public sealed class HttpCaseWorkingApiAdapterInterimSiteRenumberingTests
 
         result.Reached.Should().BeTrue();
         result.Settled.Should().BeFalse();
-        result.Outcomes.Should().Contain(new CaseManagementInterimSiteOutcome(Second, "conflict"));
+        result.Outcomes.Select(o => (o.WorkItemId, o.Outcome)).Should().Contain((Second, "conflict"));
     }
 
     [Fact]

@@ -6,6 +6,7 @@ using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -183,6 +184,34 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         Assert.Equal(Now, stored.DoneAt);
         Assert.Equal(Now, stored.LastAttemptAt);
         Assert.Null(stored.LastError);
+    }
+
+    [Fact]
+    public async Task Send_SitesAWorkItemDoesNotHold_AreLoggedAndTheRenumberingIsStillDone()
+    {
+        // Work items are snapshots, so an item not holding a site the ORS has now is expected: nothing to fix.
+        var renumbering = await PendingAsync(await ApplicationAsync(WorkItem));
+        CaseManagementAnswers(
+            new(true, [new CaseManagementInterimSiteOutcome(WorkItem, "unchanged") { NotHeldSiteIds = ["2"] }], null)
+        );
+        var logger = new EprRegisterEnrolBackend.Test.Utils.Logging.CapturingLogger<InterimSiteRenumberingSender>();
+        var sender = new InterimSiteRenumberingSender(
+            _stores,
+            _applications,
+            _caseWorking,
+            _factory,
+            new TestClock(Now),
+            logger,
+            _changeRequests
+        );
+
+        await sender.SendPendingAsync(Ct);
+
+        Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
+        var entry = Assert.Single(logger.Entries, e => e.Message.Contains("does not hold"));
+        Assert.Equal(LogLevel.Information, entry.LogLevel);
+        Assert.Contains(WorkItem.ToString(), entry.Message);
+        Assert.Contains("2", entry.Message);
     }
 
     [Fact]

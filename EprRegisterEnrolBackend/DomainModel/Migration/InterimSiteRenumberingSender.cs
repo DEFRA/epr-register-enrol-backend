@@ -184,6 +184,7 @@ public sealed class InterimSiteRenumberingSender(
         {
             return (InterimSiteRenumberingStatus.Pending, result.Detail);
         }
+        LogSitesNotHeld(renumbering, result);
         if (result.Settled)
         {
             return (InterimSiteRenumberingStatus.Done, null);
@@ -191,6 +192,23 @@ public sealed class InterimSiteRenumberingSender(
 
         var unsettled = result.Outcomes.Where(o => o.Outcome is not ("updated" or "unchanged" or "skipped-closed"));
         return (InterimSiteRenumberingStatus.NeedsAttention, string.Join("; ", unsettled.Select(o => $"{o.Outcome}: {o.WorkItemId}")));
+    }
+
+    // Work items are snapshots, so one not holding a site the ORS has now is expected: logged for the record (ids and
+    // numbers only), never a reason to stop the renumbering settling.
+    private void LogSitesNotHeld(InterimSiteRenumbering renumbering, CaseManagementInterimSiteRenumberingResult result)
+    {
+        foreach (var outcome in result.Outcomes.Where(o => o.NotHeldSiteIds.Count > 0))
+        {
+            logger.LogInformation(
+                "Case Management work item {WorkItemId} does not hold interim site(s) {SiteIds} of renumbering {RenumberingId} ({OldSiteNumber} to {NewSiteNumber}); left alone",
+                outcome.WorkItemId,
+                string.Join(", ", outcome.NotHeldSiteIds),
+                renumbering.Id,
+                renumbering.OldSiteNumber,
+                renumbering.NewSiteNumber
+            );
+        }
     }
 
     // A send that did not reach Case Management, on the last allowed attempt, is handed to a person.

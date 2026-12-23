@@ -1311,6 +1311,12 @@ public class HttpCaseWorkingApiAdapter(
         }
     }
 
+    // The interim site ids a work item did not hold, which ManagementBe left alone; none when the answer has no list.
+    private static List<string> NotHeldSiteIds(JsonNode item) =>
+        item["notHeldSiteIds"] is JsonArray ids
+            ? [.. ids.OfType<JsonValue>().Select(id => id.TryGetValue<string>(out var value) ? value : null).OfType<string>()]
+            : [];
+
     // Each work item's outcome from the answer's workItems list; null when the body holds no such list, or an entry
     // without a work item id and outcome, as then nothing can be told about any of them.
     private static List<CaseManagementInterimSiteOutcome>? RenumberingOutcomes(string responseBody)
@@ -1342,7 +1348,9 @@ public class HttpCaseWorkingApiAdapter(
             {
                 return null;
             }
-            outcomes.Add(new CaseManagementInterimSiteOutcome(workItemId, outcome));
+            outcomes.Add(
+                new CaseManagementInterimSiteOutcome(workItemId, outcome) { NotHeldSiteIds = NotHeldSiteIds(item) }
+            );
         }
         return outcomes;
     }
