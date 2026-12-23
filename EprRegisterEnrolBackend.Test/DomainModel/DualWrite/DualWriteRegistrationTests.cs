@@ -134,6 +134,26 @@ public class DualWriteRegistrationTests
     }
 
     [Fact]
+    public void AddDomainModel_SendEnabledAfterTheCut_RefusesToStart()
+    {
+        // After the cut the applications are read from the model, which holds the new numbers, so the sender would
+        // find no work item and mark every renumbering done without telling Case Management.
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Register(
+                new()
+                {
+                    ["DomainModel:ExpandEnabled"] = "true",
+                    ["DomainModel:DualWrite"] = "true",
+                    ["DomainModel:LegacyWrites"] = "false",
+                    ["DomainModel:InterimSiteRenumbering:SendEnabled"] = "true",
+                }
+            )
+        );
+
+        Assert.Contains("InterimSiteRenumbering:SendEnabled needs DomainModel:LegacyWrites", ex.Message);
+    }
+
+    [Fact]
     public void AddDomainModel_FlagOnWithoutExpand_RefusesToStart()
     {
         var ex = Assert.Throws<InvalidOperationException>(() =>

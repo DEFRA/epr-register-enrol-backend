@@ -30,9 +30,20 @@ public sealed class InterimSiteRenumberingOptions
 /// </summary>
 public sealed class InterimSiteRenumberingHealth
 {
-    private volatile Holder _result = new(HealthCheckResult.Healthy());
+    // Nothing is known until a pass has counted, so it starts Degraded: the phase 5 gate must not read a false Healthy.
+    private volatile Holder _result = new(
+        HealthCheckResult.Degraded("Interim site renumberings not yet checked.")
+    );
 
     public HealthCheckResult Result => _result.Value;
+
+    /// <summary>A pass failed (its error kind only), so what Case Management holds is not known.</summary>
+    public void RecordFailure(string errorKind) =>
+        _result = new(
+            HealthCheckResult.Degraded(
+                $"The last interim site renumbering pass failed ({errorKind}); what Case Management holds is not known."
+            )
+        );
 
     public void Record(long pending, long needsAttention) =>
         _result = new(

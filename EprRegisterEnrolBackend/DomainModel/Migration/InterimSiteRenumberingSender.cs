@@ -2,8 +2,10 @@ using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.Utils.Mongo;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace EprRegisterEnrolBackend.DomainModel.Migration;
@@ -38,6 +40,13 @@ public sealed class InterimSiteRenumberingSender(
     public const string Reason = "The domain model migration renumbered the interim site";
     public const string Source = "Domain model migration";
 
+    /// <summary>
+    /// After this many sends that did not reach Case Management, a renumbering needs attention: it is no longer a
+    /// passing outage (passes run every minute, least recently tried first) and a person must look. High enough that a
+    /// Case Management deploy or short outage does not turn every row over to a person.
+    /// </summary>
+    public const int MaxAttemptsBeforeAttention = 50;
+
     /// <summary>How many pending renumberings one pass sends.</summary>
     internal int BatchSize { get; init; } = 50;
 
@@ -56,7 +65,10 @@ public sealed class InterimSiteRenumberingSender(
         foreach (var renumbering in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (status, lastError) = await SendAsync(renumbering, session, cancellationToken);
+            var (status, lastError) = GiveUpAfterTheLastAttempt(
+                renumbering,
+                await SendAsync(renumbering, session, cancellationToken)
+            );
             await stores.Renumberings.RecordSendAsync(
                 renumbering,
                 status,
@@ -145,6 +157,7 @@ public sealed class InterimSiteRenumberingSender(
             workItems = InterimSiteRenumberingWorkItems.For(
                 renumbering,
                 holders,
+                await ModelOrsSiteIdsAsync(renumbering, session, cancellationToken),
                 await ChangeRequestsAsync(holders, cancellationToken)
             );
         }
@@ -178,6 +191,44 @@ public sealed class InterimSiteRenumberingSender(
 
         var unsettled = result.Outcomes.Where(o => o.Outcome is not ("updated" or "unchanged" or "skipped-closed"));
         return (InterimSiteRenumberingStatus.NeedsAttention, string.Join("; ", unsettled.Select(o => $"{o.Outcome}: {o.WorkItemId}")));
+    }
+
+    // A send that did not reach Case Management, on the last allowed attempt, is handed to a person.
+    private static (InterimSiteRenumberingStatus Status, string? LastError) GiveUpAfterTheLastAttempt(
+        InterimSiteRenumbering renumbering,
+        (InterimSiteRenumberingStatus Status, string? LastError) sent
+    ) =>
+        sent.Status == InterimSiteRenumberingStatus.Pending && renumbering.Attempts + 1 >= MaxAttemptsBeforeAttention
+            ? (
+                InterimSiteRenumberingStatus.NeedsAttention,
+                $"gave up after {MaxAttemptsBeforeAttention} attempts: {sent.LastError}"
+            )
+            : sent;
+
+    // For each holding application, the legacy site ids its model Application maps to the renumbering's ORS: how a
+    // legacy ORS without an ORS ID (never stamped with its model ORS) is told from another without one.
+    private async Task<Dictionary<ObjectId, IReadOnlySet<int>>> ModelOrsSiteIdsAsync(
+        InterimSiteRenumbering renumbering,
+        IClientSessionHandle session,
+        CancellationToken cancellationToken
+    )
+    {
+        var versions = await stores.Applications.Versions.FindAllCurrentAsync(
+            Builders<ApplicationEntity>.Filter.In(a => a.EntityId, renumbering.ApplicationIds),
+            session,
+            cancellationToken
+        );
+        return versions.ToDictionary(
+            a => a.EntityId,
+            a =>
+                (IReadOnlySet<int>)(
+                    (a.Details as AccreditationDetails)
+                        ?.ApplicationOverseasSites.Where(e => e.OverseasSiteId == renumbering.OverseasSiteId)
+                        .Select(e => e.SiteId)
+                        .ToHashSet()
+                    ?? []
+                )
+        );
     }
 
     private async Task<List<AccreditationApplicationModel>> HoldersAsync(
@@ -259,6 +310,8 @@ public sealed class InterimSiteRenumberingSenderService(
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError("InterimSiteRenumberingSender pass stopped: error {Error}", MongoErrors.Describe(ex));
+                // Readiness must not keep an earlier Healthy while passes are failing.
+                health.RecordFailure(MongoErrors.Kind(ex));
             }
 
             try

@@ -52,7 +52,7 @@ the old number, so every renumbering is sent once more before the switch:
    `2027-03-01T09:00:00Z`) and deploy. A time in the future is ignored, with a warning in the log, until it has passed.
 2. Wait a few minutes for the sender, then run check F. Expect criteria 7 and 8.
 3. Anything under `needingAttention` is a work item Case Management could not renumber (missing, or holding another
-   number). Fix it in Case Management by hand, then set the renumbering's `status` back to `Pending` so it is sent
+   number). Fix it in Case Management by hand, then set the renumbering's `status` back to `Pending` and its `attempts` to `0` so it is sent
    again, or record why it can be left.
 4. Readiness (`/health/ready`, check `interim-site-renumbering`) shows Degraded while anything is pending or needs
    attention. It must be Healthy before the flag goes on.

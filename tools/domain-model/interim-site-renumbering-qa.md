@@ -9,7 +9,8 @@ Management held the legacy number, so after phase 5 the two apps showed differen
 2. A sender in the backend (off until `DomainModel:InterimSiteRenumbering:SendEnabled` is on; it needs
    `DomainModel:DualWrite`) asks Case Management to renumber its work items every
    minute (`PUT /work-items/interim-site-numbers`) and marks each renumbering `Done`, `NeedsAttention` (Case Management
-   could not settle a work item) or leaves it `Pending` (Case Management not reached; sent again).
+   could not settle a work item, or still not reached after 50 attempts) or leaves it `Pending` (Case Management not
+   reached; sent again, least recently tried first).
 3. Before phase 5, `DomainModel:InterimSiteRenumbering:ResendDoneBefore` sends every renumbering once more, for work
    items created after it was first sent. See `read-switch-readiness.md`, criteria 7 and 8.
 

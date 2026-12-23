@@ -59,11 +59,15 @@ public class InterimSiteRenumberingPersistence(
         return result.UpsertedId is not null;
     }
 
-    /// <summary>The oldest pending renumberings first, at most <paramref name="limit"/>, for the sender.</summary>
+    /// <summary>
+    /// The pending renumberings least recently tried first (never tried before any tried), then the oldest, at most
+    /// <paramref name="limit"/>, for the sender. A row that keeps failing goes to the back, so it cannot starve the rest.
+    /// </summary>
     public Task<List<InterimSiteRenumbering>> ListPendingAsync(int limit, CancellationToken cancellationToken = default) =>
         Collection
             .Find(Builders<InterimSiteRenumbering>.Filter.Eq(r => r.Status, InterimSiteRenumberingStatus.Pending))
-            .SortBy(r => r.RecordedAt)
+            .SortBy(r => r.LastAttemptAt)
+            .ThenBy(r => r.RecordedAt)
             .Limit(limit)
             .ToListAsync(cancellationToken);
 
@@ -84,6 +88,7 @@ public class InterimSiteRenumberingPersistence(
         var update = Builders<InterimSiteRenumbering>
             .Update.Set(r => r.Status, status)
             .Set(r => r.LastError, lastError)
+            .Set(r => r.LastAttemptAt, now)
             .Inc(r => r.Attempts, 1);
         if (status == InterimSiteRenumberingStatus.Done)
         {
@@ -139,8 +144,8 @@ public class InterimSiteRenumberingPersistence(
             ),
             // The sender's queue and the phase 5 gate's counts.
             new(
-                builder.Ascending(x => x.Status).Ascending(x => x.RecordedAt),
-                new CreateIndexOptions { Name = "status_recordedAt" }
+                builder.Ascending(x => x.Status).Ascending(x => x.LastAttemptAt).Ascending(x => x.RecordedAt),
+                new CreateIndexOptions { Name = "status_lastAttemptAt_recordedAt" }
             ),
         ];
 }

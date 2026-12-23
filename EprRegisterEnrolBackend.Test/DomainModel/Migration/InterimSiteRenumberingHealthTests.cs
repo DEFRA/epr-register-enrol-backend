@@ -17,8 +17,30 @@ public sealed class InterimSiteRenumberingHealthTests
         );
 
     [Fact]
-    public async Task Health_BeforeAnyPass_IsHealthy() =>
-        Assert.Equal(HealthStatus.Healthy, (await CheckAsync(new InterimSiteRenumberingHealth())).Status);
+    public async Task Health_BeforeAnyPass_IsDegradedAsNotYetChecked()
+    {
+        // Nothing is known until a pass has counted, so readiness must not read Healthy (the phase 5 gate relies on it).
+        var result = await CheckAsync(new InterimSiteRenumberingHealth());
+
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        Assert.Equal("Interim site renumberings not yet checked.", result.Description);
+    }
+
+    [Fact]
+    public async Task Health_APassThatFailed_IsDegradedEvenIfTheLastCountWasHealthy()
+    {
+        var health = new InterimSiteRenumberingHealth();
+        health.Record(pending: 0, needsAttention: 0);
+        health.RecordFailure("MongoConnectionException");
+
+        var result = await CheckAsync(health);
+
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        Assert.Equal(
+            "The last interim site renumbering pass failed (MongoConnectionException); what Case Management holds is not known.",
+            result.Description
+        );
+    }
 
     [Fact]
     public async Task Health_NothingUnsettled_IsHealthy()

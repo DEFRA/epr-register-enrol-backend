@@ -57,7 +57,10 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
-    private InterimSiteRenumberingSender Sender(bool withChangeRequests = true) =>
+    // The model ORS the pending renumberings are for.
+    private static readonly ObjectId OrsEntityId = ObjectId.GenerateNewId();
+
+    private InterimSiteRenumberingSender Sender(bool withChangeRequests = true, int batchSize = 50) =>
         new(
             _stores,
             _applications,
@@ -66,9 +69,13 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
             new TestClock(Now),
             NullLogger<InterimSiteRenumberingSender>.Instance,
             withChangeRequests ? _changeRequests : null
-        );
+        )
+        {
+            BatchSize = batchSize,
+        };
 
-    private async Task<AccreditationApplicationModel> ApplicationAsync(Guid? workItemId) =>
+    /// <summary>A legacy application holding interim site SN-0101 on ORS 100, stamped with its model ORS unless it has no ORS ID.</summary>
+    private async Task<AccreditationApplicationModel> ApplicationAsync(Guid? workItemId, string? orsId = "100") =>
         (
             await _applications.CreateAsync(
                 new AccreditationApplicationModel
@@ -87,7 +94,8 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
                             new OverseasSiteModel
                             {
                                 SiteId = 1,
-                                OrsId = "100",
+                                OrsId = orsId,
+                                OverseasSiteEntityId = orsId is null ? null : OrsEntityId,
                                 SiteName = "ORS",
                                 InterimSites =
                                 [
@@ -113,7 +121,11 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
 
     private async Task<InterimSiteRenumbering> PendingAsync(
         AccreditationApplicationModel holder,
-        InterimSiteRenumberingStatus status = InterimSiteRenumberingStatus.Pending
+        InterimSiteRenumberingStatus status = InterimSiteRenumberingStatus.Pending,
+        int attempts = 0,
+        DateTime? lastAttemptAt = null,
+        string? orsId = "100",
+        DateTime? recordedAt = null
     )
     {
         var renumbering = new InterimSiteRenumbering
@@ -121,13 +133,15 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
             Id = ObjectId.GenerateNewId(),
             ReExRegistrationId = "6512a0f0c0ffee0000000002",
             RegistrationId = ObjectId.GenerateNewId(),
-            OverseasSiteId = ObjectId.GenerateNewId(),
-            OrsId = "100",
+            OverseasSiteId = OrsEntityId,
+            OrsId = orsId,
             OldSiteNumber = "SN-0101",
             NewSiteNumber = "003",
             ApplicationIds = [holder.Id!.Value],
             Status = status,
-            RecordedAt = Now.AddDays(-1),
+            Attempts = attempts,
+            LastAttemptAt = lastAttemptAt,
+            RecordedAt = recordedAt ?? Now.AddDays(-1),
         };
         await Collection().InsertOneAsync(renumbering, cancellationToken: Ct);
         return renumbering;
@@ -167,7 +181,109 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         Assert.Equal(InterimSiteRenumberingStatus.Done, stored.Status);
         Assert.Equal(1, stored.Attempts);
         Assert.Equal(Now, stored.DoneAt);
+        Assert.Equal(Now, stored.LastAttemptAt);
         Assert.Null(stored.LastError);
+    }
+
+    [Fact]
+    public async Task Send_AnOrsWithNoOrsId_IsFoundThroughTheModelApplication()
+    {
+        // Not stamped (stamping is keyed by ORS ID), so only the model Application says which ORS the site is.
+        var application = await ApplicationAsync(WorkItem, orsId: null);
+        await _stores.Applications.Versions.InsertAsync(
+            new EprRegisterEnrolBackend.DomainModel.Entities.ApplicationEntity
+            {
+                EntityId = application.Id!.Value,
+                ReExOrganisationId = application.OrganisationId,
+                Details = new EprRegisterEnrolBackend.DomainModel.Entities.AccreditationDetails
+                {
+                    Kind = EprRegisterEnrolBackend.DomainModel.Entities.AccreditationKind.New,
+                    Year = 2027,
+                    ApplicationOverseasSites =
+                    [
+                        new EprRegisterEnrolBackend.DomainModel.Entities.ApplicationOverseasSiteEntry
+                        {
+                            SiteId = 1,
+                            OverseasSiteId = OrsEntityId,
+                        },
+                    ],
+                },
+            },
+            new EprRegisterEnrolBackend.DomainModel.Versioning.ChangeInfo
+            {
+                Reason = EprRegisterEnrolBackend.DomainModel.Versioning.ChangeReason.Migration,
+            },
+            cancellationToken: Ct
+        );
+        var renumbering = await PendingAsync(application, orsId: null);
+        CaseManagementAnswers(new(true, [new CaseManagementInterimSiteOutcome(WorkItem, "updated")], null));
+
+        await Sender().SendPendingAsync(Ct);
+
+        await _caseWorking
+            .Received(1)
+            .RenumberInterimSitesAsync(
+                Arg.Is<CaseManagementInterimSiteRenumbering>(r => r.WorkItems.Single().Sites.Single().SiteId == "2"),
+                Arg.Any<CancellationToken>()
+            );
+        Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Send_StillNotReachedOnTheLastAllowedAttempt_NeedsAttention()
+    {
+        // A row that never gets through must show up for a person, not hold the phase 5 gate as pending forever.
+        var renumbering = await PendingAsync(
+            await ApplicationAsync(WorkItem),
+            attempts: InterimSiteRenumberingSender.MaxAttemptsBeforeAttention - 1,
+            lastAttemptAt: Now.AddMinutes(-1)
+        );
+        CaseManagementAnswers(CaseManagementInterimSiteRenumberingResult.NotReached("Case Management answered 401."));
+
+        await Sender().SendPendingAsync(Ct);
+
+        var stored = await StoredAsync(renumbering.Id);
+        Assert.Equal(InterimSiteRenumberingStatus.NeedsAttention, stored.Status);
+        Assert.Equal(InterimSiteRenumberingSender.MaxAttemptsBeforeAttention, stored.Attempts);
+        Assert.Equal(
+            $"gave up after {InterimSiteRenumberingSender.MaxAttemptsBeforeAttention} attempts: Case Management answered 401.",
+            stored.LastError
+        );
+    }
+
+    [Fact]
+    public async Task Send_NotReachedBeforeTheLastAllowedAttempt_StaysPending()
+    {
+        var renumbering = await PendingAsync(
+            await ApplicationAsync(WorkItem),
+            attempts: InterimSiteRenumberingSender.MaxAttemptsBeforeAttention - 2
+        );
+        CaseManagementAnswers(CaseManagementInterimSiteRenumberingResult.NotReached("Case Management answered 503."));
+
+        await Sender().SendPendingAsync(Ct);
+
+        Assert.Equal(InterimSiteRenumberingStatus.Pending, (await StoredAsync(renumbering.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Send_TheLeastRecentlyTriedAreSentFirst()
+    {
+        // A row that keeps failing goes to the back, so it cannot starve the ones behind it, even when it was recorded
+        // first (oldest-first order would pick it).
+        var application = await ApplicationAsync(WorkItem);
+        var triedAMinuteAgo = await PendingAsync(
+            application,
+            attempts: 3,
+            lastAttemptAt: Now.AddMinutes(-1),
+            recordedAt: Now.AddDays(-2)
+        );
+        var neverTried = await PendingAsync(application);
+        CaseManagementAnswers(new(true, [new CaseManagementInterimSiteOutcome(WorkItem, "updated")], null));
+
+        await Sender(batchSize: 1).SendPendingAsync(Ct);
+
+        Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(neverTried.Id)).Status);
+        Assert.Equal(InterimSiteRenumberingStatus.Pending, (await StoredAsync(triedAMinuteAgo.Id)).Status);
     }
 
     [Fact]
@@ -205,7 +321,7 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
 
         await Sender().SendPendingAsync(Ct);
 
-        await _caseWorking.DidNotReceiveWithAnyArgs().RenumberInterimSitesAsync(default!, default);
+        await _caseWorking.DidNotReceiveWithAnyArgs().RenumberInterimSitesAsync(default!, TestContext.Current.CancellationToken);
         Assert.Equal(InterimSiteRenumberingStatus.Done, (await StoredAsync(renumbering.Id)).Status);
     }
 
@@ -218,7 +334,7 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
 
         await Sender().SendPendingAsync(Ct);
 
-        await _caseWorking.DidNotReceiveWithAnyArgs().RenumberInterimSitesAsync(default!, default);
+        await _caseWorking.DidNotReceiveWithAnyArgs().RenumberInterimSitesAsync(default!, TestContext.Current.CancellationToken);
         Assert.Equal(0, (await StoredAsync(done.Id)).Attempts);
         Assert.Equal(0, (await StoredAsync(attention.Id)).Attempts);
     }
@@ -280,7 +396,7 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         await Sender().SendPendingAsync(Ct);
 
         Assert.Equal(1, requeued);
-        await _caseWorking.ReceivedWithAnyArgs(1).RenumberInterimSitesAsync(default!, default);
+        await _caseWorking.ReceivedWithAnyArgs(1).RenumberInterimSitesAsync(default!, TestContext.Current.CancellationToken);
         var stored = await StoredAsync(renumbering.Id);
         Assert.Equal(InterimSiteRenumberingStatus.Done, stored.Status);
         Assert.Equal(Now, stored.DoneAt);
@@ -366,6 +482,38 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
     }
 
     [Fact]
+    public async Task Service_APassThatThrows_RecordsReadinessAsFailed()
+    {
+        await PendingAsync(await ApplicationAsync(WorkItem));
+        _caseWorking
+            .RenumberInterimSitesAsync(Arg.Any<CaseManagementInterimSiteRenumbering>(), Arg.Any<CancellationToken>())
+            .Returns<CaseManagementInterimSiteRenumberingResult>(_ => throw new InvalidOperationException("every pass fails"));
+        var health = new InterimSiteRenumberingHealth();
+        await using var provider = new ServiceCollection().AddSingleton(Sender()).BuildServiceProvider();
+        using var service = new InterimSiteRenumberingSenderService(
+            provider,
+            TimeProvider.System,
+            Options.Create(new InterimSiteRenumberingOptions()),
+            health,
+            NullLogger<InterimSiteRenumberingSenderService>.Instance
+        )
+        {
+            Interval = TimeSpan.FromHours(1),
+        };
+
+        await service.StartAsync(Ct);
+        // The first pass fails straight away; wait for readiness to show it.
+        for (var i = 0; i < 300 && !(health.Result.Description ?? "").Contains("failed"); i++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+        }
+        await service.StopAsync(Ct);
+
+        Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, health.Result.Status);
+        Assert.Contains("InvalidOperationException", health.Result.Description);
+    }
+
+    [Fact]
     public async Task Service_ResendsWhatWasDoneBeforeTheConfiguredCutoff_AndRecordsHealth()
     {
         var renumbering = await DoneAsync(await ApplicationAsync(WorkItem), Now.AddHours(-2));
@@ -393,7 +541,7 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
         await service.StartAsync(Ct);
         await sent.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         // The pass records its result after the send; wait for health to show it.
-        for (var i = 0; i < 300 && health.Result.Status == Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy; i++)
+        for (var i = 0; i < 300 && !(health.Result.Description ?? "").Contains("1 pending"); i++)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
         }
@@ -401,6 +549,7 @@ public sealed class InterimSiteRenumberingSenderTests : IDisposable
 
         Assert.Equal(InterimSiteRenumberingStatus.Pending, (await StoredAsync(renumbering.Id)).Status);
         Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, health.Result.Status);
+        Assert.Contains("1 pending", health.Result.Description);
     }
 
     [Fact]

@@ -46,6 +46,9 @@ public class InterimSiteRenumbering
     /// <summary>How many times it has been sent to Case Management.</summary>
     public int Attempts { get; set; }
 
+    /// <summary>When it was last sent. The sender takes the least recently tried first, so failures go to the back.</summary>
+    public DateTime? LastAttemptAt { get; set; }
+
     /// <summary>Why the last send did not settle it: an error kind or a Case Management outcome, never personal data.</summary>
     public string? LastError { get; set; }
 

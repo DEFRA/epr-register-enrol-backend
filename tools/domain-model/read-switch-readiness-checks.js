@@ -142,6 +142,7 @@ print(
   "F. interim site renumberings not yet in Case Management (expected: pending 0, needsAttention 0, oldestDoneAt after ResendDoneBefore)",
 );
 {
+  const SHOWN = 20; // renumberings needing attention listed; the counts are always complete
   const renumberings = db.getCollection("interimSiteRenumberings");
   const realRenumbering = { reExRegistrationId: { $ne: TAG } };
   const oldestDone = renumberings
@@ -157,7 +158,7 @@ print(
         { ...realRenumbering, status: "NeedsAttention" },
         { _id: 1, reExRegistrationId: 1, orsId: 1, oldSiteNumber: 1, newSiteNumber: 1, lastError: 1 },
       )
-      .limit(20)
+      .limit(SHOWN)
       .toArray(),
     oldestDoneAt: oldestDone.length > 0 ? oldestDone[0].doneAt : null,
   });

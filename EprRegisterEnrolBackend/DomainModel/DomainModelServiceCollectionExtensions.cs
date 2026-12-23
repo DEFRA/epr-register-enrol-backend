@@ -84,6 +84,15 @@ public static class DomainModelServiceCollectionExtensions
             nameof(DomainModelConfig.DualWrite),
             "the sender is part of dual-write, which records the renumberings it sends."
         );
+        // After the cut the application persistence is the model's, which holds the new numbers: the old number would
+        // match no site and every renumbering would be marked done without Case Management being told.
+        Require(
+            renumbering.SendEnabled,
+            "InterimSiteRenumbering:SendEnabled",
+            config.LegacyWrites,
+            nameof(DomainModelConfig.LegacyWrites),
+            "the sender finds the work items from the legacy applications, which hold the old numbers until the cut."
+        );
 
         services.Configure<DomainModelConfig>(section);
         services.Configure<InterimSiteRenumberingOptions>(renumberingSection);

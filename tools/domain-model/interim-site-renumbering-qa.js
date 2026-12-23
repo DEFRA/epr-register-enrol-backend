@@ -15,7 +15,7 @@ function check(name, fn) {
     try {
         results.push([fn() ? "PASS" : "FAIL", name]);
     } catch (e) {
-        results.push(["FAIL", name + " (" + e.message + ")"]);
+        results.push(["FAIL", `${name} (${e.message})`]);
     }
 }
 
@@ -64,7 +64,7 @@ const notHeldByTheModel = () =>
             );
         }).length;
 
-function renumbering(oldSiteNumber, newSiteNumber) {
+function fixture(oldSiteNumber, newSiteNumber) {
     return {
         _id: new ObjectId(),
         reExRegistrationId: TAG,
@@ -108,7 +108,7 @@ check(
 );
 
 // The backfill records it.
-const recorded = renumbering("SN-0101", "003");
+const recorded = fixture("SN-0101", "003");
 renumberings.insertOne(recorded);
 
 check(
@@ -125,7 +125,7 @@ check(
     "the unique index refuses a second renumbering of the same interim site",
     () => {
         try {
-            renumberings.insertOne(renumbering("SN-0101", "003"));
+            renumberings.insertOne(fixture("SN-0101", "003"));
         } catch (e) {
             return true;
         }
@@ -134,7 +134,7 @@ check(
 );
 
 // A renumbering the model's ORS does not hold.
-renumberings.insertOne(renumbering("SN-0102", "004"));
+renumberings.insertOne(fixture("SN-0102", "004"));
 check(
     "C flags a renumbering the model's ORS does not hold",
     () => notHeldByTheModel() === 1,
@@ -169,10 +169,10 @@ check(
         0,
 );
 
-results.forEach(([r, name]) => print(r + "  " + name));
+results.forEach(([r, name]) => print(`${r}  ${name}`));
 const failed = results.filter(([r]) => r === "FAIL").length;
 print(
     failed === 0
-        ? "ALL PASS (" + results.length + ")"
-        : failed + " FAILED of " + results.length,
+        ? `ALL PASS (${results.length})`
+        : `${failed} FAILED of ${results.length}`,
 );
