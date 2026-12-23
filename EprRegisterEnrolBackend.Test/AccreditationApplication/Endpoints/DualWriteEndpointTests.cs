@@ -52,8 +52,8 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
     private readonly Fixture _fixture;
 
     // Knows no organisation, so the registration number's OrgId comes from the request.
-    private IReExApiAdapter _reEx => _fixture.ReEx;
-    private ICaseWorkingApiAdapter _caseWorking => _fixture.CaseWorking;
+    private IReExApiAdapter ReEx => _fixture.ReEx;
+    private ICaseWorkingApiAdapter CaseWorking => _fixture.CaseWorking;
     private WebApplicationFactory<Program> _factory;
     private HttpClient _client;
     private string _databaseName;
@@ -71,8 +71,8 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
 
     public async ValueTask InitializeAsync()
     {
-        _caseWorking.ClearSubstitute(ClearOptions.All);
-        _reEx.ClearSubstitute(ClearOptions.All);
+        CaseWorking.ClearSubstitute(ClearOptions.All);
+        ReEx.ClearSubstitute(ClearOptions.All);
         await _fixture.Snapshot.RestoreAsync();
     }
 
@@ -86,9 +86,17 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
     }
 
     /// <summary>
-    /// The class's apps, one per flag setting (and per named <c>variant</c> of extra services), each started on first
-    /// use and kept until the class ends, all over the one database the first app created.
+    /// The class's apps, one per flag setting (and per <see cref="AppVariant"/> of extra services), each started on
+    /// first use and kept until the class ends, all over the one database the first app created.
     /// </summary>
+    /// <remarks>
+    /// Only the first app's startup runs over a fresh database, and <see cref="Snapshot"/> is the database it left.
+    /// An app started later runs its startup once, over the database as a test has it at that moment, and every
+    /// restore goes back to the first app's snapshot, so a later test on that app doesn't see its startup run again.
+    /// That is safe while no setting or variant used here adds startup work of its own (none of the
+    /// <c>DomainModel</c> flags used adds a hosted service), so every app's startup leaves what the first app's did.
+    /// A setting that does would need a snapshot per app.
+    /// </remarks>
     public sealed class Fixture : IAsyncLifetime
     {
         private readonly MongoIntegrationFixture _mongo;
@@ -110,23 +118,18 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
             Snapshot = await DatabaseSnapshot.CaptureAsync(app, DatabaseName);
         }
 
-        // variant names extra services that hold no per-test state, so an app with them can be kept for the class.
-        public WebApplicationFactory<Program> App(
-            Dictionary<string, string?> settings,
-            string? variant = null,
-            Action<IServiceCollection>? configure = null
-        )
+        public WebApplicationFactory<Program> App(Dictionary<string, string?> settings, AppVariant? variant = null)
         {
             var key =
                 string.Join(';', settings.OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => $"{s.Key}={s.Value}"))
                 + "|"
-                + variant;
+                + variant?.Name;
             if (_apps.TryGetValue(key, out var app))
             {
                 return app;
             }
 
-            app = New(settings, configure, DatabaseName == "" ? null : DatabaseName);
+            app = New(settings, variant?.Configure, DatabaseName == "" ? null : DatabaseName);
             try
             {
                 _ = app.Services;
@@ -176,6 +179,45 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         }
     }
 
+    /// <summary>
+    /// Extra services for an app the class keeps. The class keys its apps by <see cref="Name"/>, so only the factories
+    /// here build one, naming it from the same inputs they build its services from: two variants with the same name
+    /// are the same services. Each holds no per-test state.
+    /// </summary>
+    public sealed class AppVariant
+    {
+        private AppVariant(string name, Action<IServiceCollection> configure)
+        {
+            Name = name;
+            Configure = configure;
+        }
+
+        public string Name { get; }
+
+        public Action<IServiceCollection> Configure { get; }
+
+        // One validated upload, "upload-1", ready to attach, as file fileId named filename.
+        public static AppVariant UploadReady(string fileId, string filename) =>
+            new(
+                $"scanned {fileId} {filename}",
+                services => services.Replace(ServiceDescriptor.Singleton(ScannedUpload(fileId, filename)))
+            );
+
+        // Every model write fails, plus with's services, if given.
+        public static AppVariant ModelWritesFail(AppVariant? with = null)
+        {
+            IApplicationModelSync sync = new FailingModelSync();
+            return new(
+                with is null ? "failing model sync" : $"failing model sync, {with.Name}",
+                services =>
+                {
+                    services.Replace(ServiceDescriptor.Singleton(sync));
+                    with?.Configure(services);
+                }
+            );
+        }
+    }
+
     // A new app of the caller's own, which the caller disposes.
     private (WebApplicationFactory<Program>, HttpClient) Start(
         Dictionary<string, string?> settings,
@@ -194,46 +236,57 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
 
     // Switches the test to an app with these settings. Called before the test builds any data: a restart used to start
     // a fresh database, and the class's database is as startup left it until the test writes to it.
+    // configure gives the test an app of its own; variant, one the class keeps.
     private void Restart(
         Dictionary<string, string?> settings,
         Action<IServiceCollection>? configure = null,
-        string? variant = null
+        AppVariant? variant = null
     )
     {
+        OneOf(configure, variant);
         _client.Dispose();
         if (_ownsFactory)
         {
             _factory.Dispose();
         }
 
-        _ownsFactory = configure is not null && variant is null;
+        _ownsFactory = configure is not null;
         if (_ownsFactory)
         {
             (_factory, _client) = Start(settings, configure);
             return;
         }
 
-        _factory = _fixture.App(settings, variant, configure);
+        _factory = _fixture.App(settings, variant);
         _client = _factory.CreateClient();
         _databaseName = _fixture.DatabaseName;
     }
 
     // A second app over the current database, for example with another flag setting, so both serve the same data.
-    // Without extra services (or with a named variant of them) over the class's database it is one the class keeps,
+    // Without extra services (or with an AppVariant of them) over the class's database it is one the class keeps,
     // so the caller disposes only the client.
     private (WebApplicationFactory<Program> Factory, HttpClient Client) Alongside(
         Dictionary<string, string?> settings,
         Action<IServiceCollection>? configure = null,
-        string? variant = null
+        AppVariant? variant = null
     )
     {
-        if ((configure is null || variant is not null) && _databaseName == _fixture.DatabaseName)
+        OneOf(configure, variant);
+        if (configure is null && _databaseName == _fixture.DatabaseName)
         {
-            var app = _fixture.App(settings, variant, configure);
+            var app = _fixture.App(settings, variant);
             return (app, app.CreateClient());
         }
 
-        return Start(settings, configure, _databaseName);
+        return Start(settings, configure ?? variant?.Configure, _databaseName);
+    }
+
+    private static void OneOf(Action<IServiceCollection>? configure, AppVariant? variant)
+    {
+        if (configure is not null && variant is not null)
+        {
+            throw new ArgumentException("Give configure (an app of the test's own) or variant (a kept app), not both.");
+        }
     }
 
     private IAccreditationApplicationPersistence Applications =>
@@ -464,7 +517,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         Assert.Single((await LegacyAsync(application))!.OverseasSites!.Sites);
         Assert.Null((await LegacyAsync(application))!.RegistrationEntityId);
         Assert.Empty(await CurrentSitesAsync());
-        await NotifySiteAdded(_caseWorking.DidNotReceive());
+        await NotifySiteAdded(CaseWorking.DidNotReceive());
     }
 
     [Fact]
@@ -475,7 +528,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         var response = await _client.PostAsJsonAsync(Url(application), AddRequest(), Ct);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        await NotifySiteAdded(_caseWorking.Received(1));
+        await NotifySiteAdded(CaseWorking.Received(1));
     }
 
     private static Task NotifySiteAdded(ICaseWorkingApiAdapter adapter) =>
@@ -630,7 +683,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Empty((await LegacyAsync(application))!.OverseasSites!.Sites[0].InterimSites);
-        await NotifySiteAdded(_caseWorking.DidNotReceive());
+        await NotifySiteAdded(CaseWorking.DidNotReceive());
     }
 
     [Fact]
@@ -640,7 +693,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
 
         await AddInterimSiteAsync(application);
 
-        await NotifySiteAdded(_caseWorking.Received(1));
+        await NotifySiteAdded(CaseWorking.Received(1));
     }
 
     // --- B8e: registration and accreditation numbers --------------------------------------------------------------
@@ -849,22 +902,9 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
     private async Task<OverseasSiteEntity> CurrentSiteAsync(string orsId) =>
         Assert.Single(await CurrentSitesAsync(), s => s.OrsId == orsId);
 
-    // variant names the extra services configure adds (see Restart); the failing sync holds no state.
-    private void FailModelWrites(Action<IServiceCollection>? configure = null, string? variant = null)
-    {
-        IApplicationModelSync sync = new FailingModelSync();
-        Restart(
-            s_dualWriteOn,
-            services =>
-            {
-                services.Replace(ServiceDescriptor.Singleton(sync));
-                configure?.Invoke(services);
-            },
-            configure is null ? "failing model sync"
-            : variant is null ? null
-            : $"failing model sync, {variant}"
-        );
-    }
+    // Switches to the class's app whose model writes fail, with with's services too, if given.
+    private void FailModelWrites(AppVariant? with = null) =>
+        Restart(s_dualWriteOn, variant: AppVariant.ModelWritesFail(with));
 
     [Fact]
     public async Task StatusPush_Rejected_DiscardsTheApplicationsProposedSite()
@@ -990,7 +1030,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
             (await LegacyAsync(application))!.ApplicationStatus
         );
         Assert.Equal(OverseasSiteStatus.Discarded, (await CurrentSiteAsync(orsId)).Status);
-        await _caseWorking
+        await CaseWorking
             .Received(2)
             .WithdrawApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
@@ -1115,15 +1155,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
 
     // Restarts with one validated upload, "upload-1", ready to attach.
     private void UseScannedUpload(string fileId, string filename) =>
-        Restart(
-            s_dualWriteOn,
-            services =>
-                services.Replace(ServiceDescriptor.Singleton(ScannedUpload(fileId, filename))),
-            ScannedUploadVariant(fileId, filename)
-        );
-
-    // The variant name for an app whose upload service is ScannedUpload(fileId, filename), which holds no state.
-    private static string ScannedUploadVariant(string fileId, string filename) => $"scanned {fileId} {filename}";
+        Restart(s_dualWriteOn, variant: AppVariant.UploadReady(fileId, filename));
 
     private static IPendingUploadService ScannedUpload(string fileId, string filename)
     {
@@ -1393,10 +1425,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
     [InlineData("accreditation-number")]
     public async Task WriteRoute_ModelWriteFails_RollsBackTheLegacyWrite(string route)
     {
-        FailModelWrites(
-            services => services.Replace(ServiceDescriptor.Singleton(ScannedUpload("file-2", "extra.pdf"))),
-            ScannedUploadVariant("file-2", "extra.pdf")
-        );
+        FailModelWrites(AppVariant.UploadReady("file-2", "extra.pdf"));
         var application = await EveryRouteWritableAsync();
 
         var response = await WriteAsync(application, route);
@@ -1544,7 +1573,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         );
 
     private void CaseManagementAcceptsSubmissions(Guid workItemId) =>
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()
@@ -1695,7 +1724,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         if (!dualWrite)
             Restart(new() { ["DomainModel:ExpandEnabled"] = "true" });
         var application = await ReadyToSubmitAsync();
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()
@@ -1735,7 +1764,7 @@ public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndp
         HttpClient? through = null
     )
     {
-        _caseWorking
+        CaseWorking
             .ResumeFromQueryAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<QuerySubmitterContactDetails>(),

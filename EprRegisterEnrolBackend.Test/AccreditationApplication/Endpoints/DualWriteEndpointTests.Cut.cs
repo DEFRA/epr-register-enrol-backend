@@ -44,12 +44,7 @@ public sealed partial class DualWriteEndpointTests
         var application = await MigratedEveryRouteWritableAsync();
         var modelBefore = (await CurrentApplicationAsync(application))!.Version;
         var legacyBefore = (await LegacyAsync(application))!;
-        var (_, cutClient) = Alongside(
-            s_cut,
-            services =>
-                services.Replace(ServiceDescriptor.Singleton(ScannedUpload("file-2", "extra.pdf"))),
-            ScannedUploadVariant("file-2", "extra.pdf")
-        );
+        var (_, cutClient) = Alongside(s_cut, variant: AppVariant.UploadReady("file-2", "extra.pdf"));
         using var __ = cutClient;
 
         var response = await WriteAsync(application, route, cutClient);

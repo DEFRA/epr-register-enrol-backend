@@ -19,9 +19,10 @@ COPY . .
 WORKDIR "/src"
 
 # unit test and code coverage
-# SKIP_TESTS=true skips them. CI passes it only for e2e image builds, because the PR's own unit
-# test job runs the same commit and must pass; it is also fine for a local fe-tests sandbox image
-# (see README). The default build, and so publish, still runs them.
+# SKIP_TESTS=true skips them. CI passes it only for e2e image builds, because the commit they build
+# is tested elsewhere: by this repo's PR unit test job on the same commit, or, for other repos' e2e
+# (a sibling backend branch or main), by that branch's own PR or main's checks. It is also fine for a
+# local fe-tests sandbox image (see README). The default build, and so publish, still runs them.
 ARG SKIP_TESTS=false
 RUN if [ "$SKIP_TESTS" = "true" ]; then \
         echo "SKIP_TESTS=true: not running the unit tests (e2e or local sandbox image only)"; \

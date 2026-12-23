@@ -40,9 +40,9 @@ public class AccreditationApiEndpointTests
 
     public AccreditationApiEndpointTests(Fixture fixture) => _fixture = fixture;
 
-    private EphemeralMongoTestFactory _factory => _fixture.Factory;
+    private EphemeralMongoTestFactory Factory => _fixture.Factory;
 
-    private HttpClient _client => _fixture.Client;
+    private HttpClient Client => _fixture.Client;
 
     public ValueTask InitializeAsync() => new(_fixture.Snapshot.RestoreAsync());
 
@@ -126,7 +126,7 @@ public class AccreditationApiEndpointTests
             },
         };
         configure?.Invoke(application);
-        var created = await _factory
+        var created = await Factory
             .Services.GetRequiredService<IAccreditationApplicationPersistence>()
             .CreateAsync(application);
         created.Should().NotBeNull();
@@ -150,7 +150,7 @@ public class AccreditationApiEndpointTests
         string path,
         string clientId = ReExClientId,
         string secret = ReExSecret
-    ) => _client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
+    ) => Client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
@@ -1477,7 +1477,7 @@ public class AccreditationApiEndpointTests
     [MemberData(nameof(Routes))]
     public async Task NoCredentials_Is401_OnEveryRoute(string path)
     {
-        var response = await _client.GetAsync(path, Ct);
+        var response = await Client.GetAsync(path, Ct);
 
         await AssertProblem(response, HttpStatusCode.Unauthorized, "missing_header");
         response.Headers.WwwAuthenticate.ToString().Should().NotBeNullOrEmpty();
@@ -1505,7 +1505,7 @@ public class AccreditationApiEndpointTests
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "invalid_signature"
         );
@@ -1525,7 +1525,7 @@ public class AccreditationApiEndpointTests
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "expired_timestamp"
         );
@@ -1548,8 +1548,8 @@ public class AccreditationApiEndpointTests
                 nonce
             );
 
-        var first = await _client.SendAsync(Signed(), Ct);
-        var second = await _client.SendAsync(Signed(), Ct);
+        var first = await Client.SendAsync(Signed(), Ct);
+        var second = await Client.SendAsync(Signed(), Ct);
 
         first.StatusCode.Should().Be(HttpStatusCode.OK);
         await AssertProblem(second, HttpStatusCode.Unauthorized, "reused_nonce");
@@ -1595,7 +1595,7 @@ public class AccreditationApiEndpointTests
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "missing_header"
         );
@@ -1621,7 +1621,7 @@ public class AccreditationApiEndpointTests
             }
         )
         {
-            var response = await _client.SendAsync(
+            var response = await Client.SendAsync(
                 ServiceClientSigner.Request(new HttpMethod(method), path, ReExClientId, ReExSecret),
                 Ct
             );
@@ -1634,7 +1634,7 @@ public class AccreditationApiEndpointTests
     [Fact]
     public async Task WritingToTheSearchRoute_IsNotAllowed_AsAProblem()
     {
-        var response = await _client.SendAsync(
+        var response = await Client.SendAsync(
             ServiceClientSigner.Request(
                 HttpMethod.Post,
                 "/v1/accreditations",
@@ -1663,7 +1663,7 @@ public class AccreditationApiEndpointTests
         string path
     )
     {
-        var response = await _client.SendAsync(
+        var response = await Client.SendAsync(
             ServiceClientSigner.Request(new HttpMethod(method), path, ReExClientId, ReExSecret),
             Ct
         );
@@ -1678,7 +1678,7 @@ public class AccreditationApiEndpointTests
     public async Task AFailedSignature_IsLoggedAsAWarning_WithTheClientIdAndCode()
     {
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();
@@ -1703,7 +1703,7 @@ public class AccreditationApiEndpointTests
     {
         await Seed();
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();

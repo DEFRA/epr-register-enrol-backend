@@ -15,7 +15,7 @@ namespace EprRegisterEnrolBackend.Test.TestSupport;
 /// </summary>
 public sealed class DatabaseSnapshot
 {
-    // How long to wait for the startup counter seed before capturing anyway (it never finishes if Mongo fails).
+    // How long to wait for the startup counter seed (it never finishes if Mongo fails).
     private static readonly TimeSpan s_startupTimeout = TimeSpan.FromSeconds(30);
 
     private readonly IMongoDatabase _database;
@@ -29,7 +29,8 @@ public sealed class DatabaseSnapshot
 
     /// <summary>
     /// Captures the database of <paramref name="factory"/>'s app (started if it isn't yet) once its startup counter
-    /// seed, the startup work that writes documents, has finished.
+    /// seed, the startup work that writes documents, has finished; throws <see cref="TimeoutException"/> if it
+    /// hasn't within 30 s.
     /// </summary>
     public static async Task<DatabaseSnapshot> CaptureAsync(
         WebApplicationFactory<Program> factory,
@@ -38,8 +39,17 @@ public sealed class DatabaseSnapshot
     {
         var status = factory.Services.GetRequiredService<IRegulatoryNumberBackfillStatus>();
         var deadline = DateTime.UtcNow + s_startupTimeout;
-        while (!status.IsComplete && DateTime.UtcNow < deadline)
+        while (!status.IsComplete)
         {
+            if (DateTime.UtcNow >= deadline)
+            {
+                // Capturing now would let the seed's writes land mid-test or be wiped by a restore.
+                throw new TimeoutException(
+                    $"The app's startup counter seed had not finished after {s_startupTimeout.TotalSeconds} s, so its "
+                        + "database can't be captured."
+                );
+            }
+
             await Task.Delay(10);
         }
 

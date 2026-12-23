@@ -202,7 +202,7 @@ public sealed partial class DualWriteEndpointTests
         Restart(s_readFromModelOn);
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
 

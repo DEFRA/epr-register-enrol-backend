@@ -180,7 +180,7 @@ public sealed partial class DualWriteEndpointTests
     public async Task Submit_WritesTheSubmitterDateSentPaymentReferenceAndOrgIdToTheModel()
     {
         CaseManagementAcceptsSubmissions(Guid.NewGuid());
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(OrganisationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Success(500027, 200));
         var application = await ReadyToSubmitAsync();
@@ -451,10 +451,7 @@ public sealed partial class DualWriteEndpointTests
     [InlineData("bes-section")]
     public async Task SectionRoute_ModelWriteFails_RollsBackTheLegacyWrite(string route)
     {
-        FailModelWrites(
-            services => services.Replace(ServiceDescriptor.Singleton(ScannedUpload("bes-3", "extra.pdf"))),
-            ScannedUploadVariant("bes-3", "extra.pdf")
-        );
+        FailModelWrites(AppVariant.UploadReady("bes-3", "extra.pdf"));
         var application = await WithBesEvidenceFileAsync();
 
         var response = await SectionWriteAsync(application, route);
@@ -728,7 +725,7 @@ public sealed partial class DualWriteEndpointTests
         );
 
     private void ReExHoldsTheRegistration() =>
-        _reEx
+        ReEx
             .GetAccreditationAsync(
                 OrganisationId,
                 ReExRegistrationId,

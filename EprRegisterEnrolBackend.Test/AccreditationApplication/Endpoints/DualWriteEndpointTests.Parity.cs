@@ -318,7 +318,7 @@ public sealed partial class DualWriteEndpointTests
 
         var flagOn = await ReceiptWithoutItsReferenceAsync(written, application);
         var other = await WithWasteProcessingTypeAsync(route);
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()

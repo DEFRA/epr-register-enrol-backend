@@ -32,10 +32,12 @@ internal static class InsertRaceRetry
             {
                 // RA-941: the caller's token goes to the work, not to WithTransactionAsync. The driver aborts with the
                 // token it is given, so a cancelled one skipped the abort and left the transaction, and its locks, open
-                // on the server until mongod expired it 60 s later. Mongo commands in the transaction run under the
-                // transaction's token, so they now finish rather than stop part way (the work's other awaits still
-                // stop). The check before returning keeps a cancelled caller from committing: it throws inside the
-                // transaction, so the driver aborts it, uncancelled, and rethrows.
+                // on the server until mongod expired it 60 s later. The work still gets the caller's token, so its
+                // Mongo commands still stop part way on cancel; only the transaction's abort and commit now run without
+                // it, so a cancel aborts the transaction at once. The check before returning keeps a cancelled caller
+                // from committing: it throws inside the transaction, so the driver aborts it and rethrows. Trade-off:
+                // a cancel that arrives once the commit has started is ignored, and the driver may retry that commit
+                // (UnknownTransactionCommitResult) for up to its 120 s limit and commit after the caller has gone.
                 return await session.WithTransactionAsync(
                     async (transaction, _) =>
                     {

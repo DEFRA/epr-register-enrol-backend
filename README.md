@@ -39,8 +39,10 @@ image for an e2e or local fe-tests sandbox run, from code whose tests you have a
 docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:local .
 ```
 
-It defaults to `false`. CI passes `SKIP_TESTS=true` only for e2e image builds, because the PR's own unit test job
-(`Run Pull Request Checks`) runs the same commit and must pass. The default build, and so publish, still runs the tests.
+It defaults to `false`. CI passes `SKIP_TESTS=true` only for e2e image builds, because the backend commit they build
+is tested elsewhere: for this repo's own e2e jobs, by the PR's unit test job (`Run Pull Request Checks`) on the same
+commit; for other repos' e2e jobs, which build a sibling backend branch or `main`, by that branch's own PR or by
+`main`'s checks. The default build, and so publish, still runs the tests.
 
 ### MongoDB
 
@@ -573,6 +575,10 @@ Error.
 ### Testing
 
 Tests run a full `WebApplication` backed by [Ephemeral MongoDB](https://github.com/asimmon/ephemeral-mongo). Endpoint tests use no mocks — they read and write an in-memory database. The one accepted exception is a query timeout, which Ephemeral MongoDB can't produce on demand: the `503 query_timeout` tests fake it by throwing `MongoExecutionTimeoutException`. The Operator journey search tests use an NSubstitute `IMongoDbClientFactory`/`IMongoCollection`; the Legacy admin tests (`AdminApiEndpointTests`) use a hand-written `ILegacyApplicationSearch`.
+
+Rather than a host per test, a slow endpoint test class can share one app per class (an `IClassFixture`) and put
+the database back to what startup left before each test with `TestSupport/DatabaseSnapshot`; tests that drive the
+persistence classes straight against Mongo can share one database per class with `TestSupport/SharedTestDatabase`.
 
 ```bash
 dotnet test
