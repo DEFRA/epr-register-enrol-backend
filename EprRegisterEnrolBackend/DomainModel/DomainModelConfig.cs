@@ -65,4 +65,12 @@ public class DomainModelConfig
     /// environments, where the data is test data (R15).
     /// </summary>
     public bool DiagnosticsEnabled { get; set; }
+
+    /// <summary>
+    /// RA-929: run the read-only pre-migration data checks and the legacy-data survey once at startup and log
+    /// the results, to find data that can make the phase 4 migration fail where nobody can read the database (production).
+    /// It writes nothing and logs counts and ids only. Turn it on for one release before <see cref="MigrateEnabled"/>,
+    /// then off again.
+    /// </summary>
+    public bool PreMigrationChecksEnabled { get; set; }
 }
