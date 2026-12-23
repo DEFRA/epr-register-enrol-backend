@@ -62,7 +62,8 @@ public sealed class MongoshScriptRunner(
     {
         var printed = new List<string>();
         var ct = cancellationToken;
-        var engine = new Engine(options => options.CancellationToken(ct));
+        // CLR exceptions reach the script's try/catch, as a mongosh error does (a duplicate key, for example).
+        var engine = new Engine(options => options.CancellationToken(ct).CatchClrExceptions());
         engine.SetValue("__newId", new Func<string>(() => ObjectId.GenerateNewId().ToString()));
         engine.SetValue(
             "__insert",
