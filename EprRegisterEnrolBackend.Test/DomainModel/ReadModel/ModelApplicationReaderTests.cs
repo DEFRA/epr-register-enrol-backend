@@ -52,7 +52,8 @@ public sealed class ModelApplicationReaderTests : IDisposable
             new OverseasSitePersistence(_factory, logs, clock),
             new ApplicationVersionPersistence(_factory, logs, clock),
             new AccreditationPersistence(_factory, logs, clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         _migrator = new ApplicationGroupMigrator(_applications, stores, clock);
         _readModel = new ApplicationReadModel(stores);

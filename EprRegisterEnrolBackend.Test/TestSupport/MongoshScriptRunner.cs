@@ -30,6 +30,16 @@ public sealed class MongoshScriptRunner(
                 updateOne: (filter, update) => __update(name, JSON.stringify(filter), JSON.stringify(update)),
                 deleteMany: (filter) => __delete(name, JSON.stringify(filter)),
                 countDocuments: (filter) => __count(name, JSON.stringify(filter ?? {})),
+                find: (filter, projection) => {
+                    let sort = {};
+                    let limit = 0;
+                    const cursor = {
+                        sort: (s) => { sort = s; return cursor; },
+                        limit: (n) => { limit = n; return cursor; },
+                        toArray: () => JSON.parse(__find(name, JSON.stringify(filter ?? {}), JSON.stringify(projection ?? {}), JSON.stringify(sort), limit)),
+                    };
+                    return cursor;
+                },
                 aggregate: (pipeline) => ({
                     toArray: () => JSON.parse(__aggregate(name, JSON.stringify(pipeline))),
                 }),
@@ -52,7 +62,8 @@ public sealed class MongoshScriptRunner(
     {
         var printed = new List<string>();
         var ct = cancellationToken;
-        var engine = new Engine(options => options.CancellationToken(ct));
+        // CLR exceptions reach the script's try/catch, as a mongosh error does (a duplicate key, for example).
+        var engine = new Engine(options => options.CancellationToken(ct).CatchClrExceptions());
         engine.SetValue("__newId", new Func<string>(() => ObjectId.GenerateNewId().ToString()));
         engine.SetValue(
             "__insert",
@@ -103,6 +114,21 @@ public sealed class MongoshScriptRunner(
                             PipelineDefinition<BsonDocument, BsonDocument>.Create(stages),
                             cancellationToken: ct
                         )
+                        .ToList(ct);
+                    return $"[{string.Join(",", rows.Select(r => r.ToJson(s_relaxed)))}]";
+                }
+            )
+        );
+        engine.SetValue(
+            "__find",
+            new Func<string, string, string, string, int, string>(
+                (name, filter, projection, sort, limit) =>
+                {
+                    var rows = Collection(name)
+                        .Find(BsonDocument.Parse(filter))
+                        .Project(BsonDocument.Parse(projection))
+                        .Sort(BsonDocument.Parse(sort))
+                        .Limit(limit)
                         .ToList(ct);
                     return $"[{string.Join(",", rows.Select(r => r.ToJson(s_relaxed)))}]";
                 }

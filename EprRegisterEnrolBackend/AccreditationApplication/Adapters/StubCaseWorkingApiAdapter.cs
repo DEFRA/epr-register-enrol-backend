@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationChanges;
+using EprRegisterEnrolBackend.DomainModel.Migration;
 using EprRegisterEnrolBackend.OrsIdAlignment;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
@@ -248,6 +249,24 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         );
         return Task.FromResult(
             new CaseManagementOrsIdResult(true, [.. correction.WorkItems.Select(w => w.WorkItemId)], null)
+        );
+    }
+
+    public Task<CaseManagementInterimSiteRenumberingResult> RenumberInterimSitesAsync(
+        CaseManagementInterimSiteRenumbering renumbering,
+        CancellationToken cancellationToken = default
+    )
+    {
+        logger.LogInformation(
+            "Stub CaseWorkingApiAdapter: interim sites renumbered on {Count} work items",
+            renumbering.WorkItems.Count
+        );
+        return Task.FromResult(
+            new CaseManagementInterimSiteRenumberingResult(
+                true,
+                [.. renumbering.WorkItems.Select(w => new CaseManagementInterimSiteOutcome(w.WorkItemId, "updated"))],
+                null
+            )
         );
     }
 

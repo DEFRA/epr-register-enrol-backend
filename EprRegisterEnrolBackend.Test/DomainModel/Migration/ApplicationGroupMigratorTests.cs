@@ -47,7 +47,8 @@ public sealed class ApplicationGroupMigratorTests : IDisposable
             new OverseasSitePersistence(_factory, logs, clock),
             new ApplicationVersionPersistence(_factory, logs, clock),
             new AccreditationPersistence(_factory, logs, clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         _migrator = new ApplicationGroupMigrator(_applications, _stores, clock);
     }
@@ -419,6 +420,89 @@ public sealed class ApplicationGroupMigratorTests : IDisposable
         var conflict = Assert.Single(result.Conflicts);
         Assert.Equal(MigrationConflictKind.InterimSiteRenumbered, conflict.Kind);
         Assert.Equal("SN-0001", conflict.SiteNumber);
+    }
+
+    // --- RA-872: a renumbering is recorded for Case Management in the same transaction -----------------------------
+
+    private Task<List<InterimSiteRenumbering>> RenumberingsAsync() =>
+        AllAsync<InterimSiteRenumbering>(DomainModelCollections.InterimSiteRenumberings);
+
+    private async Task<AccreditationApplicationModel> ApplicationWithARenumberedInterimAsync()
+    {
+        var legacySite = Site(1, "001", "Site One");
+        legacySite.InterimSite = Interim(2, "SN-0001", isNew: false);
+        return await ApplicationAsync(
+            ApplicationStatus.Saved,
+            Day1,
+            legacySite,
+            Site(3, "002", "Site Two", isNew: false, Interim(4, "001", isNew: false))
+        );
+    }
+
+    [Fact]
+    public async Task RenumberedInterimSite_IsRecordedAsPendingForCaseManagement()
+    {
+        var application = await ApplicationWithARenumberedInterimAsync();
+
+        await MigrateAsync(application);
+
+        var registration = Assert.Single(
+            await CurrentAsync<RegistrationEntity>(DomainModelCollections.RegistrationVersions)
+        );
+        var site = await CurrentSiteAsync("001");
+        var renumbering = Assert.Single(await RenumberingsAsync());
+        Assert.Equal(InterimSiteRenumberingStatus.Pending, renumbering.Status);
+        Assert.Equal(ReExRegistrationId, renumbering.ReExRegistrationId);
+        Assert.Equal(registration.EntityId, renumbering.RegistrationId);
+        Assert.Equal(site.EntityId, renumbering.OverseasSiteId);
+        Assert.Equal("001", renumbering.OrsId);
+        Assert.Equal("SN-0001", renumbering.OldSiteNumber);
+        Assert.Equal("002", renumbering.NewSiteNumber);
+        Assert.Equal([application.Id!.Value], renumbering.ApplicationIds);
+        Assert.Equal(0, renumbering.Attempts);
+        Assert.Equal(new DateTime(2027, 1, 1, 9, 0, 0, DateTimeKind.Utc), renumbering.RecordedAt);
+    }
+
+    [Fact]
+    public async Task InterimSiteKeepingItsNumber_RecordsNoRenumbering()
+    {
+        var application = await ApplicationAsync(
+            ApplicationStatus.Saved,
+            Day1,
+            Site(3, "002", "Site Two", isNew: false, Interim(4, "001", isNew: false))
+        );
+
+        await MigrateAsync(application);
+
+        Assert.Empty(await RenumberingsAsync());
+    }
+
+    [Fact]
+    public async Task RenumberingInAGroupThatRollsBack_IsNotRecorded()
+    {
+        var application = await ApplicationWithARenumberedInterimAsync();
+
+        using (var session = await _factory.GetClient().StartSessionAsync(cancellationToken: Ct))
+        {
+            session.StartTransaction();
+            await _migrator.EnsureMigratedAsync(application.Id!.Value, session, Ct);
+            await session.AbortTransactionAsync(Ct);
+        }
+
+        Assert.Empty(await RenumberingsAsync());
+    }
+
+    [Fact]
+    public async Task LaterApplicationHoldingAnAlreadyRenumberedSite_RecordsNoSecondRenumbering()
+    {
+        await MigrateAsync(await ApplicationWithARenumberedInterimAsync());
+        var later = NewApplication(ApplicationStatus.Saved, Day2, Site(1, "001", "Site One"));
+        later.OverseasSites!.Sites[0].InterimSite = Interim(2, "SN-0001", isNew: false);
+        later = (await _applications.CreateAsync(later))!;
+
+        await MigrateAsync(later);
+
+        Assert.Single(await RenumberingsAsync());
     }
 
     [Fact]

@@ -30,11 +30,34 @@ Both scripts are run in CI under Jint against Ephemeral Mongo, by `ReadSwitchRea
 | 2 | Every application whose legacy document holds a nation has it on the model's current Registration | B | `[]` |
 | 3 | Every organisation whose legacy applications hold an organisation number has it on the model's Organisation | C | `[]` |
 | 4 | Every legacy application carries a waste processing type (the model always serves one) | E | `[]` |
-| 5 | Each check catches the case it exists for and clears once it is fixed | fixture test | `ALL PASS (9)` |
+| 5 | Each check catches the case it exists for and clears once it is fixed | fixture test | `ALL PASS (11)` |
 | 6 | With dual-write on, opening an application whose nation or number was missing removes it from B and C | B and C, before and after | It drops off |
+| 7 | Case Management holds every interim site number the migration changed (RA-872) | F | `pending: 0`, `needsAttention: 0`, `needingAttention: []` |
+| 8 | The final resend has run: every renumbering was sent again after `ResendDoneBefore` | F | `oldestDoneAt` later than `ResendDoneBefore`, or `null` |
 
 Check D prints totals for context: legacy applications against current accreditation Application versions. Once the
 migration has finished, the two should be equal.
+
+## Interim site numbers in Case Management (RA-872)
+
+The migration renumbers some interim sites (for example `SN-0101` becomes `003`). With `ReadFromModel` on, the
+operator and the accreditation summary show the new number, so Case Management must show it too. The migration
+records each renumbering in `interimSiteRenumberings`, and a sender in the backend asks Case Management to renumber
+its work items every minute. The sender is off until `DomainModel:InterimSiteRenumbering:SendEnabled` is on (it needs
+`DualWrite`); management-be must be deployed with `PUT /work-items/interim-site-numbers` first. Work items created after a renumbering was first sent still carry
+the old number, so every renumbering is sent once more before the switch:
+
+1. In `cdp-app-config`, with `DomainModel:InterimSiteRenumbering:SendEnabled` already on and the renumberings sent,
+   set `DomainModel:InterimSiteRenumbering:ResendDoneBefore` to the current UTC time (for example
+   `2027-03-01T09:00:00Z`) and deploy. A time in the future is ignored, with a warning in the log, until it has passed.
+2. Wait a few minutes for the sender, then run check F. Expect criteria 7 and 8.
+3. Anything under `needingAttention` is a work item Case Management could not renumber (missing, or holding another
+   number). Fix it in Case Management by hand, then set the renumbering's `status` back to `Pending` and its `attempts` to `0` so it is sent
+   again, or record why it can be left.
+4. Readiness (`/health/ready`, check `interim-site-renumbering`) shows Degraded while anything is pending or needs
+   attention. It must be Healthy before the flag goes on.
+
+`ResendDoneBefore` can stay set afterwards: each renumbering is resent only once, as it is done again after that time.
 
 ## What only the API shows
 

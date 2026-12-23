@@ -74,6 +74,85 @@ public class DualWriteRegistrationTests
         );
     }
 
+    // --- RA-872: sending interim site renumberings to Case Management is its own flag ----------------------------
+
+    private static bool RegistersTheSender(ServiceCollection services) =>
+        services.Any(d =>
+            d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+            && d.ImplementationType == typeof(InterimSiteRenumberingSenderService)
+        );
+
+    private static bool RegistersTheReadinessCheck(ServiceCollection services) =>
+        services
+            .BuildServiceProvider()
+            .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>>()
+            .Value.Registrations.Any(r => r.Name == "interim-site-renumbering");
+
+    [Fact]
+    public void AddDomainModel_DualWriteWithoutSendEnabled_RecordsRenumberingsButSendsNothing()
+    {
+        // Dual-write is on in every environment, prod included: deploying the sender must change nothing there.
+        var services = Register(
+            new() { ["DomainModel:ExpandEnabled"] = "true", ["DomainModel:DualWrite"] = "true" }
+        );
+
+        Assert.False(RegistersTheSender(services));
+        Assert.False(RegistersTheReadinessCheck(services));
+        Assert.Contains(services, d => d.ServiceType == typeof(EprRegisterEnrolBackend.DomainModel.Persistence.InterimSiteRenumberingPersistence));
+    }
+
+    [Fact]
+    public void AddDomainModel_DualWriteWithSendEnabled_RegistersTheSenderAndItsReadinessCheck()
+    {
+        var services = Register(
+            new()
+            {
+                ["DomainModel:ExpandEnabled"] = "true",
+                ["DomainModel:DualWrite"] = "true",
+                ["DomainModel:InterimSiteRenumbering:SendEnabled"] = "true",
+            }
+        );
+
+        Assert.True(RegistersTheSender(services));
+        Assert.True(RegistersTheReadinessCheck(services));
+    }
+
+    [Fact]
+    public void AddDomainModel_SendEnabledWithoutDualWrite_RefusesToStart()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Register(
+                new()
+                {
+                    ["DomainModel:ExpandEnabled"] = "true",
+                    ["DomainModel:InterimSiteRenumbering:SendEnabled"] = "true",
+                }
+            )
+        );
+
+        Assert.Contains("InterimSiteRenumbering:SendEnabled needs DomainModel:DualWrite", ex.Message);
+    }
+
+    [Fact]
+    public void AddDomainModel_SendEnabledAfterTheCut_RefusesToStart()
+    {
+        // After the cut the applications are read from the model, which holds the new numbers, so the sender would
+        // find no work item and mark every renumbering done without telling Case Management.
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Register(
+                new()
+                {
+                    ["DomainModel:ExpandEnabled"] = "true",
+                    ["DomainModel:DualWrite"] = "true",
+                    ["DomainModel:LegacyWrites"] = "false",
+                    ["DomainModel:InterimSiteRenumbering:SendEnabled"] = "true",
+                }
+            )
+        );
+
+        Assert.Contains("InterimSiteRenumbering:SendEnabled needs DomainModel:LegacyWrites", ex.Message);
+    }
+
     [Fact]
     public void AddDomainModel_FlagOnWithoutExpand_RefusesToStart()
     {

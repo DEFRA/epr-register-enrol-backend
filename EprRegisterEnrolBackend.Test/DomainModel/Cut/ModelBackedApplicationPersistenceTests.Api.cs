@@ -292,7 +292,8 @@ public sealed partial class ModelBackedApplicationPersistenceTests
             new OverseasSitePersistence(factory, logs, clock),
             new ApplicationVersionPersistence(factory, logs, clock),
             new AccreditationPersistence(factory, logs, clock),
-            new MigrationConflictPersistence(factory, logs)
+            new MigrationConflictPersistence(factory, logs),
+            new InterimSiteRenumberingPersistence(factory, logs)
         );
         return new ModelBackedApplicationPersistence(
             factory,

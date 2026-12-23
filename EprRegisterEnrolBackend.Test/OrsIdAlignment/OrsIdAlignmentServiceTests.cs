@@ -53,7 +53,8 @@ public sealed class OrsIdAlignmentServiceTests : IDisposable
             new OverseasSitePersistence(_factory, logs, _clock),
             new ApplicationVersionPersistence(_factory, logs, _clock),
             new AccreditationPersistence(_factory, logs, _clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         StubCaseManagement();
     }
