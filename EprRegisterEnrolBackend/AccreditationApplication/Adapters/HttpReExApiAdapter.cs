@@ -9,7 +9,7 @@ using EprRegisterEnrolBackend.Utils;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 
-public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapter> logger)
+public partial class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapter> logger)
     : IReExApiAdapter
 {
     private static readonly Dictionary<string, PlannedTonnageBand> TonnageBandMap = new(
@@ -895,11 +895,14 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
     // fails the match and falls back to null, rather than silently converting to a
     // plausible-looking but wrong decimal coordinate (60 minutes would otherwise add a full
     // degree that was never really there).
-    private static readonly Regex DmsRegex = new(
+    // Source-generated, not RegexOptions.Compiled: Compiled builds and JITs its matcher during the first match, which
+    // took over 100 ms on a busy machine and so ran out the timeout on a well-formed value (RA-939).
+    [GeneratedRegex(
         @"^\s*(?<latDeg>\d{1,2})\s*(?:°|deg\.?)\s*(?<latMin>[0-5]?\d)\s*(?:'|′)\s*(?<latSec>[0-5]?\d(?:\.\d+)?)\s*(?:""|″)\s*(?<latDir>[NSns])\s*(?:,\s*|\s+)(?<lonDeg>\d{1,3})\s*(?:°|deg\.?)\s*(?<lonMin>[0-5]?\d)\s*(?:'|′)\s*(?<lonSec>[0-5]?\d(?:\.\d+)?)\s*(?:""|″)\s*(?<lonDir>[EWew])\s*$",
-        RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100)
-    );
+        RegexOptions.None,
+        matchTimeoutMilliseconds: 100
+    )]
+    private static partial Regex DmsRegex();
 
     // Converts a successfully-parsed DMS pair to a decimal "lat, long" string — no new stored
     // format, it lands in the same field a decimal value would. Re-validated through
@@ -908,7 +911,7 @@ public class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReExApiAdapt
     // like a bad decimal value would, rather than bypassing the rule via a different input path.
     private static string? TryParseDms(string value)
     {
-        var match = DmsRegex.Match(value);
+        var match = DmsRegex().Match(value);
         if (!match.Success)
             return null;
 

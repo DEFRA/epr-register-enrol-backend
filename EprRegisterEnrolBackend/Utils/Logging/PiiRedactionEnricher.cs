@@ -12,18 +12,21 @@ namespace EprRegisterEnrolBackend.Utils.Logging;
 /// after <c>Enrich.WithEcsHttpContext(...)</c> and <c>Enrich.FromLogContext()</c>
 /// so it has the final say over every property, regardless of source.
 /// </summary>
-public sealed class PiiRedactionEnricher : ILogEventEnricher
+public sealed partial class PiiRedactionEnricher : ILogEventEnricher
 {
     public const string RedactedValue = "[REDACTED]";
 
     // Matches an email address anywhere within a string property's value
     // (e.g. embedded in a raw downstream-API error body), not just a
     // property whose own key happens to be named "Email".
-    private static readonly Regex EmailPattern = new(
+    // Source-generated, not RegexOptions.Compiled, which builds its matcher during the first match and so can run out
+    // the timeout on a busy machine (RA-939).
+    [GeneratedRegex(
         @"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+",
-        RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(250)
-    );
+        RegexOptions.None,
+        matchTimeoutMilliseconds: 250
+    )]
+    private static partial Regex EmailPattern();
 
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
@@ -123,8 +126,8 @@ public sealed class PiiRedactionEnricher : ILogEventEnricher
             string? redactedText;
             try
             {
-                redactedText = EmailPattern.IsMatch(text)
-                    ? EmailPattern.Replace(text, RedactedValue)
+                redactedText = EmailPattern().IsMatch(text)
+                    ? EmailPattern().Replace(text, RedactedValue)
                     : null;
             }
             catch (RegexMatchTimeoutException)
