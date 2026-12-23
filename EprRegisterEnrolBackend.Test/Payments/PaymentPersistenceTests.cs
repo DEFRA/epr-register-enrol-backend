@@ -159,6 +159,24 @@ public sealed class PaymentPersistenceTests : IDisposable
         (await _persistence.GetStoredAsync("missing", null, Ct)).Should().BeNull();
     }
 
+    // RA-920: why the service cancelled an attempt is stored by name, and an older one with no reason reads as null.
+    [Fact]
+    public async Task Stores_the_cancel_reason_by_name()
+    {
+        var cancelled = Payment(finished: true, paid: false, items: [ItemA]);
+        cancelled.GovUkPay!.CancelRequestedAt = DateTime.UtcNow;
+        cancelled.GovUkPay.CancelReason = CancelReason.BankTransfer;
+        var older = Payment(finished: true, paid: false, items: [ItemB]);
+        await _persistence.InsertAsync(cancelled, Ct);
+        await _persistence.InsertAsync(older, Ct);
+
+        var stored = await _persistence.GetStoredAsync(cancelled.PaymentId, TimeSpan.FromSeconds(5), Ct);
+        stored!["govUkPay"]["cancelReason"].AsString.Should().Be("BankTransfer");
+        var read = await _persistence.GetAsync(cancelled.PaymentId, Ct);
+        read!.GovUkPay!.CancelReason.Should().Be(CancelReason.BankTransfer);
+        (await _persistence.GetAsync(older.PaymentId, Ct))!.GovUkPay!.CancelReason.Should().BeNull();
+    }
+
     // RA-720 (F29): the follow-up's query as the driver translates it, not as the fake writes it again in LINQ.
     [Fact]
     public async Task Lists_card_payments_needing_follow_up_oldest_change_first()

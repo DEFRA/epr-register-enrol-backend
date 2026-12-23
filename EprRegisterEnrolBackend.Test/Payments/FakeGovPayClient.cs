@@ -36,6 +36,25 @@ public sealed class FakeGovPayClient : IGovPayClient
     /// <summary>An error GET /v1/payments/{id} answers with for one GOV.UK Pay payment id only.</summary>
     public Dictionary<string, int> GetHttpStatuses { get; } = [];
 
+    /// <summary>RA-920: the GOV.UK Pay payment ids a cancel was asked for, in order.</summary>
+    public List<string> Cancelled { get; } = [];
+
+    /// <summary>
+    /// RA-920: what a cancel answers, by GOV.UK Pay payment id; 204 when not set. A 204 also makes the payment
+    /// cancelled (P0040), as GOV.UK Pay does; any other answer leaves its state as the test set it.
+    /// </summary>
+    public Dictionary<string, int> CancelHttpStatuses { get; } = [];
+
+    /// <summary>
+    /// RA-920: the GOV.UK Pay error code a refused cancel answers with, by payment id; P0502 for a 409, else P0501.
+    /// </summary>
+    public Dictionary<string, string> CancelErrorCodes { get; } = [];
+
+    public Exception? CancelThrows { get; set; }
+
+    /// <summary>RA-920: run as a cancel is asked, before it is answered: the payment moving on in GOV.UK Pay meanwhile.</summary>
+    public Action<string>? Cancelling { get; set; }
+
     private int _next;
 
     public Task<GovPayResponse> CreatePaymentAsync(string service, NewGovPayPayment payment, CancellationToken ct)
@@ -89,5 +108,21 @@ public sealed class FakeGovPayClient : IGovPayClient
         if (state == "success")
             body["settlement_summary"] = new JsonObject { ["capture_submit_time"] = CapturedAt };
         return Task.FromResult(new GovPayResponse(200, body));
+    }
+
+    public Task<GovPayResponse> CancelPaymentAsync(string service, string paymentId, CancellationToken ct)
+    {
+        Cancelled.Add(paymentId);
+        Cancelling?.Invoke(paymentId);
+        if (CancelThrows is not null)
+            throw CancelThrows;
+        var status = CancelHttpStatuses.GetValueOrDefault(paymentId, 204);
+        if (status != 204)
+        {
+            var code = CancelErrorCodes.GetValueOrDefault(paymentId, status == 409 ? "P0502" : "P0501");
+            return Task.FromResult(new GovPayResponse(status, new JsonObject { ["code"] = code }));
+        }
+        States[paymentId] = ("cancelled", "P0040", States.TryGetValue(paymentId, out var was) ? was.Amount : null);
+        return Task.FromResult(new GovPayResponse(204, new JsonObject()));
     }
 }
