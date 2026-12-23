@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace EprRegisterEnrolBackend.AccreditationApplication.Validators;
 
 // The overseas and interim site contact email pattern, shared by their validators so the copies can't drift.
@@ -10,11 +12,12 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Validators;
 // ("a@b.com.") no longer validates, and that was never a valid address.
 // A property rather than a static field: .editorconfig wants an internal static field named s_pattern, which reads
 // badly from the validators that use it.
-internal static class OverseasSiteEmail
+// RA-939: source-generated, not RegexOptions.Compiled, which builds its matcher during the first match and so can run
+// out the timeout on a busy machine.
+internal static partial class OverseasSiteEmail
 {
-    internal static System.Text.RegularExpressions.Regex Pattern { get; } = new(
-        @"^[^\s@]+@[^\s@]+\.[^\s@.]+$",
-        System.Text.RegularExpressions.RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100)
-    );
+    internal static Regex Pattern => PatternRegex();
+
+    [GeneratedRegex(@"^[^\s@]+@[^\s@]+\.[^\s@.]+$", RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial Regex PatternRegex();
 }
