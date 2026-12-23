@@ -43,10 +43,14 @@ public sealed class DatabaseSnapshot
             await Task.Delay(10);
         }
 
-        var database = factory
-            .Services.GetRequiredService<IMongoDbClientFactory>()
-            .GetClient()
-            .GetDatabase(databaseName);
+        return await CaptureAsync(
+            factory.Services.GetRequiredService<IMongoDbClientFactory>().GetClient().GetDatabase(databaseName)
+        );
+    }
+
+    /// <summary>Captures the documents <paramref name="database"/> holds now.</summary>
+    public static async Task<DatabaseSnapshot> CaptureAsync(IMongoDatabase database)
+    {
         var documents = new Dictionary<string, List<BsonDocument>>(StringComparer.Ordinal);
         foreach (var name in await CollectionNamesAsync(database))
         {

@@ -18,9 +18,12 @@ namespace EprRegisterEnrolBackend.Test.DomainModel.Cut;
 /// RA-706 (decision 6, 2026-11-15): with <c>DomainModel:LegacyWrites</c> off the service reads and writes
 /// applications through a model-backed <see cref="IAccreditationApplicationPersistence"/>, so the handlers, seed, API
 /// and lookups stay as they are. These tests hold it to the legacy persistence's behaviour, over the same data:
-/// each application is created in legacy and migrated, then read both ways.
+/// each application is created in legacy and migrated, then read both ways. The class shares one database, emptied
+/// before each test (RA-941).
 /// </summary>
-public sealed partial class ModelBackedApplicationPersistenceTests : IDisposable
+public sealed partial class ModelBackedApplicationPersistenceTests
+    : IClassFixture<SharedTestDatabase>,
+        IAsyncLifetime
 {
     private const string ReExOrganisationId = "6512a0f0c0ffee0000000001";
     private const string ReExRegistrationId = "6512a0f0c0ffee0000000002";
@@ -29,6 +32,7 @@ public sealed partial class ModelBackedApplicationPersistenceTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private readonly SharedTestDatabase _database;
     private readonly TestMongoDbClientFactory _factory;
     private readonly string _databaseName;
     private readonly string _connectionString;
@@ -39,11 +43,12 @@ public sealed partial class ModelBackedApplicationPersistenceTests : IDisposable
     private readonly ModelBackedApplicationPersistence _model;
     private readonly CapturingLogger<ModelBackedApplicationPersistence> _logger = new();
 
-    public ModelBackedApplicationPersistenceTests(MongoIntegrationFixture fixture)
+    public ModelBackedApplicationPersistenceTests(SharedTestDatabase database)
     {
-        _databaseName = MongoIntegrationFixture.NewDatabaseName("modelbacked");
-        _connectionString = fixture.ConnectionString;
-        _factory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
+        _database = database;
+        _databaseName = database.Name;
+        _connectionString = database.ConnectionString;
+        _factory = database.Factory;
         var clock = new TestClock(new DateTime(2027, 1, 1, 9, 0, 0, DateTimeKind.Utc));
         var logs = NullLoggerFactory.Instance;
         _legacy = new AccreditationApplicationPersistence(_factory, logs);
@@ -68,7 +73,9 @@ public sealed partial class ModelBackedApplicationPersistenceTests : IDisposable
         );
     }
 
-    public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
+    public async ValueTask InitializeAsync() => await _database.ResetAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     // --- fixtures -------------------------------------------------------------------------------------------------
 

@@ -30,10 +30,21 @@ internal static class InsertRaceRetry
             attempt++;
             try
             {
+                // RA-941: the caller's token goes to the work, not to WithTransactionAsync. The driver aborts with the
+                // token it is given, so a cancelled one skipped the abort and left the transaction, and its locks, open
+                // on the server until mongod expired it 60 s later. Mongo commands in the transaction run under the
+                // transaction's token, so they now finish rather than stop part way (the work's other awaits still
+                // stop). The check before returning keeps a cancelled caller from committing: it throws inside the
+                // transaction, so the driver aborts it, uncancelled, and rethrows.
                 return await session.WithTransactionAsync(
-                    work,
+                    async (transaction, _) =>
+                    {
+                        var result = await work(transaction, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return result;
+                    },
                     DomainModelTransactions.Options,
-                    cancellationToken
+                    CancellationToken.None
                 );
             }
             catch (MongoException ex) when (attempt < MaxAttempts && MongoErrors.IsDuplicateKey(ex))
