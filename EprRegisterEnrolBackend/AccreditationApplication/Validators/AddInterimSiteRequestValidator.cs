@@ -1,16 +1,16 @@
+using System.Text.RegularExpressions;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.Utils;
 using FluentValidation;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Validators;
 
-public class AddInterimSiteRequestValidator : AbstractValidator<AddInterimSiteRequest>
+public partial class AddInterimSiteRequestValidator : AbstractValidator<AddInterimSiteRequest>
 {
-    private static readonly System.Text.RegularExpressions.Regex PhoneRegex = new(
-        @"^\+?[0-9()\-\s]{7,20}$",
-        System.Text.RegularExpressions.RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100)
-    );
+    // Source-generated, not RegexOptions.Compiled, which builds its matcher during the first match and so can run out
+    // the timeout on a busy machine (RA-939).
+    [GeneratedRegex(@"^\+?[0-9()\-\s]{7,20}$", RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial Regex PhoneRegex();
 
     public AddInterimSiteRequestValidator()
     {
@@ -30,7 +30,7 @@ public class AddInterimSiteRequestValidator : AbstractValidator<AddInterimSiteRe
         RuleFor(r => r.ContactPhone)
             .NotEmpty()
             .MaximumLength(30)
-            .Matches(PhoneRegex)
+            .Matches(PhoneRegex())
             .WithMessage("ContactPhone must be a valid phone number.");
         RuleFor(r => r.OperationCodes).NotEmpty().WithMessage("OperationCodes must not be empty.");
         RuleForEach(r => r.OperationCodes)

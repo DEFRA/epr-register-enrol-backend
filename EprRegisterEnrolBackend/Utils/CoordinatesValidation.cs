@@ -12,7 +12,7 @@ namespace EprRegisterEnrolBackend.Utils;
 // The FluentValidation rule chain itself lives here too (not just the regex/range check),
 // so the two validators share one implementation rather than pasting the same
 // Cascade/MaximumLength/Must chain into both files.
-public static class CoordinatesValidation
+public static partial class CoordinatesValidation
 {
     // S6444: Coordinates arrives straight off a client request body, so the match is given
     // an explicit timeout rather than being left to run unbounded on the request thread.
@@ -20,11 +20,12 @@ public static class CoordinatesValidation
     // CascadeMode.Stop so the regex never sees unbounded input.
     // RA-580-2: widened from an unbounded "4+ dp" floor to a 4-10 dp inclusive range — 4 dp
     // remains the required minimum accuracy (~11m, per RA-479), 10 dp is the new ceiling.
-    public static readonly Regex FormatRegex = new(
-        @"^-?\d+\.\d{4,10}\s*,\s*-?\d+\.\d{4,10}$",
-        RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100)
-    );
+    // RA-939: source-generated, not RegexOptions.Compiled. Compiled builds and JITs its matcher during the first match,
+    // which took over 100 ms on a busy machine and so ran out the timeout on a well-formed value.
+    public static Regex FormatRegex => FormatPattern();
+
+    [GeneratedRegex(@"^-?\d+\.\d{4,10}\s*,\s*-?\d+\.\d{4,10}$", RegexOptions.None, matchTimeoutMilliseconds: 100)]
+    private static partial Regex FormatPattern();
 
     private const int MaxDecimalPlaces = 10;
 
