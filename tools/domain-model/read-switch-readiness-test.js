@@ -21,6 +21,7 @@ function cleanup() {
   db.getCollection("applicationVersions").deleteMany({ reExOrganisationId: TAG });
   db.getCollection("registrationVersions").deleteMany({ reExRegistrationId: TAG });
   db.getCollection("organisations").deleteMany({ reExOrganisationId: TAG });
+  db.getCollection("interimSiteRenumberings").deleteMany({ reExRegistrationId: TAG });
 }
 
 // The same pipelines as the read-only checks, restricted to this script's fixtures.
@@ -171,6 +172,34 @@ check(
   () => wasteProcessingTypeMissing() === 2,
 );
 
+// RA-872: the same counts as check F, restricted to this script's fixtures.
+const renumberingsNotInCaseManagement = () =>
+  db.getCollection("interimSiteRenumberings").countDocuments({
+    reExRegistrationId: TAG,
+    status: { $in: ["Pending", "NeedsAttention"] },
+  });
+const pendingRenumberingId = new ObjectId();
+const attentionRenumberingId = new ObjectId();
+db.getCollection("interimSiteRenumberings").insertMany(
+  [
+    { _id: pendingRenumberingId, status: "Pending" },
+    { _id: attentionRenumberingId, status: "NeedsAttention", lastError: "conflict: work item" },
+  ].map((r) => ({
+    ...r,
+    reExRegistrationId: TAG,
+    registrationId: registrationId,
+    overseasSiteId: new ObjectId(),
+    orsId: "100",
+    oldSiteNumber: "SN-0101",
+    newSiteNumber: "003",
+    recordedAt: now,
+  })),
+);
+check(
+  "F flags a renumbering still pending and one needing attention",
+  () => renumberingsNotInCaseManagement() === 2,
+);
+
 // Fix each case the way the application does, and the checks clear.
 db.getCollection("applicationVersions").insertOne({
   entityId: legacyOnlyId,
@@ -213,6 +242,18 @@ check(
   "E clears once every application carries its waste processing type",
   () => wasteProcessingTypeMissing() === 0,
 );
+db.getCollection("interimSiteRenumberings").updateOne(
+  { _id: pendingRenumberingId },
+  { $set: { status: "Done", doneAt: now } },
+);
+db.getCollection("interimSiteRenumberings").updateOne(
+  { _id: attentionRenumberingId },
+  { $set: { status: "Done", doneAt: now } },
+);
+check(
+  "F clears once Case Management holds every renumbering",
+  () => renumberingsNotInCaseManagement() === 0,
+);
 
 cleanup();
 check(
@@ -221,7 +262,8 @@ check(
     db.getCollection("accreditationApplications").countDocuments({ organisationId: TAG }) +
       db.getCollection("applicationVersions").countDocuments({ reExOrganisationId: TAG }) +
       db.getCollection("registrationVersions").countDocuments({ reExRegistrationId: TAG }) +
-      db.getCollection("organisations").countDocuments({ reExOrganisationId: TAG }) ===
+      db.getCollection("organisations").countDocuments({ reExOrganisationId: TAG }) +
+      db.getCollection("interimSiteRenumberings").countDocuments({ reExRegistrationId: TAG }) ===
     0,
 );
 

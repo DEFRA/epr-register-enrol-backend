@@ -35,7 +35,7 @@ public sealed class ReadSwitchReadinessScriptTests : IDisposable
         var printed = Run("read-switch-readiness-test.js");
 
         printed.Should().NotContain(line => line.StartsWith("FAIL", StringComparison.Ordinal));
-        printed.Last().Should().Be("ALL PASS (9)");
+        printed.Last().Should().Be("ALL PASS (11)");
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class ReadSwitchReadinessScriptTests : IDisposable
         var printed = Run("read-switch-readiness-checks.js");
 
         var sections = printed.Where((_, i) => i % 2 == 1).ToList();
-        sections.Should().HaveCount(5, "the script prints A, B, C, E and D, each with its result");
+        sections.Should().HaveCount(6, "the script prints A, B, C, E, F and D, each with its result");
         JsonSerializer
             .Deserialize<JsonElement[]>(sections[0])
             .Should()
@@ -52,5 +52,48 @@ public sealed class ReadSwitchReadinessScriptTests : IDisposable
         JsonSerializer.Deserialize<JsonElement[]>(sections[1]).Should().BeEmpty("B");
         JsonSerializer.Deserialize<JsonElement[]>(sections[2]).Should().BeEmpty("C");
         JsonSerializer.Deserialize<JsonElement[]>(sections[3]).Should().BeEmpty("E");
+        // RA-872: no interim site renumbering left for Case Management.
+        var renumberings = JsonSerializer.Deserialize<JsonElement>(sections[4]);
+        renumberings.GetProperty("pending").GetInt64().Should().Be(0, "F");
+        renumberings.GetProperty("needsAttention").GetInt64().Should().Be(0, "F");
+        renumberings.GetProperty("needingAttention").EnumerateArray().Should().BeEmpty("F");
     }
+
+    [Fact]
+    public void ReadOnlyChecks_RenumberingsNotYetInCaseManagement_AreCountedAndListed()
+    {
+        var collection = _factory.GetCollection<MongoDB.Bson.BsonDocument>("interimSiteRenumberings");
+        collection.InsertMany(
+            [
+                Renumbering("Pending", doneAt: null),
+                Renumbering("NeedsAttention", doneAt: null),
+                Renumbering("Done", doneAt: new DateTime(2027, 2, 1, 9, 0, 0, DateTimeKind.Utc)),
+            ],
+            cancellationToken: Ct
+        );
+
+        var printed = Run("read-switch-readiness-checks.js");
+
+        var renumberings = JsonSerializer.Deserialize<JsonElement>(printed.Where((_, i) => i % 2 == 1).ToList()[4]);
+        renumberings.GetProperty("pending").GetInt64().Should().Be(1);
+        renumberings.GetProperty("needsAttention").GetInt64().Should().Be(1);
+        renumberings.GetProperty("needingAttention").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("lastError").GetString().Should().Be("conflict: work item");
+        renumberings.GetProperty("oldestDoneAt").GetProperty("$date").GetString().Should().StartWith("2027-02-01T09:00:00");
+    }
+
+    private static MongoDB.Bson.BsonDocument Renumbering(string status, DateTime? doneAt) =>
+        new()
+        {
+            ["reExRegistrationId"] = "reex-1",
+            ["registrationId"] = MongoDB.Bson.ObjectId.GenerateNewId(),
+            ["overseasSiteId"] = MongoDB.Bson.ObjectId.GenerateNewId(),
+            ["orsId"] = "100",
+            ["oldSiteNumber"] = "SN-0101",
+            ["newSiteNumber"] = "003",
+            ["status"] = status,
+            ["lastError"] = status == "NeedsAttention" ? "conflict: work item" : MongoDB.Bson.BsonNull.Value,
+            ["recordedAt"] = new DateTime(2027, 1, 1, 9, 0, 0, DateTimeKind.Utc),
+            ["doneAt"] = doneAt is { } at ? at : MongoDB.Bson.BsonNull.Value,
+        };
 }

@@ -11,5 +11,7 @@ public static class DomainModelCollections
     public const string ApplicationVersions = "applicationVersions";
     public const string AccreditationVersions = "accreditationVersions";
     public const string MigrationConflicts = "migrationConflicts";
+    // RA-872 - interim sites the migration renumbered that Case Management has still to be told about.
+    public const string InterimSiteRenumberings = "interimSiteRenumberings";
     public const string DomainModelMigrations = "domainModelMigrations";
 }

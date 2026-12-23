@@ -49,6 +49,12 @@
     <None Include="..\tools\domain-model\read-switch-readiness-test.js" Link="DomainModel\ReadModel\read-switch-readiness-test.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- RA-872: the interim site renumbering QA scripts, run by InterimSiteRenumberingScriptTests under Jint. -->
+  <ItemGroup>
+    <None Include="..\tools\domain-model\interim-site-renumbering-check.js" Link="DomainModel\Migration\interim-site-renumbering-check.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\tools\domain-model\interim-site-renumbering-qa.js" Link="DomainModel\Migration\interim-site-renumbering-qa.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The cut readiness scripts QA runs before LegacyWrites goes off, run by CutReadinessScriptTests under Jint. -->
   <ItemGroup>
     <None Include="..\tools\domain-model\cut-readiness-checks.js" Link="DomainModel\Migration\cut-readiness-checks.js" CopyToOutputDirectory="PreserveNewest" />

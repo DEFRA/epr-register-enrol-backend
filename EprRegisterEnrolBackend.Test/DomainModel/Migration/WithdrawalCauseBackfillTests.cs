@@ -52,7 +52,8 @@ public sealed class WithdrawalCauseBackfillTests : IDisposable
                 new OverseasSitePersistence(_factory, logs, clock),
                 _applications,
                 new AccreditationPersistence(_factory, logs, clock),
-                new MigrationConflictPersistence(_factory, logs)
+                new MigrationConflictPersistence(_factory, logs),
+                new InterimSiteRenumberingPersistence(_factory, logs)
             ),
             clock
         );

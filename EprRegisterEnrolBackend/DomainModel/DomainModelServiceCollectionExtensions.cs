@@ -73,7 +73,29 @@ public static class DomainModelServiceCollectionExtensions
             ReadsFrozenLegacy
         );
 
+        // RA-872: sending interim site renumberings to Case Management, and the final resend before phase 5.
+        var renumberingSection = configuration.GetSection(InterimSiteRenumberingOptions.SectionName);
+        var renumbering =
+            renumberingSection.Get<InterimSiteRenumberingOptions>() ?? new InterimSiteRenumberingOptions();
+        Require(
+            renumbering.SendEnabled,
+            "InterimSiteRenumbering:SendEnabled",
+            config.DualWrite,
+            nameof(DomainModelConfig.DualWrite),
+            "the sender is part of dual-write, which records the renumberings it sends."
+        );
+        // After the cut the application persistence is the model's, which holds the new numbers: the old number would
+        // match no site and every renumbering would be marked done without Case Management being told.
+        Require(
+            renumbering.SendEnabled,
+            "InterimSiteRenumbering:SendEnabled",
+            config.LegacyWrites,
+            nameof(DomainModelConfig.LegacyWrites),
+            "the sender finds the work items from the legacy applications, which hold the old numbers until the cut."
+        );
+
         services.Configure<DomainModelConfig>(section);
+        services.Configure<InterimSiteRenumberingOptions>(renumberingSection);
         services.AddHostedService<DomainModelDiagnosticsService>();
         services.AddHostedService<PreMigrationChecksService>();
         // Reads nothing unless DualWrite is on, so it is always there for the routes that consult it.
@@ -85,7 +107,7 @@ public static class DomainModelServiceCollectionExtensions
         }
 
         AddSeedDualWrite(services, config.DualWriteSeed);
-        AddDualWrite(services, config.DualWrite);
+        AddDualWrite(services, config.DualWrite, renumbering.SendEnabled);
         AddMigration(services, config.MigrateEnabled);
         AddReconciliation(services, config.ReconcileEnabled);
         AddReadFromModel(services, config.ReadFromModel);
@@ -111,6 +133,11 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<MigrationConflictPersistence>();
         services.AddSingleton<IDomainModelCollection>(sp =>
             sp.GetRequiredService<MigrationConflictPersistence>()
+        );
+        // RA-872: written by the migration next to the conflicts, whichever phase runs it.
+        services.AddSingleton<InterimSiteRenumberingPersistence>();
+        services.AddSingleton<IDomainModelCollection>(sp =>
+            sp.GetRequiredService<InterimSiteRenumberingPersistence>()
         );
 
         services.AddSingleton<IDomainModelSchemaStatus, DomainModelSchemaStatus>();
@@ -138,7 +165,7 @@ public static class DomainModelServiceCollectionExtensions
 
     // Phase 3, "Full dual-write". Every write path takes an IDualWriteUnitOfWork; with the flag off it runs
     // the legacy write alone, exactly as before.
-    private static void AddDualWrite(IServiceCollection services, bool enabled)
+    private static void AddDualWrite(IServiceCollection services, bool enabled, bool sendRenumberings)
     {
         if (!enabled)
         {
@@ -155,6 +182,19 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<IModelInterimSiteNumbers, ModelInterimSiteNumbers>();
         services.AddSingleton<IRegistrationNumberRules, RegistrationNumberRules>();
         services.AddSingleton<IDualWriteUnitOfWork, DualWriteUnitOfWork>();
+        // RA-872: from here on the migrator can renumber interim sites, and records each one. Case Management is told
+        // about them only once DomainModel:InterimSiteRenumbering:SendEnabled is on.
+        if (!sendRenumberings)
+        {
+            return;
+        }
+        services.AddSingleton<InterimSiteRenumberingSender>();
+        services.AddSingleton<InterimSiteRenumberingHealth>();
+        services.AddHostedService<InterimSiteRenumberingSenderService>();
+        // Degraded, never Unhealthy, while Case Management has still to be told; must be Healthy before phase 5.
+        services
+            .AddHealthChecks()
+            .AddCheck<InterimSiteRenumberingHealthCheck>("interim-site-renumbering", tags: ["ready"]);
     }
 
     // Phase 4: the background migration, and the readiness signal that shows a group it could not migrate.
@@ -183,6 +223,10 @@ public static class DomainModelServiceCollectionExtensions
         // RA-870: backfill organisation numbers from legacy applications
         services.AddSingleton<OrganisationNumberBackfill>();
         services.AddHostedService<OrganisationNumberBackfillService>();
+        // RA-872: record for Case Management the interim sites renumbered before the migration recorded them
+        services.TryAddSingleton<ApplicationGroupStores>();
+        services.AddSingleton<InterimSiteRenumberingBackfill>();
+        services.AddHostedService<InterimSiteRenumberingBackfillService>();
     }
 
     // Phase 4: the projection the reads will switch to, and the report comparing it with the legacy documents.
