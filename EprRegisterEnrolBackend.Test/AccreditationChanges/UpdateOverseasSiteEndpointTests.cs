@@ -595,8 +595,15 @@ public sealed class UpdateOverseasSiteEndpointTests : IDisposable
 
         response.StatusCode.Should().Be(expected);
         if (expected == HttpStatusCode.OK)
+        {
             SiteIn(await Json(response), 902501).GetProperty("answers").GetProperty("conditionsOfExport").GetBoolean()
                 .Should().BeFalse();
+        }
+        else
+        {
+            (await Json(response)).GetProperty("errors").TryGetProperty("conditionsOfExport", out _).Should().BeTrue();
+            _factory.FakeChangeRequests.All.Single().Sites.Single().Answers.ConditionsOfExport.Should().BeNull();
+        }
     }
 
     // RA-935: a value the ORS lacks is a new answer, so it is held to the add's rules.
