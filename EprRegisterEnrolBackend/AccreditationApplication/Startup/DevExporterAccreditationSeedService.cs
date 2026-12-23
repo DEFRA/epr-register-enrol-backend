@@ -47,6 +47,10 @@ namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 // RA-932: org 50051 (DevExporterOrg.ResumePayScotland), a Scotland (SEPA) exporter with one accredited ORS and three
 // registered ones, for fe-tests' resume-to-pay spec. Not a payment scenario, so payment-test-data.sh never resets it.
 //
+// RA-935: org 50052 (DevExporterOrg.SteelMissingAnswers), the one steel exporter, has two accredited ORSs lacking
+// answers an update must add (the conditions of export; recycling operations and Basel codes too). Org 50018's ORS 003
+// has no recycling operations, and none of its ORSs has Basel codes, as a Re/Ex import leaves them.
+//
 // RA-765: each exporter's applications are its DevExporterOrg.Applications, by year offset from the clock's and
 // status. Orgs 50026 to 50029 (DevExporterOrg.Reapply) use them to set which year the manage page's apply banner
 // offers: Approved Y-1; Approved Y and Submitted Y+1; Approved Y and Rejected Y+1; Approved Y-2. They have no ORSs.
@@ -88,6 +92,7 @@ public class DevExporterAccreditationSeedService(
             [DevExporterOrg.NoChangeRequests] = NoChangeRequestsOverseasSites,
             [DevExporterOrg.WithdrawnOrs] = WithdrawnOrsOverseasSites,
             [DevExporterOrg.ResumePayScotland] = ResumePayScotlandOverseasSites,
+            [DevExporterOrg.SteelMissingAnswers] = SteelMissingAnswersOverseasSites,
             [DevExporterOrg.InYearUpdate] = InYearUpdateOverseasSites,
             [DevExporterOrg.InYearMixed] = InYearMixedOverseasSites,
             [DevExporterOrg.OverCardLimit] = OverCardLimitOverseasSites,
@@ -405,7 +410,7 @@ public class DevExporterAccreditationSeedService(
             org.RegistrationId,
             org.RegistrationNumberFor(year),
             WasteProcessingKind.Exporter,
-            DevExporterOrg.Material,
+            org.Material,
             org.Nation
         );
 
@@ -500,7 +505,7 @@ public class DevExporterAccreditationSeedService(
             RegistrationReference = org.RegistrationNumberFor(year),
             AccreditationReference =
                 status == ApplicationStatus.Approved ? org.AccreditationNumberFor(year) : null,
-            MaterialType = DevExporterOrg.Material,
+            MaterialType = org.Material,
             ApplicationStatus = status,
             SourceYear = year - 1,
             CreatedAt = createdAt,
@@ -545,14 +550,18 @@ public class DevExporterAccreditationSeedService(
                 accreditedFrom,
                 [AntwerpInterimSite(901808, "004")]
             ),
-            Ors(
-                901806,
-                "003",
-                "Berlin Steel GmbH",
-                "Hafenstrasse 9",
-                "Germany",
-                accreditedFrom,
-                []
+            // RA-935: no recycling operations either (and, like every ORS here, no Basel codes), as a Re/Ex import
+            // leaves an approved ORS, so an update of it must add them.
+            WithoutOperationCodes(
+                Ors(
+                    901806,
+                    "003",
+                    "Berlin Steel GmbH",
+                    "Hafenstrasse 9",
+                    "Germany",
+                    accreditedFrom,
+                    []
+                )
             ),
             // Registered only, but its registration lists an interim site: the overseas-sites page
             // must still show no interim sites for it, as they belong to the accreditation.
@@ -636,6 +645,12 @@ public class DevExporterAccreditationSeedService(
             ],
             DoYouWantToUploadMoreEvidence = false,
         };
+        return site;
+    }
+
+    private static OverseasSiteModel WithoutOperationCodes(OverseasSiteModel site)
+    {
+        site.OperationCodes = [];
         return site;
     }
 
@@ -872,6 +887,35 @@ public class DevExporterAccreditationSeedService(
     // can be added (a charge) with nothing to answer and no BES evidence. Site ids 9051xx.
     internal static List<OverseasSiteModel> ResumePayScotlandOverseasSites(int year) =>
         ManyRegisteredSites(year, 905100, 4, "Resume Site", "Firth Estate");
+
+    // RA-935 (org 50052, steel): two accredited ORSs, EU and OECD so no BES evidence is needed, lacking answers an
+    // update must add: ORS 001 the conditions of export, ORS 002 its recycling operations and Basel codes as well, as a
+    // Re/Ex import leaves an ORS. Site ids 9052xx.
+    internal static List<OverseasSiteModel> SteelMissingAnswersOverseasSites(int year)
+    {
+        var accreditedFrom = $"{year}-01-01T00:00:00Z";
+        List<OverseasSiteModel> sites =
+        [
+            InYearChangeOrs(
+                Ors(905201, "001", "Duisburg Stahl GmbH", "905201 Steel Quay", "Germany", accreditedFrom, []),
+                isEu: true,
+                isOecd: true,
+                coordinates: "51.4344, 6.7623",
+                operationCodes: ["R4"]
+            ),
+            InYearChangeOrs(
+                Ors(905202, "002", "Bilbao Acero SA", "905202 Steel Quay", "Spain", accreditedFrom, []),
+                isEu: true,
+                isOecd: true,
+                coordinates: "43.2630, -2.9350",
+                wasteDetails: false
+            ),
+        ];
+        // ORS 002 keeps its rejected-loads arrangements: only the answers an update may add are missing.
+        sites[1].RepatriatedLoads = "Rejected loads are returned to the UK exporter.";
+        sites.ForEach(InterimSiteSync.SyncMirror);
+        return sites;
+    }
 
     // The first <paramref name="accredited"/> sites accredited from the start of the year, the rest registered only.
     // Site ids follow <paramref name="firstSiteId"/> and ORS ids count up from <paramref name="firstOrs"/>, so a second

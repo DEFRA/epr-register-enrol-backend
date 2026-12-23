@@ -1,6 +1,7 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
+using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
@@ -314,6 +315,39 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
                 (905104, "004", "Resume Site 04 (Italy)", false)
             );
         seeded.OverseasSites.Sites.Should().OnlyContain(s => s.IsEu == true && s.IsOecd == true);
+    }
+
+    // RA-935: org 50018's ORS 003 is as a Re/Ex import leaves an approved ORS: no recycling operations or Basel codes,
+    // which an update of it must add.
+    [Fact]
+    public async Task SeedAsync_LeavesTheManageOrgsOrs003WithoutRecyclingOperationsOrBaselCodes()
+    {
+        var seeded = await SeedOnce();
+
+        var berlin = Ors(seeded, "003");
+        berlin.Selected.Should().BeTrue();
+        berlin.OperationCodes.Should().BeEmpty();
+        ChangeRequestRules.HeldBaselCodes(berlin).Should().BeEmpty();
+    }
+
+    // RA-935: org 50052, a steel exporter whose approved ORSs lack answers an update must add: ORS 001 only the
+    // conditions of export, ORS 002 its recycling operations and Basel codes as well.
+    [Fact]
+    public async Task SeedAsync_SeedsTheSteelExporterWithApprovedOrssLackingAnswers()
+    {
+        var seeded = await SeedOnce(organisationId: "50052");
+
+        seeded.ApplicationStatus.Should().Be(ApplicationStatus.Approved);
+        seeded.MaterialType.Should().Be(MaterialType.Steel);
+        seeded.RegistrationReference.Should().Be("R26EX0500520001ST");
+        seeded.AccreditationReference.Should().Be("A26EX0500520001ST");
+        seeded.OverseasSites!.Sites.Should().OnlyContain(s => s.Selected && s.IsEu == true && s.IsOecd == true);
+        UpdateOverseasSiteRules.AddableFields(Ors(seeded, "001"), MaterialType.Steel)
+            .Should()
+            .Equal(ChangeRequestRules.ConditionsOfExport);
+        UpdateOverseasSiteRules.AddableFields(Ors(seeded, "002"), MaterialType.Steel)
+            .Should()
+            .Equal(ChangeRequestRules.OperationCodes, ChangeRequestRules.BaselCodes, ChangeRequestRules.ConditionsOfExport);
     }
 
     // RA-495: the registered ORS already holds Clean BES evidence, which the add-ORS journey lists read-only.
@@ -887,7 +921,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         (await ExporterRegistrationVersion()).Should().NotBeNull();
     }
 
-    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043, 50044 and 50051 are the organisations,
+    // Guards drift: the stub ReEx registry's orgs 50018, 50019, 50020, 50035, 50043, 50044, 50051 and 50052 are the organisations,
     // registrations and ORSs the seed writes.
     [Theory]
     [InlineData(50018)]
@@ -898,6 +932,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
     [InlineData(50044)]
     [InlineData(50035)]
     [InlineData(50051)]
+    [InlineData(50052)]
     public async Task StubOrganisationStore_MatchesTheSeededExporter(int orgId)
     {
         var seeded = await SeedOnce(organisationId: orgId.ToString());
@@ -912,7 +947,7 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
         org.WasteProcessingTypes.Should().Contain("exporter");
         var registration = org.Registrations!.Single(r => r.WasteProcessingType == "exporter");
         registration.Id.ToString().Should().Be(seeded.RegistrationId);
-        registration.Material.Should().Be("plastic");
+        registration.Material.Should().Be(seeded.MaterialType.ToString().ToLowerInvariant());
         registration.WasteProcessingType.Should().Be("exporter");
         // The registration lists every seeded ORS but a never-registered one (org 50019's 901913).
         registration.OverseasSites.Should()

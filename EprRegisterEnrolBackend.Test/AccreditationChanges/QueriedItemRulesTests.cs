@@ -131,6 +131,52 @@ public class QueriedItemRulesTests
         );
     }
 
+    // RA-935: an approved ORS's update may add the answers its ORS lacks; an interim site's stay locked.
+    [Fact]
+    public void LockedViolations_LeavesOutTheOrsFieldsTheItemMayAdd()
+    {
+        var body = new PatchQueriedSiteRequest
+        {
+            Country = "FR",
+            OperationCodes = [.. OperationCodes],
+            Coordinates = "1,2",
+            BaselCodes = [.. BaselCodes],
+            ConditionsOfExport = true,
+        };
+        string[] addable = [ChangeRequestRules.OperationCodes, QueriedItemRules.BaselCodes, ChangeRequestRules.ConditionsOfExport];
+
+        QueriedItemRules.LockedViolations(body, interim: false, addable: addable).Keys.Should().BeEquivalentTo(
+            ChangeRequestRules.Country,
+            ChangeRequestRules.Coordinates
+        );
+        QueriedItemRules.LockedViolations(body, interim: true, addable: addable).Keys.Should().Contain(
+            [ChangeRequestRules.OperationCodes, QueriedItemRules.BaselCodes, ChangeRequestRules.ConditionsOfExport]
+        );
+    }
+
+    // RA-935: an added accreditation answer is a change, compared as one value.
+    [Fact]
+    public void ChangedFields_AnAddedAccreditationAnswer_IsAChange()
+    {
+        var atQuery = new ChangeRequestSiteAnswers { BaselCodes = [.. BaselCodes], OperationCodes = ["R3", "R13"] };
+        var current = new ChangeRequestSiteAnswers
+        {
+            BaselCodes = [.. BaselCodes],
+            OperationCodes = ["R13", "R3"],
+            ConditionsOfExport = false,
+        };
+
+        QueriedItemRules.ChangedFields(current, atQuery).Should().Equal(ChangeRequestRules.ConditionsOfExport);
+        QueriedItemRules.Values(current).Should().Contain(
+            new Dictionary<string, string?>
+            {
+                [QueriedItemRules.BaselCodes] = "B1010",
+                [ChangeRequestRules.OperationCodes] = "R13,R3",
+                [ChangeRequestRules.ConditionsOfExport] = "false",
+            }
+        );
+    }
+
     [Fact]
     public void ChangedFields_ComparesWithTheAnswersAtQuery()
     {

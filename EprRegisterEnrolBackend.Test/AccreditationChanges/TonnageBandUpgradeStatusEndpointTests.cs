@@ -49,7 +49,7 @@ public sealed class TonnageBandUpgradeStatusEndpointTests : IDisposable
             OrganisationId = TonnageBandUpgradeEndpointTests.Org,
             ApplicationId = TonnageBandUpgradeEndpointTests.AppId,
             RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-            MaterialType = DevExporterOrg.Material,
+            MaterialType = DevExporterOrg.InYearChange.Material,
             Year = TonnageBandUpgradeEndpointTests.Year,
             Status = ChangeRequestStatus.Submitted,
             SubmittedAt = Watermark.AddDays(-1),

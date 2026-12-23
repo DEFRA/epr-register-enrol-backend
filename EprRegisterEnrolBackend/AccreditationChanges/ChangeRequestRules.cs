@@ -282,7 +282,7 @@ public static class ChangeRequestRules
     ) =>
         requestSite.Kind switch
         {
-            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite),
+            SiteChangeKind.Update => UpdateOverseasSiteRules.MissingFields(site, requestSite, material),
             SiteChangeKind.NewSite => NewOverseasSiteRules.MissingFields(
                 requestSite,
                 material,
@@ -390,13 +390,15 @@ public static class ChangeRequestRules
     /// <summary>
     /// RA-698: the query on the item, and while it is open what the operator may change: the editable and locked
     /// fields, the BES files held before the query, and each interim site's effective values with its own
-    /// editable and locked fields. Null for an item that was never queried.
+    /// editable and locked fields. Null for an item that was never queried. RA-935: an approved ORS's update may add the
+    /// accreditation answers the ORS lacks (<see cref="QueriedItemRules.AddableOrsFields"/>).
     /// </summary>
-    private static QueryDetailsView? QueryDetails(ChangeRequestSite item, OverseasSiteModel? site)
+    private static QueryDetailsView? QueryDetails(ChangeRequestSite item, OverseasSiteModel? site, MaterialType material)
     {
         if (item.Query is not { } query)
             return null;
         var open = item.Status == ChangeItemStatus.Queried;
+        var addable = open ? QueriedItemRules.AddableOrsFields(item, site, material) : [];
         var interimSites = open
             ? QueriedItemRules
                 .AnswerableInterimSites(item, site)
@@ -451,8 +453,8 @@ public static class ChangeRequestRules
             query.QueryNote,
             query.RaisedAt,
             query.QuerySubmissions,
-            open ? QueriedItemRules.EditableOrsFieldsOf(item) : [],
-            open ? QueriedItemRules.LockedOrsFieldsOf(item) : [],
+            open ? QueriedItemRules.EditableOrsFieldsOf(item, addable) : [],
+            open ? QueriedItemRules.LockedOrsFieldsOf(item, addable) : [],
             query.BesFileIdsAtQuery,
             interimSites,
             removedInterimSites
@@ -549,7 +551,7 @@ public static class ChangeRequestRules
                     requestSite.Proposed,
                     requestSite.InterimSiteChanges,
                     besRequired && !request.IsFixed(requestSite),
-                    QueryDetails(requestSite, site),
+                    QueryDetails(requestSite, site, request.MaterialType),
                     request.AccreditationApplicationIdOf(requestSite),
                     Selected(requestSite, site),
                     NewOverseasSiteRules.IsAnswered(requestSite),
@@ -719,7 +721,12 @@ public sealed record AccreditationChangeSiteView(
     string? PendingRequestId,
     ChangeRequestStatus? PendingRequestStatus,
     List<string> LockedFields,
-    OverseasSiteModel Site
+    OverseasSiteModel Site,
+    // RA-935: on an approved ORS, the accreditation answers an update may add because the ORS holds none
+    // (UpdateOverseasSiteRules.AddableFields), each required until added; empty on any other ORS.
+    List<string>? AddableFields = null,
+    // RA-935: the Basel/OECD codes the ORS holds, in order (its Code1-3 that are given).
+    List<string>? HeldBaselCodes = null
 );
 
 /// <summary>RA-697: <see cref="ApplicationId"/> and <see cref="AccreditationReference"/> are null for a registration-only view.</summary>
