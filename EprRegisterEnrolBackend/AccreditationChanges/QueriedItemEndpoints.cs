@@ -185,7 +185,13 @@ public static class QueriedItemEndpoints
         AccreditationChangeEndpoints.ChangeServices services
     )
     {
-        var locked = QueriedItemRules.LockedViolations(body, interim: false);
+        // The body is checked before the item is found. RA-935: but for the accreditation answers an approved ORS's
+        // update may add (QueriedItemRules.AddableOrsFields), which need the item and its ORS.
+        var locked = QueriedItemRules.LockedViolations(
+            body,
+            interim: false,
+            addable: QueriedItemRules.AccreditationAnswerFields
+        );
         if (locked.Count > 0)
             return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
         var validation = await validator.ValidateAsync(body, services.CancellationToken);
@@ -196,6 +202,21 @@ public static class QueriedItemEndpoints
         if (error is not null)
             return error;
         var item = queried!.Item;
+
+        // RA-935: an accreditation answer is locked unless the item may add it, and held to an add's rules if so.
+        var addable = QueriedItemRules.AddableOrsFields(item, queried.Site, queried.Request.MaterialType);
+        locked = QueriedItemRules.LockedViolations(body, interim: false, addable: addable);
+        if (locked.Count > 0)
+            return Results.ValidationProblem(locked, statusCode: StatusCodes.Status422UnprocessableEntity);
+        validation = await validator.ValidateAsync(
+            new ValidationContext<PatchQueriedSiteRequest>(body)
+            {
+                RootContextData = { [PatchQueriedSiteRequestValidator.AddableContextKey] = addable },
+            },
+            services.CancellationToken
+        );
+        if (!validation.IsValid)
+            return Results.ValidationProblem(validation.ToDictionary());
 
         // RA-667: a new registered ORS has no rejected loads to change; RA-856: nor has an update of a registered ORS.
         if (QueriedItemRules.HasNoAccreditationAnswers(item) && body.RejectedLoadsArrangements is not null)
@@ -214,6 +235,8 @@ public static class QueriedItemEndpoints
         {
             // RA-856: an update is answered over what it proposes (the answer is kept beside it, not over it).
             QueriedItemRules.Apply(item.Answers, body, QueriedItemRules.BaseSite(item, queried.Site)!);
+            // RA-935: kept in the item's answers, as the update's own are, for its grant to write onto the ORS.
+            UpdateOverseasSiteRules.ApplyAddedAnswers(item.Answers, body, addable);
         }
         return await SaveAndViewAsync(queried, services);
     }
@@ -842,6 +865,17 @@ public static class QueriedItemEndpoints
                 title: "Nothing has changed.",
                 statusCode: StatusCodes.Status422UnprocessableEntity
             );
+        // RA-935: as the update itself can't be submitted without them, the required accreditation answers its
+        // approved ORS lacks (QueriedItemRules.AddableOrsFields) have to be added.
+        var missingAnswers = item.IsUpdate ? UpdateOverseasSiteRules.MissingAnswers(site, item, material) : [];
+        if (missingAnswers.Count > 0)
+            return Results.ValidationProblem(
+                missingAnswers.ToDictionary(
+                    field => field,
+                    field => new[] { ChangeRequestRules.MissingFieldMessages[field] }
+                ),
+                statusCode: StatusCodes.Status422UnprocessableEntity
+            );
         // Required BES evidence still has to be in place and scanned clean. RA-667: a new ORS's by its own answers.
         var effective = ChangeRequestRules.Effective(site, item.Answers);
         // RA-682 AC02, RA-856: an update never needs new BES evidence, though a response may add some.
@@ -889,6 +923,13 @@ public static class QueriedItemEndpoints
                         ?? string.Empty
                     )
             );
+        // RA-935: with the accreditation answers an approved ORS's update added in the response, in ManagementBe's
+        // format. Each is required, so none can be undone to blank.
+        foreach (var (key, value) in QueriedItemRules.AddedAnswerValues(item.Answers))
+        {
+            if (changed.Contains(key))
+                siteChanges[key] = value;
+        }
 
         // An interim site withdrawn since its answer was saved is no longer the ORS's, so its answer is not sent.
         // RA-667: an interim site the item adds has no id or number yet, so it is sent by its add change's id.

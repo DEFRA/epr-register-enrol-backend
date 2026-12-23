@@ -344,6 +344,138 @@ public sealed class HttpCaseWorkingApiAdapterUpdateOverseasSiteTests
         handler.Bodies.Single()["payload"]!["sites"]![0]!.AsObject().ContainsKey("addedBesEvidence").Should().BeFalse();
     }
 
+    // RA-935: an approved ORS imported without its Basel/OECD codes, recycling operations and conditions of export.
+    private static AccreditationApplicationModel AccreditationLackingAnswers(int siteId)
+    {
+        var accreditation = DevExporterAccreditationSeedService.ExporterAccreditation(DevExporterOrg.InYearUpdate, 2026);
+        var ors = ChangeRequestRules.FindSite(accreditation, siteId)!;
+        ors.Code1 = null;
+        ors.Code2 = null;
+        ors.Code3 = null;
+        ors.OperationCodes = [];
+        ors.ConditionsOfExport = null;
+        return accreditation;
+    }
+
+    private static readonly string[] AddedKeys = ["code1", "code2", "code3", "operationCodes", "conditionsOfExport"];
+
+    // RA-935 AC9: the answers an update adds to an ORS that holds none go under proposed, as Case Management holds them
+    // on a site, so each shows as changed from blank; the previous details and the ORS's own stay as held (blank).
+    [Fact]
+    public async Task An_updates_added_answers_are_sent_as_proposed_against_a_blank_previous()
+    {
+        var accreditation = AccreditationLackingAnswers(902501);
+        var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0030", (902501, "IYC-ORS-2026-00030"))));
+        var update = Update(902501, "001", "Gdansk Recycling Renamed");
+        update.Answers = new ChangeRequestSiteAnswers
+        {
+            BaselCodes = ["B3011", "A1181"],
+            OperationCodes = ["R3", "R13"],
+            ConditionsOfExport = false,
+        };
+
+        await AdapterFor(handler).SubmitChangeRequestAsync(Request(update), accreditation, Ct);
+
+        var site = handler.Bodies.Single()["payload"]!["sites"]![0]!.AsObject();
+        var proposed = site["proposed"]!.AsObject();
+        proposed["code1"]!.GetValue<string>().Should().Be("B3011");
+        proposed["code2"]!.GetValue<string>().Should().Be("A1181");
+        proposed.ContainsKey("code3").Should().BeFalse();
+        proposed["operationCodes"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal("R3", "R13");
+        proposed["conditionsOfExport"]!.GetValue<bool>().Should().BeFalse();
+        proposed["siteName"]!.GetValue<string>().Should().Be("Gdansk Recycling Renamed");
+        site["previous"]!.AsObject().Select(p => p.Key).Should().NotContain(AddedKeys);
+        site.Where(p => p.Key is "code1" or "code2" or "code3" or "conditionsOfExport").Should().BeEmpty();
+        site["operationCodes"]!.AsArray().Should().BeEmpty();
+    }
+
+    // RA-935: the added answers join every proposed detail as sent without them: none is dropped or changed.
+    [Fact]
+    public async Task An_updates_added_answers_keep_every_proposed_detail()
+    {
+        var accreditation = AccreditationLackingAnswers(902501);
+        var handler = new QueuedHandler((HttpStatusCode.Created, Response("SUB-2026-0033", (902501, "IYC-ORS-2026-00033"))));
+        var update = Update(902501, "001", "Gdansk Recycling Renamed");
+        update.Proposed = new OverseasSiteDetails
+        {
+            SiteName = "Gdansk Recycling Renamed",
+            AddressLine1 = "1 Quay",
+            AddressLine2 = "Unit 2",
+            TownOrCity = "Gdansk",
+            ContactName = "Ola Nowak",
+            ContactEmail = "ola@example.com",
+            ContactPhone = "0048 58 000 0000",
+            RepatriatedLoads = "Returned by sea",
+            StateOrRegion = "Pomerania",
+            Postcode = "80-001",
+            Country = "Poland",
+            Coordinates = "54.35, 18.65",
+        };
+        update.Answers = new ChangeRequestSiteAnswers
+        {
+            BaselCodes = ["B3011", "A1181", "GC030"],
+            OperationCodes = ["R3"],
+            ConditionsOfExport = true,
+        };
+
+        await AdapterFor(handler).SubmitChangeRequestAsync(Request(update), accreditation, Ct);
+
+        var proposed = handler.Bodies.Single()["payload"]!["sites"]![0]!["proposed"]!.AsObject();
+        proposed.ToDictionary(p => p.Key, p => p.Value?.ToJsonString())
+            .Should()
+            .BeEquivalentTo(
+                new Dictionary<string, string?>
+                {
+                    ["siteName"] = "\"Gdansk Recycling Renamed\"",
+                    ["addressLine1"] = "\"1 Quay\"",
+                    ["addressLine2"] = "\"Unit 2\"",
+                    ["townOrCity"] = "\"Gdansk\"",
+                    ["contactName"] = "\"Ola Nowak\"",
+                    ["contactEmail"] = "\"ola@example.com\"",
+                    ["contactPhone"] = "\"0048 58 000 0000\"",
+                    ["repatriatedLoads"] = "\"Returned by sea\"",
+                    ["stateOrRegion"] = "\"Pomerania\"",
+                    ["postcode"] = "\"80-001\"",
+                    ["country"] = "\"Poland\"",
+                    ["coordinates"] = "\"54.35, 18.65\"",
+                    ["code1"] = "\"B3011\"",
+                    ["code2"] = "\"A1181\"",
+                    ["code3"] = "\"GC030\"",
+                    ["operationCodes"] = "[\"R3\"]",
+                    ["conditionsOfExport"] = "true",
+                }
+            );
+    }
+
+    // RA-935: nothing extra when the update adds nothing, or when the ORS has come to hold what it added (the grant
+    // leaves a held value alone, so it is not offered to Case Management as a change).
+    [Fact]
+    public async Task An_update_that_adds_no_answers_the_ORS_lacks_sends_none()
+    {
+        var accreditation = AccreditationLackingAnswers(902501);
+        var ors = ChangeRequestRules.FindSite(accreditation, 902501)!;
+        ors.Code1 = "A1181";
+        ors.OperationCodes = ["R4"];
+        ors.ConditionsOfExport = true;
+        var handler = new QueuedHandler(
+            (HttpStatusCode.Created, Response("SUB-2026-0031", (902501, "IYC-ORS-2026-00031"), (902502, "IYC-ORS-2026-00032")))
+        );
+        var stale = Update(902501, "001", "Gdansk Recycling Renamed");
+        stale.Answers = new ChangeRequestSiteAnswers
+        {
+            BaselCodes = ["B3011"],
+            OperationCodes = ["R3"],
+            ConditionsOfExport = false,
+        };
+
+        await AdapterFor(handler)
+            .SubmitChangeRequestAsync(Request(stale, Update(902502, "002", "Porto Reciclagem Renamed")), accreditation, Ct);
+
+        var sites = handler.Bodies.Single()["payload"]!["sites"]!.AsArray();
+        sites.Select(s => s!["proposed"]!.AsObject().Select(p => p.Key).Intersect(AddedKeys)).Should().AllSatisfy(k => k.Should().BeEmpty());
+        sites[0]!["code1"]!.GetValue<string>().Should().Be("A1181");
+    }
+
     [Fact]
     public async Task An_update_whose_ORS_is_not_found_is_not_sent()
     {

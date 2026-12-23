@@ -25,16 +25,7 @@ public class PatchChangeRequestSiteRequestValidator
             .When(r => !string.IsNullOrWhiteSpace(r.Coordinates))
             .OverridePropertyName(ChangeRequestRules.Coordinates);
         RuleFor(r => r.OperationCodes)
-            .NotEmpty()
-            .WithMessage("OperationCodes must not be empty.")
-            .Must(codes => codes!.All(RecyclingOperationCodes.AllCodes.Contains))
-            .WithMessage(
-                $"OperationCodes must each be one of: {string.Join(", ", RecyclingOperationCodes.AllCodes)}."
-            )
-            .Must(codes => RecyclingOperationCodes.HasMandatoryOrsCode(codes!))
-            .WithMessage(
-                $"OperationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
-            )
+            .ChangeRequestOperationCodes()
             .When(r => r.OperationCodes is not null)
             .OverridePropertyName(ChangeRequestRules.OperationCodes);
 
@@ -65,9 +56,26 @@ public class PatchChangeRequestSiteRequestValidator
 /// <summary>
 /// RA-667: the application journey's Basel/OECD code rules (OverseasSiteRequestValidatorBase), shared by the in-year
 /// flows that collect them: RA-492's add and a new approved ORS. One to three approved codes, without duplicates.
+/// RA-935: and the ORS journey's recycling operations rules, shared likewise and by a response to a query on an update.
 /// </summary>
 internal static class ChangeRequestAnswerRules
 {
+    /// <summary>
+    /// RA-935: the ORS journey's recycling operations rules (OverseasSiteRequestValidatorBase): at least one known
+    /// code, including one of the material codes.
+    /// </summary>
+    public static IRuleBuilderOptions<T, List<string>?> ChangeRequestOperationCodes<T>(
+        this IRuleBuilder<T, List<string>?> rule
+    ) =>
+        rule.NotEmpty()
+            .WithMessage("OperationCodes must not be empty.")
+            .Must(codes => codes!.All(RecyclingOperationCodes.AllCodes.Contains))
+            .WithMessage($"OperationCodes must each be one of: {string.Join(", ", RecyclingOperationCodes.AllCodes)}.")
+            .Must(codes => RecyclingOperationCodes.HasMandatoryOrsCode(codes!))
+            .WithMessage(
+                $"OperationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
+            );
+
     public static IRuleBuilderOptions<T, List<string>?> ChangeRequestBaselCodes<T>(
         this IRuleBuilder<T, List<string>?> rule
     ) =>

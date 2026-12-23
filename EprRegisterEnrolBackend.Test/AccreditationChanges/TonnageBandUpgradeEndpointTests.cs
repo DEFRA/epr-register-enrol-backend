@@ -122,7 +122,7 @@ public sealed class TonnageBandUpgradeEndpointTests : IDisposable
             OrganisationId = Org,
             ApplicationId = AppId,
             RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-            MaterialType = DevExporterOrg.Material,
+            MaterialType = DevExporterOrg.InYearChange.Material,
             Year = Year,
             Status = status,
             PaymentReference = status == ChangeRequestStatus.Submitted ? "PAY-1" : null,
@@ -261,7 +261,7 @@ public sealed class TonnageBandUpgradeEndpointTests : IDisposable
                 OrganisationId = Org,
                 ApplicationId = AppId,
                 RegistrationId = DevExporterOrg.InYearChange.RegistrationId.ToString(),
-                MaterialType = DevExporterOrg.Material,
+                MaterialType = DevExporterOrg.InYearChange.Material,
                 Year = Year,
                 Sites = [new ChangeRequestSite { SiteId = 901910, OrsId = "005", SiteName = "Site" }],
             }

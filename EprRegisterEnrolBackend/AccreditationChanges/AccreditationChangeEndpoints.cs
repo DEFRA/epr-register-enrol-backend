@@ -458,10 +458,17 @@ public static class AccreditationChangeEndpoints
             return Results.NotFound();
 
         // An update's locked fields are echoed back from read-only inputs, blank when the ORS has no value, so they
-        // are checked against the ORS (PatchUpdateAsync) rather than as new values.
+        // are checked against the ORS (PatchUpdateAsync) rather than as new values. RA-935: those it may add aren't.
         var validation = await validator.ValidateAsync(body, services.CancellationToken);
         var invalid = requestSite.IsUpdate
-            ? UpdateOverseasSiteRules.WithoutLockedOrsFieldErrors(validation)
+            ? UpdateOverseasSiteRules.WithoutLockedOrsFieldErrors(
+                validation,
+                UpdateOverseasSiteRules.AddableFields(
+                    ChangeRequestRules.FindSite(accreditation!, siteId),
+                    requestSite,
+                    draft.MaterialType
+                )
+            )
             : validation.ToDictionary();
         if (invalid.Count > 0)
             return Results.ValidationProblem(invalid);
@@ -530,7 +537,8 @@ public static class AccreditationChangeEndpoints
     }
 
     // RA-682 AC02: an update changes only the ORS's editable details. A locked field may be sent, because the form
-    // shows it as a read-only input, but only with the value the ORS holds.
+    // shows it as a read-only input, but only with the value the ORS holds. RA-935: an accreditation answer the ORS
+    // holds none of may be added, and is kept in the item's answers.
     private static async Task<IResult> PatchUpdateAsync(
         PatchChangeRequestSiteRequest body,
         ChangeRequestSite requestSite,
@@ -543,9 +551,12 @@ public static class AccreditationChangeEndpoints
         if (site is null)
             return Results.NotFound();
 
-        var changedLocked = UpdateOverseasSiteRules.ChangedLockedOrsFields(site, body);
+        var addable = UpdateOverseasSiteRules.AddableFields(site, requestSite, draft.MaterialType);
+        var changedLocked = UpdateOverseasSiteRules.ChangedLockedOrsFields(site, body, addable);
         if (changedLocked.Count > 0)
             return Results.ValidationProblem(changedLocked);
+
+        UpdateOverseasSiteRules.ApplyAddedAnswers(requestSite.Answers, body, addable);
 
         // SiteName stays the ORS's current name: it is how the item is listed and sent to Case Management, and the
         // new name is in Proposed.

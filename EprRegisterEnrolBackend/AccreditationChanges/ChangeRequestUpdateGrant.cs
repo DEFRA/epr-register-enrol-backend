@@ -32,7 +32,13 @@ internal static class ChangeRequestUpdateGrant
 
     // What the grant applied to the legacy site, for the model to mirror: the item, the interim sites it changed, added
     // or withdrew, and whether only the item's interim site changes were granted (an add's, RA-667).
-    private sealed record GrantedUpdate(ChangeRequestSite Item, List<GrantedInterim> Interims, bool InterimOnly);
+    // RA-935: and the accreditation answers it added, which the ORS lacked.
+    private sealed record GrantedUpdate(
+        ChangeRequestSite Item,
+        List<GrantedInterim> Interims,
+        bool InterimOnly,
+        ChangeRequestSiteAnswers Added
+    );
 
     /// <exception cref="ChangeRequestWriteConflictException">The legacy application changed since it was read.</exception>
     /// <exception cref="InvalidOperationException">
@@ -143,8 +149,14 @@ internal static class ChangeRequestUpdateGrant
         var site = AccreditedSite(application, item)!;
 
         var before = site.ToBsonDocument();
+        // RA-935: the accreditation answers the ORS lacked, added on the update, only where it still lacks them.
+        var added = interimOnly ? new ChangeRequestSiteAnswers() : UpdateOverseasSiteRules.AnswersToGrant(site, item.Answers);
         if (!interimOnly)
+        {
             ApplyDetails(site, UpdateOverseasSiteRules.GrantedDetails(OverseasSiteDetails.From(site), item));
+            if (AddsAny(added))
+                ChangeRequestGrant.ApplySuppliedAnswers(site, added);
+        }
         var interims = ApplyInterimChanges(site, item, validFrom, inTransaction: session is not null);
         if (!interimOnly)
             ChangeRequestGrant.AddBesEvidence(site, item.BesEvidence);
@@ -162,7 +174,7 @@ internal static class ChangeRequestUpdateGrant
                 services.GetRequiredService<ApplicationGroupStores>(),
                 application.Id!.Value,
                 site,
-                new GrantedUpdate(item, interims, interimOnly),
+                new GrantedUpdate(item, interims, interimOnly, added),
                 session,
                 cancellationToken
             );
@@ -170,6 +182,20 @@ internal static class ChangeRequestUpdateGrant
 
         return null;
     }
+
+    // RA-935: whether the update adds an accreditation answer; a grant that adds none applies only what it did before.
+    private static bool AddsAny(ChangeRequestSiteAnswers added) =>
+        added.BaselCodes is not null || added.OperationCodes is not null || added.ConditionsOfExport is not null;
+
+    // RA-935: the added answers the model's ORS holds none of itself, so one it holds is never overwritten, though the
+    // legacy site lacked it.
+    private static ChangeRequestSiteAnswers NotHeldBy(OverseasSiteEntity ors, ChangeRequestSiteAnswers added) =>
+        new()
+        {
+            BaselCodes = ors.BaselOecdCodes.Count == 0 ? added.BaselCodes : null,
+            OperationCodes = ors.OperationCodes.Count == 0 ? added.OperationCodes : null,
+            ConditionsOfExport = ors.ConditionsOfExport is null ? added.ConditionsOfExport : null,
+        };
 
     private static DateTime ToMilliseconds(DateTime instant)
     {
@@ -478,7 +504,7 @@ internal static class ChangeRequestUpdateGrant
         CancellationToken cancellationToken
     )
     {
-        var (item, interims, interimOnly) = granted;
+        var (item, interims, interimOnly, addedAnswers) = granted;
         var (entity, ors) = await ChangeRequestGrant.FindInModelAsync(
             stores,
             applicationId,
@@ -491,7 +517,10 @@ internal static class ChangeRequestUpdateGrant
         // One ORS version for the details and every interim site; an update that changes nothing writes nothing, so
         // a replay is a no-op.
         if (!interimOnly)
+        {
             ApplyDetails(ors, UpdateOverseasSiteRules.GrantedDetails(Details(ors), item));
+            ChangeRequestGrant.ApplySuppliedAnswers(ors, NotHeldBy(ors, addedAnswers), site);
+        }
         foreach (var (interim, status) in interims)
             ApplyInterim(ors, interim, status);
         await stores.OverseasSites.Versions.UpdateAsync(ors, ors.Version, change, session, cancellationToken);

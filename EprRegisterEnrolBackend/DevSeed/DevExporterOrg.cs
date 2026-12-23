@@ -148,6 +148,24 @@ internal sealed class DevExporterOrg
     };
 
     /// <summary>
+    /// RA-935: a steel exporter, the only one not plastic, whose approved ORSs lack answers an update of them must add,
+    /// as a Re/Ex import leaves them: ORS 001 the conditions of export (asked only of steel and aluminium), ORS 002 its
+    /// recycling operations and Basel codes too.
+    /// </summary>
+    internal static readonly DevExporterOrg SteelMissingAnswers = new()
+    {
+        OrgId = 50052,
+        Material = MaterialType.Steel,
+        Name = "Steel Missing Answers Exports Ltd",
+        TradingName = "Steel Missing Answers Exports",
+        Email = "info@steelmissinganswers.example.com",
+        CompaniesHouseNumber = "XX050052",
+        AddressLine1 = "52 Foundry Lane",
+        Town = "Sheffield",
+        Postcode = "S1 2AA",
+    };
+
+    /// <summary>
     /// RA-682: an Approved exporter for the in-year ORS update journey, kept apart from RA-492's org 50019 so the
     /// update spec's changes, grants and adds never alter what RA-492's specs see. Three accredited ORSs (one with
     /// two interim sites) to change, and two registered ones to add in the same request.
@@ -415,6 +433,7 @@ internal sealed class DevExporterOrg
         NoOverseasSites,
         WithdrawnOrs,
         ResumePayScotland,
+        SteelMissingAnswers,
         InYearUpdate,
         InYearMixed,
         OverCardLimit,
@@ -434,7 +453,8 @@ internal sealed class DevExporterOrg
     internal required string TradingName { get; init; }
     internal required string Email { get; init; }
     internal required string CompaniesHouseNumber { get; init; }
-    internal const MaterialType Material = MaterialType.Plastic;
+    /// <summary>The exporter registration's material: plastic, but for RA-935's <see cref="SteelMissingAnswers"/>.</summary>
+    internal MaterialType Material { get; init; } = MaterialType.Plastic;
     internal string PermitNumber => $"WML{OrgId}";
     internal required string AddressLine1 { get; init; }
     internal required string Town { get; init; }
