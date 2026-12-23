@@ -8,6 +8,14 @@ public sealed class InterimSiteRenumberingOptions
     public const string SectionName = "DomainModel:InterimSiteRenumbering";
 
     /// <summary>
+    /// Whether the sender asks Case Management to renumber its work items, with its readiness check. Off by default:
+    /// dual-write, which records the renumberings, is already on everywhere, so deploying the sender changes nothing
+    /// in Case Management until an environment opts in. The renumberings are recorded either way, so turning it on
+    /// later sends every one. Needs <c>DomainModel:DualWrite</c>.
+    /// </summary>
+    public bool SendEnabled { get; set; }
+
+    /// <summary>
     /// The final resend before phase 5: every renumbering done before this time is sent to Case Management once more,
     /// to reach work items created after it was first sent (they still carry the legacy number). Each is then done
     /// again after this time, so it is sent once. Set it in config just before the phase 5 switch; a time still in

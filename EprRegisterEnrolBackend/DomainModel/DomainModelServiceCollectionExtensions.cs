@@ -73,11 +73,20 @@ public static class DomainModelServiceCollectionExtensions
             ReadsFrozenLegacy
         );
 
-        services.Configure<DomainModelConfig>(section);
-        // RA-872: the final resend before phase 5 (DomainModel:InterimSiteRenumbering:ResendDoneBefore).
-        services.Configure<InterimSiteRenumberingOptions>(
-            configuration.GetSection(InterimSiteRenumberingOptions.SectionName)
+        // RA-872: sending interim site renumberings to Case Management, and the final resend before phase 5.
+        var renumberingSection = configuration.GetSection(InterimSiteRenumberingOptions.SectionName);
+        var renumbering =
+            renumberingSection.Get<InterimSiteRenumberingOptions>() ?? new InterimSiteRenumberingOptions();
+        Require(
+            renumbering.SendEnabled,
+            "InterimSiteRenumbering:SendEnabled",
+            config.DualWrite,
+            nameof(DomainModelConfig.DualWrite),
+            "the sender is part of dual-write, which records the renumberings it sends."
         );
+
+        services.Configure<DomainModelConfig>(section);
+        services.Configure<InterimSiteRenumberingOptions>(renumberingSection);
         services.AddHostedService<DomainModelDiagnosticsService>();
         // Reads nothing unless DualWrite is on, so it is always there for the routes that consult it.
         services.TryAddSingleton<ModelAccreditations>();
@@ -88,7 +97,7 @@ public static class DomainModelServiceCollectionExtensions
         }
 
         AddSeedDualWrite(services, config.DualWriteSeed);
-        AddDualWrite(services, config.DualWrite);
+        AddDualWrite(services, config.DualWrite, renumbering.SendEnabled);
         AddMigration(services, config.MigrateEnabled);
         AddReconciliation(services, config.ReconcileEnabled);
         AddReadFromModel(services, config.ReadFromModel);
@@ -146,7 +155,7 @@ public static class DomainModelServiceCollectionExtensions
 
     // Phase 3, "Full dual-write". Every write path takes an IDualWriteUnitOfWork; with the flag off it runs
     // the legacy write alone, exactly as before.
-    private static void AddDualWrite(IServiceCollection services, bool enabled)
+    private static void AddDualWrite(IServiceCollection services, bool enabled, bool sendRenumberings)
     {
         if (!enabled)
         {
@@ -163,7 +172,12 @@ public static class DomainModelServiceCollectionExtensions
         services.AddSingleton<IModelInterimSiteNumbers, ModelInterimSiteNumbers>();
         services.AddSingleton<IRegistrationNumberRules, RegistrationNumberRules>();
         services.AddSingleton<IDualWriteUnitOfWork, DualWriteUnitOfWork>();
-        // RA-872: from here on the migrator can renumber interim sites, so Case Management is told about them.
+        // RA-872: from here on the migrator can renumber interim sites, and records each one. Case Management is told
+        // about them only once DomainModel:InterimSiteRenumbering:SendEnabled is on.
+        if (!sendRenumberings)
+        {
+            return;
+        }
         services.AddSingleton<InterimSiteRenumberingSender>();
         services.AddSingleton<InterimSiteRenumberingHealth>();
         services.AddHostedService<InterimSiteRenumberingSenderService>();

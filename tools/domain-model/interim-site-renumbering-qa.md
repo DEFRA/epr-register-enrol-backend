@@ -6,7 +6,8 @@ Management held the legacy number, so after phase 5 the two apps showed differen
 1. The migration records each renumbering in `interimSiteRenumberings` (status `Pending`), in the same transaction as
    the renumbering. A startup backfill records the ones made before this change from their `InterimSiteRenumbered`
    conflicts.
-2. A sender in the backend (on with `DomainModel:DualWrite`) asks Case Management to renumber its work items every
+2. A sender in the backend (off until `DomainModel:InterimSiteRenumbering:SendEnabled` is on; it needs
+   `DomainModel:DualWrite`) asks Case Management to renumber its work items every
    minute (`PUT /work-items/interim-site-numbers`) and marks each renumbering `Done`, `NeedsAttention` (Case Management
    could not settle a work item) or leaves it `Pending` (Case Management not reached; sent again).
 3. Before phase 5, `DomainModel:InterimSiteRenumbering:ResendDoneBefore` sends every renumbering once more, for work
@@ -41,7 +42,10 @@ environment.**
 | 5 | No work item still holds a legacy interim site number (with `InterimSiteRenumbering:IncludeClosed` on, the default) | Case Management check A | `total: 0` |
 | 6 | The work items renumbered carry the audit entry | Case Management check B, and the work item's audit log in the UI | `renumbered` at least the number of work items changed; entry "Interim site numbers renumbered", by "Domain model migration" |
 
-## Scenarios (local, all repos on this branch)
+## Scenarios (local, all repos on this branch, `DomainModel__InterimSiteRenumbering__SendEnabled=true` on the backend)
+
+With `SendEnabled` off, scenario 1's renumbering stays `Pending` (backend A), nothing is sent, and readiness has no
+`interim-site-renumbering` check: that is the state every environment starts in on deploy.
 
 | # | Scenario | Steps | Expect |
 |---|---|---|---|

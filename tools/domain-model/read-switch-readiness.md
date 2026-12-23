@@ -42,11 +42,13 @@ migration has finished, the two should be equal.
 
 The migration renumbers some interim sites (for example `SN-0101` becomes `003`). With `ReadFromModel` on, the
 operator and the accreditation summary show the new number, so Case Management must show it too. The migration
-records each renumbering in `interimSiteRenumberings`, and a sender in the backend (on with `DualWrite`) asks Case
-Management to renumber its work items every minute. Work items created after a renumbering was first sent still carry
+records each renumbering in `interimSiteRenumberings`, and a sender in the backend asks Case Management to renumber
+its work items every minute. The sender is off until `DomainModel:InterimSiteRenumbering:SendEnabled` is on (it needs
+`DualWrite`); management-be must be deployed with `PUT /work-items/interim-site-numbers` first. Work items created after a renumbering was first sent still carry
 the old number, so every renumbering is sent once more before the switch:
 
-1. In `cdp-app-config`, set `DomainModel:InterimSiteRenumbering:ResendDoneBefore` to the current UTC time (for example
+1. In `cdp-app-config`, with `DomainModel:InterimSiteRenumbering:SendEnabled` already on and the renumberings sent,
+   set `DomainModel:InterimSiteRenumbering:ResendDoneBefore` to the current UTC time (for example
    `2027-03-01T09:00:00Z`) and deploy. A time in the future is ignored, with a warning in the log, until it has passed.
 2. Wait a few minutes for the sender, then run check F. Expect criteria 7 and 8.
 3. Anything under `needingAttention` is a work item Case Management could not renumber (missing, or holding another
