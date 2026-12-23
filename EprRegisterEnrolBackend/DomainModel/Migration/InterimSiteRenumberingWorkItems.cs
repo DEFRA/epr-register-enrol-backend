@@ -77,14 +77,16 @@ public static class InterimSiteRenumberingWorkItems
             ))
             .ToList();
 
-    // The application's own work item, and each of its change request site items for the ORS that has one.
+    // The application's own work item when it selected the ORS (Case Management was sent only its selected ORSs, as
+    // RA-867's correction also assumes), and each of its change request site items for the ORS that has one (an in-year
+    // item carries the ORS whether selected or not).
     private static IEnumerable<Guid> WorkItemsHolding(
         AccreditationApplicationModel application,
         OverseasSiteModel ors,
         IReadOnlyList<AccreditationChangeRequest> changeRequests
     )
     {
-        if (application.CaseManagementWorkItemId is { } own)
+        if (ors.Selected && application.CaseManagementWorkItemId is { } own)
         {
             yield return own;
         }

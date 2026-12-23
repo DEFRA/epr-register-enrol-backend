@@ -199,6 +199,20 @@ public sealed class InterimSiteRenumberingWorkItemsTests
     }
 
     [Fact]
+    public void For_AnOrsTheApplicationDidNotSelect_IsNotSentToItsOwnWorkItem()
+    {
+        // Case Management was sent only an application's selected ORSs, so its work item does not hold this one (and
+        // naming it would come back site-not-held). An in-year item carries the ORS whether selected or not.
+        var ors = Ors(1, "100", Renumbered, Interim(2, "SN-0101"));
+        ors.Selected = false;
+        var application = Application(ApplicationWorkItem, ors);
+
+        var workItems = For(Renumbering("100", application), [application], [Request(application, ChangeSite(1, ChangeWorkItem))]);
+
+        Assert.Equal([ChangeWorkItem], workItems.Select(w => w.WorkItemId));
+    }
+
+    [Fact]
     public void For_AHolderWithNoWorkItemAndNoChangeRequests_NamesNothing()
     {
         var application = Application(null, Ors(1, "100", Renumbered, Interim(2, "SN-0101")));
