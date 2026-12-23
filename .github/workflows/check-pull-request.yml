@@ -125,7 +125,7 @@ jobs:
       # frontend branch itself, or frontend main when there is none.
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
         # feat/RA-941-ci-test-speedups commit; re-point to the merged main SHA at merge.
-        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@8ee3821683ef4383fe640c5173ea310ee1b4c112
+        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@3a8b4d5c4ec0ef63f4c5e6abc87c47ef3a891689
         with:
           epr-register-enrol-be: ${{ github.sha }}
           branch: ${{ steps.e2e-branch.outputs.ref }}
@@ -185,7 +185,7 @@ jobs:
 
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
         # feat/RA-941-ci-test-speedups commit; re-point to the merged main SHA at merge.
-        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@67124770bc7c911e0f0a27dfcd2a9bb8c32e5b65
+        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@9c5ec3ed265f9f4b297d6f847741328b7f43b52e
         with:
           operator-be: ${{ github.sha }}
           management-fe: ${{ steps.siblings.outputs.management-fe }}
