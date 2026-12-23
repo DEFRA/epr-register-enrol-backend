@@ -13,7 +13,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task CurrentYearOverride_TheViewIsForTheOverridesYear()
     {
-        using var factory = Factory(currentYearOverride: NextYear);
+        var factory = Factory(currentYearOverride: NextYear);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -25,7 +25,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task CurrentYearOverride_ANewDraftIsForTheOverridesYear()
     {
-        using var factory = Factory(currentYearOverride: NextYear);
+        var factory = Factory(currentYearOverride: NextYear);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 

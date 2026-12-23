@@ -44,12 +44,12 @@ public sealed partial class DualWriteEndpointTests
         var application = await MigratedEveryRouteWritableAsync();
         var modelBefore = (await CurrentApplicationAsync(application))!.Version;
         var legacyBefore = (await LegacyAsync(application))!;
-        var (cutFactory, cutClient) = Alongside(
+        var (_, cutClient) = Alongside(
             s_cut,
             services =>
-                services.Replace(ServiceDescriptor.Singleton(ScannedUpload("file-2", "extra.pdf")))
+                services.Replace(ServiceDescriptor.Singleton(ScannedUpload("file-2", "extra.pdf"))),
+            ScannedUploadVariant("file-2", "extra.pdf")
         );
-        using var _ = cutFactory;
         using var __ = cutClient;
 
         var response = await WriteAsync(application, route, cutClient);
@@ -70,8 +70,7 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedEveryRouteWritableAsync();
         var legacyBefore = (await LegacyAsync(application))!;
-        var (cutFactory, cutClient) = Alongside(s_cut);
-        using var _ = cutFactory;
+        var (_, cutClient) = Alongside(s_cut);
         using var __ = cutClient;
 
         var response = await cutClient.PostAsJsonAsync(
@@ -91,8 +90,7 @@ public sealed partial class DualWriteEndpointTests
     public async Task Cut_ReadAfterWrite_ShowsTheChange()
     {
         var application = await MigratedEveryRouteWritableAsync();
-        var (cutFactory, cutClient) = Alongside(s_cut);
-        using var _ = cutFactory;
+        var (_, cutClient) = Alongside(s_cut);
         using var __ = cutClient;
 
         await WriteAsync(application, "update-site", cutClient);
@@ -118,8 +116,7 @@ public sealed partial class DualWriteEndpointTests
     public async Task Cut_WriteResponse_IsWhatTheNextReadServes(string route)
     {
         var application = await MigratedEveryRouteWritableAsync();
-        var (cutFactory, cutClient) = Alongside(s_cut);
-        using var _ = cutFactory;
+        var (_, cutClient) = Alongside(s_cut);
         using var __ = cutClient;
 
         var written = await WriteAsync(application, route, cutClient);
@@ -168,8 +165,7 @@ public sealed partial class DualWriteEndpointTests
         await MigrateAsync(application);
         var modelBefore = (await CurrentApplicationAsync(application))!.Version;
         var legacyBefore = (await LegacyAsync(application))!;
-        var (cutFactory, cutClient) = Alongside(s_cut);
-        using var _ = cutFactory;
+        var (_, cutClient) = Alongside(s_cut);
         using var __ = cutClient;
 
         var response = await StatusNumberOrAddWriteAsync(route, application, cutClient);

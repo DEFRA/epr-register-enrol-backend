@@ -25,7 +25,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         RegistrationChangeRequestsEndpointTests tests
     )
     {
-        var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+        var caseWorking = tests.CaseWorking;
         caseWorking
             .ResumeChangeRequestItemFromQueryAsync(
                 Arg.Any<ChangeRequestSite>(),
@@ -34,7 +34,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                 Arg.Any<CancellationToken>()
             )
             .Returns(ResumeFromQueryResult.Resumed);
-        return (tests.Factory(configureServices: services => services.AddSingleton(caseWorking)), caseWorking);
+        return (tests.Factory(caseWorkingSubstitute: true), caseWorking);
     }
 
     // The draft as submitted and then queried by the regulator, as the query intake leaves it.
@@ -95,7 +95,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewApprovedOrsQuery_ChangesItsAnswersInterimSiteAndBes_AndResubmitsWithoutACharge()
     {
         var (factory, caseWorking) = QueryFactory(this);
-        using var _ = factory;
         using var client = FrontendClient(factory);
         var (itemId, changeId) = await QueriedNewApprovedOrs(factory);
 
@@ -164,7 +163,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewApprovedOrsQuery_ALockedField_Returns422(string field, string json)
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         var (itemId, _) = await QueriedNewApprovedOrs(factory);
 
@@ -182,7 +180,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewApprovedOrsQuery_AnExistingBesFile_CannotBeRemoved()
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         var (itemId, _) = await QueriedNewApprovedOrs(factory);
 
@@ -195,7 +192,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewOrsQuery_NothingChanged_Returns422()
     {
         var (factory, caseWorking) = QueryFactory(this);
-        using var _ = factory;
         using var client = FrontendClient(factory);
         var (itemId, _) = await QueriedNewApprovedOrs(factory);
 
@@ -212,7 +208,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewRegisteredOrsQuery_ForARegistrationOnlyOperator_ChangesItsDetailsAndResubmits()
     {
         var (factory, caseWorking) = QueryFactory(this);
-        using var _ = factory;
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);
@@ -258,7 +253,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     )
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);
@@ -279,7 +273,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewRegisteredOrsQuery_HasNoRejectedLoadsOrBesToAnswer()
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);
@@ -303,7 +296,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewApprovedOrsQuery_AddsAndRemovesInterimSites_AndResubmitsThem()
     {
         var (factory, caseWorking) = QueryFactory(this);
-        using var _ = factory;
         using var client = FrontendClient(factory);
         var (itemId, submittedChangeId) = await QueriedNewApprovedOrs(factory);
 
@@ -340,7 +332,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewApprovedOrsQuery_ARemovedSubmittedInterimSite_CanBeRestored()
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         var (itemId, submittedChangeId) = await QueriedNewApprovedOrs(factory);
         await client.DeleteAsync(ItemPath(itemId, $"interim-sites/{submittedChangeId}"), Ct);
@@ -357,7 +348,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewRegisteredOrsQuery_CannotAddOrRemoveInterimSites()
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);
@@ -373,7 +363,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task NewOrsQuery_AnItemThatIsNotQueried_Returns409()
     {
         var (factory, _) = QueryFactory(this);
-        using var __ = factory;
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);

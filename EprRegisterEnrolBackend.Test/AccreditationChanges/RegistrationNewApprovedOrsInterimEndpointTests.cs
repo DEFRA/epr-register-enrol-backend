@@ -42,7 +42,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_OnANewApprovedOrs_CanBeAddedEditedAndRemoved()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -77,7 +77,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_Invalid_Returns400()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -93,7 +93,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_OnARegisteredOnlyNewOrs_Returns422()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -108,7 +108,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_AnsweringNo_DropsTheInterimSites()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -124,7 +124,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_UnknownChangeOrItem_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -143,7 +143,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSiteInterim_ThroughTheOrsKeyedRoutes_IsRejected()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var accreditation = await SeedApprovedAccreditation(factory);

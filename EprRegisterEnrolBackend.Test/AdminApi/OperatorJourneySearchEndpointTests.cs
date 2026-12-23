@@ -26,8 +26,12 @@ namespace EprRegisterEnrolBackend.Test.AdminApi;
 // RA-753: the Operator journey search, driven the way the admin service calls it (signed, through the
 // real host outside Development) over a real ephemeral Mongo seeded with a small domain model: two
 // organisations with a registration each, one with none, and an older version of several records that
-// must never show.
-public class OperatorJourneySearchEndpointTests : IDisposable
+// must never show. The class shares one host and one seeded database (a host per test starts the app's
+// startup work against the shared mongod over and over); every test starts from the seeded database, so
+// what one test adds is gone before the next.
+public class OperatorJourneySearchEndpointTests
+    : IClassFixture<OperatorJourneySearchEndpointTests.Fixture>,
+        IAsyncLifetime
 {
     private const string AdminClientId = "epr-register-enrol-admin";
     private const string AdminSecret = "admin-integration-secret";
@@ -42,41 +46,64 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     private static readonly DateTime BandUpgradedOn = new(2027, 6, 10, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime AccreditationBApprovedAt = new(2026, 3, 2, 14, 30, 0, DateTimeKind.Utc);
 
-    private readonly EphemeralMongoTestFactory _factory;
-    private readonly HttpClient _client;
-    private readonly World _world;
+    private readonly Fixture _fixture;
 
-    public OperatorJourneySearchEndpointTests(MongoIntegrationFixture fixture)
-    {
-        _factory = new EphemeralMongoTestFactory(
-            fixture,
-            "admin_oj_search",
-            Environments.Production,
-            new Dictionary<string, string?>
-            {
-                ["ServiceClients:Clients:0:Name"] = "reex",
-                ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
-                ["ServiceClients:Clients:1:Name"] = "admin",
-                ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
-                ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
-                ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
-                ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
-                ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
-                ["CaseWorking:UseStub"] = "true",
-            }
-        );
-        _client = _factory.CreateClient();
-        _world = new World();
-        _world.SeedAsync(Mongo).GetAwaiter().GetResult();
-    }
+    public OperatorJourneySearchEndpointTests(Fixture fixture) => _fixture = fixture;
 
-    // Each test seeds a database of its own on the shared mongod; drop it so they don't pile up there.
-    public void Dispose()
+    private EphemeralMongoTestFactory _factory => _fixture.Factory;
+
+    private HttpClient _client => _fixture.Client;
+
+    private World _world => _fixture.World;
+
+    public ValueTask InitializeAsync() => new(_fixture.Snapshot.RestoreAsync());
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    public sealed class Fixture : IAsyncLifetime
     {
-        Mongo.GetClient().DropDatabase(_factory.DatabaseName);
-        _client.Dispose();
-        _factory.Dispose();
-        GC.SuppressFinalize(this);
+        private readonly MongoIntegrationFixture _mongo;
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        public EphemeralMongoTestFactory Factory { get; private set; } = null!;
+
+        public HttpClient Client { get; private set; } = null!;
+
+        internal World World { get; } = new();
+
+        public DatabaseSnapshot Snapshot { get; private set; } = null!;
+
+        public async ValueTask InitializeAsync()
+        {
+            Factory = new EphemeralMongoTestFactory(
+                _mongo,
+                "admin_oj_search",
+                Environments.Production,
+                new Dictionary<string, string?>
+                {
+                    ["ServiceClients:Clients:0:Name"] = "reex",
+                    ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
+                    ["ServiceClients:Clients:1:Name"] = "admin",
+                    ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
+                    ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
+                    ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
+                    ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
+                    ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
+                    ["CaseWorking:UseStub"] = "true",
+                }
+            );
+            Client = Factory.CreateClient();
+            await World.SeedAsync(Factory.Services.GetRequiredService<IMongoDbClientFactory>());
+            Snapshot = await DatabaseSnapshot.CaptureAsync(Factory, Factory.DatabaseName);
+        }
+
+        // Disposing the factory drops the seeded database, so it doesn't pile up on the shared mongod.
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await Factory.DisposeAsync();
+        }
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -1029,7 +1056,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     }
 
     // The seeded domain model. Each record is changed at its own time, so the order is known.
-    private sealed class World
+    internal sealed class World
     {
         public const string ContactName = "Jo Bloggs";
         public const string ContactEmail = "jo.bloggs@example.com";

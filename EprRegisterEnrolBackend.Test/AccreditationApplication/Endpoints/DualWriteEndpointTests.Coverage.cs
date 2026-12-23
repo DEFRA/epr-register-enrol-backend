@@ -451,8 +451,9 @@ public sealed partial class DualWriteEndpointTests
     [InlineData("bes-section")]
     public async Task SectionRoute_ModelWriteFails_RollsBackTheLegacyWrite(string route)
     {
-        FailModelWrites(services =>
-            services.Replace(ServiceDescriptor.Singleton(ScannedUpload("bes-3", "extra.pdf")))
+        FailModelWrites(
+            services => services.Replace(ServiceDescriptor.Singleton(ScannedUpload("bes-3", "extra.pdf"))),
+            ScannedUploadVariant("bes-3", "extra.pdf")
         );
         var application = await WithBesEvidenceFileAsync();
 

@@ -58,7 +58,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_NoDraft_StartsTheRegistrationsDraftWithTheNewOrs()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -97,7 +97,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_ExistingDraft_JoinsIt()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var existing = Request(1, ("001", ChangeItemStatus.InProgress));
@@ -120,7 +120,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [InlineData(null)]
     public async Task AddNewSite_WithoutAName_Returns400(string? siteName)
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -133,7 +133,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_ForAReprocessor_Returns409()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory, kind: WasteProcessingKind.Reprocessor);
 
@@ -145,7 +145,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_RegistrationNotApproved_Returns409()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExRegistrationStatus("cancelled");
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -158,7 +158,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_WithEveryDetail_CompletesIt()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);
@@ -184,7 +184,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_ChangesOnlyWhatIsSent_AndClearsABlankOptionalField()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);
@@ -213,7 +213,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [InlineData("siteName", "")]
     public async Task PatchNewSite_InvalidValue_Returns400(string field, string value)
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);
@@ -232,7 +232,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_UnknownOperationCode_Returns400()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);
@@ -245,7 +245,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_UnknownItem_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await StartNewSite(client);
@@ -259,7 +259,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_AnotherTypesItem_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var draft = Request(1, ("001", ChangeItemStatus.InProgress));
@@ -273,7 +273,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RemoveNewSite_TheDraftsOnlyItem_DeletesTheDraft()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);
@@ -286,7 +286,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RemoveNewSite_WithOtherItems_KeepsThem()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var existing = Request(1, ("001", ChangeItemStatus.InProgress));
@@ -302,7 +302,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RemoveNewSite_UnknownItem_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await StartNewSite(client);
@@ -316,7 +316,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RegistrationView_ShowsTheDraftsNewOrsInTheActiveRequest()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await StartNewSite(client);

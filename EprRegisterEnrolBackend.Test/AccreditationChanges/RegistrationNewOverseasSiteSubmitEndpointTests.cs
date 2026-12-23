@@ -27,14 +27,15 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
         public List<List<(string ChangeType, string? OrsId, string? AccreditationApplicationId)>> Calls { get; } = [];
     }
 
-    // A factory whose Case Management accepts every submission (or fails with failWith), recording what it was sent.
-    private static (WebApplicationFactory<Program> Factory, SentToCaseManagement Sent) SubmittingFactory(
+    // The class's app like baseFactory but with the CaseWorking substitute as Case Management, set up to accept every
+    // submission (or fail with failWith), recording what it was sent. A later call in the same test replaces the setup.
+    private (WebApplicationFactory<Program> Factory, SentToCaseManagement Sent) SubmittingFactory(
         WebApplicationFactory<Program> baseFactory,
         Exception? failWith = null
     )
     {
         var sent = new SentToCaseManagement();
-        var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+        var caseWorking = CaseWorking;
         caseWorking
             .SubmitChangeRequestAsync(
                 Arg.Any<AccreditationChangeRequest>(),
@@ -62,12 +63,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
                     ["SUB-2026-0001"]
                 );
             });
-        return (
-            baseFactory.WithWebHostBuilder(builder =>
-                builder.ConfigureServices(services => services.AddSingleton(caseWorking))
-            ),
-            sent
-        );
+        return (fixture.WithCaseWorkingSubstitute(baseFactory), sent);
     }
 
     private static ChangeRequestSite NewSiteItem(int siteId, string siteName, string? orsId = null) =>
@@ -119,7 +115,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_NewOrssOnly_AllocatesTheNextOrsIdsAndNeedsNoPayment()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
@@ -160,7 +156,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_RegistrationWithNoOrss_AllocatesOrsId001()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -175,7 +171,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_RegistrationOutOfOrsIds_Returns422AndSendsNothing()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
@@ -198,7 +194,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_CaseManagementFails_ReopensTheDraftKeepingItsOrsIdForTheResubmit()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (failing, sentFirst) = SubmittingFactory(
             baseFactory,
             new HttpRequestException("down", null, HttpStatusCode.InternalServerError)
@@ -234,7 +230,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_Mixed_SendsTheAccreditationItemWithItsIdAndTheNewOrsWithNone()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
@@ -316,7 +312,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_IncompleteNewOrs_Returns422WithItsMissingDetailsAndSendsNothing()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -354,7 +350,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RemovedNewOrs_AfterARefusedSubmit_KeepsItsOrsIdUsedUp()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (refusing, _) = SubmittingFactory(
             baseFactory,
             new HttpRequestException("refused", null, HttpStatusCode.BadRequest)
