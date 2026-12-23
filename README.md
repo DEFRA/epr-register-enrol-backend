@@ -32,14 +32,15 @@ A more extensive setup is available in [github.com/DEFRA/cdp-local-environment](
 ### Docker image without the unit tests
 
 The [Dockerfile](Dockerfile)'s build stage runs the whole unit test suite, which takes over 15 minutes. To build an
-image for a local fe-tests sandbox run only, from code whose tests you have already run, pass the opt-in
+image for an e2e or local fe-tests sandbox run, from code whose tests you have already run, pass the opt-in
 `SKIP_TESTS` build arg:
 
 ```bash
 docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:local .
 ```
 
-It defaults to `false`. Never pass it in CI or a PR check: the default build, and so every pipeline, runs the tests.
+It defaults to `false`. CI passes `SKIP_TESTS=true` only for e2e image builds, because the PR's own unit test job
+(`Run Pull Request Checks`) runs the same commit and must pass. The default build, and so publish, still runs the tests.
 
 ### MongoDB
 
