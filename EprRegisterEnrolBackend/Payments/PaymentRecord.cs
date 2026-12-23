@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
@@ -50,6 +51,13 @@ public class PaymentRecord
     public PaymentStatus Status { get; set; }
 
     public bool Finished { get; set; }
+
+    /// <summary>
+    /// An unfinished attempt GOV.UK Pay has given an id: one it can be asked about, or asked to cancel. Not stored.
+    /// </summary>
+    [BsonIgnore]
+    [JsonIgnore]
+    public bool IsOpenInGovPay => !Finished && GovUkPay?.PaymentId is not null;
 
     /// <summary>True for Succeeded and Received, for the one-payment-per-application index.</summary>
     public bool Paid { get; set; }
@@ -137,6 +145,21 @@ public class GovUkPayDetails
     public BsonDocument? LastResponse { get; set; }
 
     public DateTime? LastCheckedAt { get; set; }
+
+    /// <summary>
+    /// RA-920: when the service asked GOV.UK Pay to cancel this attempt so the operator could start a new one; saved
+    /// before GOV.UK Pay is asked. Whichever check then records it as CancelledByService logs it as cancelled to start
+    /// a new payment, not as a failure. Null unless the service cancelled it.
+    /// </summary>
+    public DateTime? CancelRequestedAt { get; set; }
+
+    /// <summary>
+    /// RA-920: why the service cancelled this attempt, saved with <see cref="CancelRequestedAt"/>: so the operator could
+    /// start a new card payment, or because they chose to pay by bank transfer instead. Null on a cancel saved before
+    /// the reason was recorded, which was always for a new payment.
+    /// </summary>
+    [BsonRepresentation(BsonType.String)]
+    public CancelReason? CancelReason { get; set; }
 }
 
 public class GovUkPayState
@@ -181,6 +204,16 @@ public enum PaymentMethod
     Offline,
 }
 
+/// <summary>RA-920: why the service asked GOV.UK Pay to cancel an unfinished attempt.</summary>
+public enum CancelReason
+{
+    /// <summary>The operator chose Pay by card again, so a new attempt could start.</summary>
+    NewPayment,
+
+    /// <summary>The operator chose to pay by bank transfer instead.</summary>
+    BankTransfer,
+}
+
 public enum PaymentStatus
 {
     Created,
@@ -207,4 +240,10 @@ public static class PaymentHistorySources
 
     /// <summary>RA-720 (F29): checked by <see cref="OpenPaymentFollowUpService"/>, not by the operator coming back.</summary>
     public const string FollowUp = "FollowUp";
+
+    /// <summary>
+    /// RA-920: read after the service asked GOV.UK Pay to cancel an unfinished attempt so the operator could start a new
+    /// one.
+    /// </summary>
+    public const string Cancel = "Cancel";
 }
