@@ -737,6 +737,8 @@ public class FakeOrganisationPersistence
                     [.. Enumerable.Range(905101, 4).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))]
                 )
             );
+            // RA-935: the steel exporter whose approved ORSs lack answers an update must add.
+            _store.Add(DevExporterOrganisation(DevExporterOrg.SteelMissingAnswers, ["905201", "905202"]));
             // The in-year ORS update journey's org.
             _store.Add(
                 DevExporterOrganisation(
@@ -844,7 +846,8 @@ public class FakeOrganisationPersistence
     // their ra-425 e2e journey (also a glass reprocessor for RA-697), 50019 for RA-492's in-year
     // add-ORS journey, 50020 for RA-697's empty change-request pages, 50021 for RA-697's registration-only
     // manage pages (registered, never accredited), 50022 for their empty overseas-sites tabs (no ORSs either),
-    // 50050 for RA-812's decided ORS withdrawals, 50051 for RA-932's resume-to-pay Scotland (SEPA) org.
+    // 50050 for RA-812's decided ORS withdrawals, 50051 for RA-932's resume-to-pay Scotland (SEPA) org, 50052 for
+    // RA-935's steel exporter whose approved ORSs lack answers.
     // DevExporterAccreditationSeedService gives each registration an Approved current-year
     // accreditation with ORSs. Each is its own org because many specs change the shared exporter
     // orgs, and an Approved current-year application on one of them would change its 2027
@@ -894,7 +897,7 @@ public class FakeOrganisationPersistence
                     Id = org.RegistrationId,
                     SiteId = "REG018",
                     Status = RegistrationStatusApproved,
-                    Material = DevExporterOrg.Material.ToString().ToLowerInvariant(),
+                    Material = org.Material.ToString().ToLowerInvariant(),
                     WasteProcessingType = WasteProcessingTypeExporter,
                     OverseasSites = overseasSiteIds,
                     WasteManagementPermits =

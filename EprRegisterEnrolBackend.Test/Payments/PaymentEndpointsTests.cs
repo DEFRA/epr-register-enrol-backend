@@ -271,7 +271,7 @@ public sealed class PaymentEndpointsTests : IDisposable
     }
 
     private static string ManageReturnUrl(AccreditationChangeRequest request) =>
-        $"http://frontend.test/manage/{Org}/{DevExporterOrg.InYearChange.RegistrationNumberFor(Year)}/{DevExporterOrg.Material}/change-applications/{request.RequestId}/payment/return/";
+        $"http://frontend.test/manage/{Org}/{DevExporterOrg.InYearChange.RegistrationNumberFor(Year)}/{DevExporterOrg.InYearChange.Material}/change-applications/{request.RequestId}/payment/return/";
 
     // A tonnage band upgrade never opens the overseas sites page, so it has no session for the accreditation-keyed
     // address to read.

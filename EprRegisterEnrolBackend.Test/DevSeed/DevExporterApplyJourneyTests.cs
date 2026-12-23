@@ -19,6 +19,7 @@ namespace EprRegisterEnrolBackend.Test.DevSeed;
 //
 // One host and one dev seed for the whole class (see Fixture): each row applies for a different registration, so the
 // rows share the seeded data without touching each other's, and run one at a time as one class's tests do.
+[Collection(nameof(RunsAlone))]
 public sealed class DevExporterApplyJourneyTests(DevExporterApplyJourneyTests.Fixture fixture)
     : IClassFixture<DevExporterApplyJourneyTests.Fixture>
 {
@@ -63,7 +64,7 @@ public sealed class DevExporterApplyJourneyTests(DevExporterApplyJourneyTests.Fi
             ? org.Reprocessor!.RegistrationNumberFor(thisYear)
             : org.RegistrationNumberFor(thisYear);
         var registrationId = reprocessor ? org.Reprocessor!.RegistrationId : org.RegistrationId;
-        var material = reprocessor ? org.Reprocessor!.Material : DevExporterOrg.Material;
+        var material = reprocessor ? org.Reprocessor!.Material : org.Material;
         var process = reprocessor ? org.Reprocessor!.GlassRecyclingProcess : null;
         var client = fixture.Client;
 
@@ -89,10 +90,11 @@ public sealed class DevExporterApplyJourneyTests(DevExporterApplyJourneyTests.Fi
     // The host, its database and its dev seed, started once for the class. The seed writes every dedicated exporter
     // one after another, about a second's work on an idle mongod but 40 to 90 seconds while the rest of the suite
     // shares it. A host and seed per row ran it 29 times over, adding to that load, and its 30 second wait ran out on
-    // the early rows of a full run.
+    // the early rows of a full run. Even once per class, the seed passed five minutes in a full run on a busy machine
+    // (RA-939), so the class runs alone (RunsAlone) and seeds against a quiet mongod.
     public sealed class Fixture(MongoIntegrationFixture mongo) : IAsyncLifetime
     {
-        // Long enough for the seed on a busy shared mongod, so only a seed that is stuck fails here.
+        // Far longer than the seed takes on a quiet mongod, so only a seed that is stuck fails here.
         private static readonly TimeSpan SeedTimeout = TimeSpan.FromMinutes(5);
 
         private EphemeralMongoTestFactory? _factory;
