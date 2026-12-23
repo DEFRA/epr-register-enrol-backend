@@ -123,11 +123,11 @@ public class QueriedUpdateItemRulesTests
         QueriedItemRules.HasNoAccreditationAnswers(Update(registered: true)).Should().BeTrue();
         QueriedItemRules.HasNoAccreditationAnswers(Update()).Should().BeFalse();
         QueriedItemRules
-            .EditableOrsFieldsOf(Update(registered: true))
+            .EditableOrsFieldsOf(Update(registered: true), [])
             .Should()
             .NotContain([QueriedItemRules.RejectedLoadsArrangements, ChangeRequestRules.BesEvidence]);
         QueriedItemRules
-            .EditableOrsFieldsOf(Update())
+            .EditableOrsFieldsOf(Update(), [])
             .Should()
             .Contain([QueriedItemRules.RejectedLoadsArrangements, ChangeRequestRules.BesEvidence]);
     }
@@ -148,6 +148,25 @@ public class QueriedUpdateItemRulesTests
         item.Proposed.RepatriatedLoads.Should().Be("By sea.");
         item.Proposed.ContactName.Should().Be("New Contact", "an unanswered detail keeps the proposal");
         item.Answers.SiteName.Should().Be("Corrected", "the answers stay as the operator gave them");
+    }
+
+    // RA-935: the accreditation answers a response adds (the ORS holding none) are not folded into the proposal: they stay
+    // in the answers, where the update's grant takes them from.
+    [Fact]
+    public void FoldUpdateAnswers_LeavesAddedAccreditationAnswersInTheAnswers_ForTheGrant()
+    {
+        var item = Update();
+        item.Answers.BaselCodes = ["B3011", "A1181"];
+        item.Answers.OperationCodes = ["R3"];
+        item.Answers.ConditionsOfExport = false;
+        var site = Site();
+
+        QueriedItemRules.FoldUpdateAnswers(item, site);
+        var granted = UpdateOverseasSiteRules.AnswersToGrant(site, item.Answers);
+
+        granted.BaselCodes.Should().Equal("B3011", "A1181");
+        granted.OperationCodes.Should().Equal("R3");
+        granted.ConditionsOfExport.Should().BeFalse();
     }
 
     // RA-856 AC02B: an interim site's answered country and recycling operations are folded into the update's change to it.

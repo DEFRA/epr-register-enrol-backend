@@ -188,18 +188,7 @@ public class NewOverseasSiteRequestValidator : AbstractValidator<NewOverseasSite
         RuleFor(r => r.ContactName).OverseasSiteContactName().When(r => r.ContactName is not null);
         RuleFor(r => r.ContactEmail).OverseasSiteContactEmail().When(r => r.ContactEmail is not null);
         RuleFor(r => r.ContactPhone).OverseasSiteContactPhone();
-        RuleFor(r => r.OperationCodes)
-            .NotEmpty()
-            .WithMessage("OperationCodes must not be empty.")
-            .Must(codes => codes!.All(RecyclingOperationCodes.AllCodes.Contains))
-            .WithMessage(
-                $"OperationCodes must each be one of: {string.Join(", ", RecyclingOperationCodes.AllCodes)}."
-            )
-            .Must(codes => RecyclingOperationCodes.HasMandatoryOrsCode(codes!))
-            .WithMessage(
-                $"OperationCodes must include at least one of: {string.Join(", ", RecyclingOperationCodes.MaterialCodes)}."
-            )
-            .When(r => r.OperationCodes is not null);
+        RuleFor(r => r.OperationCodes).ChangeRequestOperationCodes().When(r => r.OperationCodes is not null);
         // RA-667: the accreditation answers, with RA-492's rules.
         RuleFor(r => r.BaselCodes)
             .ChangeRequestBaselCodes()

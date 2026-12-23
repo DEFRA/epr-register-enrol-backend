@@ -362,7 +362,10 @@ public class ChangeRequestSite : ChangeRequestItem
     public string? OrsId { get; set; }
     public required string SiteName { get; set; }
 
-    /// <summary>Only the values the operator supplied because the ORS had none.</summary>
+    /// <summary>
+    /// Only the values the operator supplied because the ORS had none. RA-935: on an approved ORS's update, the Basel
+    /// codes, recycling operations and conditions of export it lacked (UpdateOverseasSiteRules.AddableFields).
+    /// </summary>
     public ChangeRequestSiteAnswers Answers { get; set; } = new();
 
     public BesEvidenceModel? BesEvidence { get; set; }
