@@ -91,6 +91,36 @@ public class GovPayClientTests
         response.CreatedDate.Should().BeNull();
     }
 
+    // RA-920: an unfinished attempt is cancelled before a new one is started. GOV.UK Pay answers 204 with no body.
+    [Fact]
+    public async Task Cancels_a_payment_in_the_agencys_own_service()
+    {
+        var handler = new Handler(HttpStatusCode.NoContent, "");
+
+        var response = await Client(handler).CancelPaymentAsync("NRW", "a/b", Ct);
+
+        handler.Request!.Method.Should().Be(HttpMethod.Post);
+        handler.Request.RequestUri!.AbsolutePath.Should().Be("/v1/payments/a%2Fb/cancel");
+        handler.Request.Headers.Authorization!.ToString().Should().Be("Bearer nrw-key");
+        response.IsSuccess.Should().BeTrue();
+        response.HttpStatus.Should().Be(204);
+    }
+
+    // A payment past the point it can be cancelled (P0501, P0502) is answered, not thrown: the caller reads its state.
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "P0501")]
+    [InlineData(HttpStatusCode.Conflict, "P0502")]
+    public async Task Answers_GOV_UK_Pays_refusal_to_cancel(HttpStatusCode status, string code)
+    {
+        var handler = new Handler(status, $$"""{"code":"{{code}}","description":"Cancellation of payment failed"}""");
+
+        var response = await Client(handler).CancelPaymentAsync("EA", "x", Ct);
+
+        response.IsSuccess.Should().BeFalse();
+        response.HttpStatus.Should().Be((int)status);
+        response.ErrorCode.Should().Be(code);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("[1,2]")]

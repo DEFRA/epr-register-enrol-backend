@@ -19,11 +19,18 @@ public sealed record PaymentView(
     DateTime CreatedAt,
     IReadOnlyList<PaymentApplicationView> Applications,
     string? RequestId,
-    bool MoneyTaken
+    bool MoneyTaken,
+    // RA-920: GOV.UK Pay's "cancelled" is CancelledByService however it was cancelled; only the service's own cancel
+    // sets CancelRequestedAt, with why. CancelledForNewPayment is true for one cancelled to start a new card payment
+    // (or with no reason recorded), CancelledForBankTransfer for one cancelled as the operator chose bank transfer.
+    bool CancelledForNewPayment,
+    bool CancelledForBankTransfer
 )
 {
-    public static PaymentView From(PaymentRecord p) =>
-        new(
+    public static PaymentView From(PaymentRecord p)
+    {
+        var cancelReason = PaymentRecords.ServiceCancelReason(p);
+        return new(
             p.PaymentId,
             p.Status.ToString(),
             PaymentStatusRules.Canonical(p.Status),
@@ -41,8 +48,11 @@ public sealed record PaymentView(
                 )
                 .ToList(),
             p.Applications.FirstOrDefault()?.Legacy.RequestId,
-            PaymentRecords.MoneyTaken(p)
+            PaymentRecords.MoneyTaken(p),
+            cancelReason == CancelReason.NewPayment,
+            cancelReason == CancelReason.BankTransfer
         );
+    }
 }
 
 public sealed record PaymentApplicationView(

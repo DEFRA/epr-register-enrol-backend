@@ -55,7 +55,8 @@ public class OpenPaymentFollowUpServiceTests
         bool paid = false,
         DateTime? notified = null,
         DateTime? rejected = null,
-        string? service = "EA"
+        string? service = "EA",
+        DateTime? cancelRequestedAt = null
     )
     {
         var at = _clock.GetUtcNow().UtcDateTime - age;
@@ -92,6 +93,7 @@ public class OpenPaymentFollowUpServiceTests
                 Service = service,
                 Account = "test",
                 ReturnTokenHash = Guid.NewGuid().ToString(),
+                CancelRequestedAt = cancelRequestedAt,
             },
             CreatedAt = at,
             UpdatedAt = at,
@@ -199,6 +201,44 @@ public class OpenPaymentFollowUpServiceTests
         await _caseWorking
             .DidNotReceiveWithAnyArgs()
             .RecordCardPaymentAsync(default, default!, Ct);
+    }
+
+    // RA-920 (F3): an attempt the service asked GOV.UK Pay to cancel so the operator could start a new one is not a
+    // failure, whichever check records it cancelled, so the failure alerts (which match "ended") don't fire for it.
+    [Fact]
+    public async Task An_attempt_the_service_cancelled_to_start_a_new_payment_is_not_logged_as_a_failure()
+    {
+        var payment = Seed(
+            "govpay-cancelled",
+            TimeSpan.FromMinutes(20),
+            cancelRequestedAt: _clock.GetUtcNow().UtcDateTime.AddMinutes(-15)
+        );
+        _govPay.States["govpay-cancelled"] = ("cancelled", "P0040", null);
+
+        await Service().RunOnceAsync(Ct);
+
+        Stored(payment).Status.Should().Be(PaymentStatus.CancelledByService);
+        _lifecycleLog.Entries.Should().NotContain(e => e.Message.Contains("ended"));
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e => e.Message.Contains("cancelled to start a new payment"))
+            .Which.LogLevel.Should()
+            .Be(LogLevel.Information);
+    }
+
+    // Cancelled any other way (in GOV.UK Pay's admin tool, say) is still a failed payment, logged and alerted on.
+    [Fact]
+    public async Task An_attempt_cancelled_outside_the_service_is_still_logged_as_ended()
+    {
+        Seed("govpay-cancelled", TimeSpan.FromMinutes(20));
+        _govPay.States["govpay-cancelled"] = ("cancelled", "P0040", null);
+
+        await Service().RunOnceAsync(Ct);
+
+        _lifecycleLog
+            .Entries.Should()
+            .ContainSingle(e => e.LogLevel == LogLevel.Warning && e.Message.Contains("ended CancelledByService"));
+        _lifecycleLog.Entries.Should().NotContain(e => e.Message.Contains("cancelled to start a new payment"));
     }
 
     [Fact]
