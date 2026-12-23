@@ -20,6 +20,10 @@ public sealed record GovPayResponse(int HttpStatus, JsonObject Body)
     public bool Finished => Body[State]?["finished"]?.GetValue<bool>() ?? false;
     public string? Code => Body[State]?["code"]?.GetValue<string>();
     public string? Message => Body[State]?["message"]?.GetValue<string>();
+
+    /// <summary>The code of an error GOV.UK Pay answered with (P0501, say), not the payment's own state code.</summary>
+    public string? ErrorCode => Body["code"]?.GetValue<string>();
+
     public int? Amount => Body["amount"]?.GetValue<int>();
     public string? WalletType => Body["wallet_type"]?.GetValue<string>();
 
@@ -64,6 +68,12 @@ public interface IGovPayClient
 
     /// <summary>GET /v1/payments/{paymentId}, from the GOV.UK Pay service that took the payment.</summary>
     Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct);
+
+    /// <summary>
+    /// RA-920: POST /v1/payments/{paymentId}/cancel, 204 when cancelled. A payment past the point it can be cancelled
+    /// is answered 400 (P0501) or 409 (P0502), not thrown, so the caller can read how it stands.
+    /// </summary>
+    Task<GovPayResponse> CancelPaymentAsync(string service, string paymentId, CancellationToken ct);
 }
 
 /// <summary>RA-719: GOV.UK Pay's public API. RA-860: authenticated with the API key of the agency's service.</summary>
@@ -91,6 +101,9 @@ public class GovPayClient(HttpClient http, IOptions<GovPayConfig> options) : IGo
 
     public Task<GovPayResponse> GetPaymentAsync(string service, string paymentId, CancellationToken ct) =>
         SendAsync(service, HttpMethod.Get, $"v1/payments/{Uri.EscapeDataString(paymentId)}", null, ct);
+
+    public Task<GovPayResponse> CancelPaymentAsync(string service, string paymentId, CancellationToken ct) =>
+        SendAsync(service, HttpMethod.Post, $"v1/payments/{Uri.EscapeDataString(paymentId)}/cancel", null, ct);
 
     private async Task<GovPayResponse> SendAsync(
         string service,
