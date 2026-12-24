@@ -127,8 +127,7 @@ jobs:
       # No frontend tag is passed: the action then builds the same-named
       # frontend branch itself, or frontend main when there is none.
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
-        # feat/RA-941-ci-test-speedups commit; re-point to the merged main SHA at merge.
-        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@3a8b4d5c4ec0ef63f4c5e6abc87c47ef3a891689
+        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@c430740ab7331d34dca99cd8033692ca68b1e7c5 # main
         with:
           epr-register-enrol-be: ${{ github.sha }}
           branch: ${{ steps.e2e-branch.outputs.ref }}
@@ -187,8 +186,7 @@ jobs:
           echo "management-be : ${BE_TAG:-latest (published image)}"
 
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
-        # feat/RA-941-ci-test-speedups commit; re-point to the merged main SHA at merge.
-        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@9c5ec3ed265f9f4b297d6f847741328b7f43b52e
+        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@69975dc65fdfde7dbb30bba3ef21a8eda95b801b # main
         with:
           operator-be: ${{ github.sha }}
           management-fe: ${{ steps.siblings.outputs.management-fe }}
