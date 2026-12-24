@@ -48,7 +48,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_AnAnswer_IsKeptBesideTheProposal_AndEditsNoRejectedLoadsOrBes()
     {
         var (factory, _, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
 
         var patched = await client.PatchAsJsonAsync(ItemPath(itemId, "answers"), new { contactName = "Marta Silva" }, Ct);
 
@@ -74,7 +73,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_AnAnswerThatIsWhatTheUpdateProposes_IsNotAnAnswer()
     {
         var (factory, _, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
 
         (await client.PatchAsJsonAsync(ItemPath(itemId, "answers"), new { siteName = "Porto Renamed" }, Ct))
             .StatusCode.Should().Be(HttpStatusCode.OK);
@@ -86,7 +84,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_RejectedLoads_Returns422()
     {
         var (factory, _, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
 
         (await client.PatchAsJsonAsync(ItemPath(itemId, "answers"), new { rejectedLoadsArrangements = "By sea." }, Ct))
             .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
@@ -96,7 +93,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_BesEvidence_Returns422()
     {
         var (factory, _, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
         var upload = await SeedCleanUpload(factory, "evidence.pdf");
 
         (await client.PostAsJsonAsync(ItemPath(itemId, "bes-evidence/files"), new { fileUploadId = upload }, Ct))
@@ -107,7 +103,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_ALockedField_Returns422()
     {
         var (factory, _, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
 
         (await client.PatchAsync(
             ItemPath(itemId, "answers"),
@@ -120,7 +115,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_Resubmit_SendsTheResponse_AndMarksTheItemUpdated()
     {
         var (factory, caseWorking, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
         await client.PatchAsJsonAsync(ItemPath(itemId, "answers"), new { contactName = "Marta Silva" }, Ct);
 
         var resubmitted = await client.PostAsJsonAsync(ItemPath(itemId, "resubmit"), ResubmitDeclaration, Ct);
@@ -141,7 +135,6 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task RegisteredUpdateQuery_NothingChanged_Returns422()
     {
         var (factory, caseWorking, client, itemId) = await QueriedRegisteredUpdate();
-        using var _ = factory;
 
         (await client.PostAsJsonAsync(ItemPath(itemId, "resubmit"), ResubmitDeclaration, Ct))
             .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);

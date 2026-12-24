@@ -14,7 +14,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task View_AfterAGrant_ListsTheNewOrsAsRegisteredWithNoValidFrom()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
         var granted = Ors(registration.EntityId, "017", "Lisbon Plastics");

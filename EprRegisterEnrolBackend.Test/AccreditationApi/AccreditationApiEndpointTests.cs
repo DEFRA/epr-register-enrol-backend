@@ -15,8 +15,12 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApi;
 
 // Drives the accreditation API the way a service client does: through the real host and auth
 // pipeline (outside Development, where the other schemes' bypasses would otherwise hide a
-// missing gate), with signed requests, against a real ephemeral Mongo.
-public class AccreditationApiEndpointTests : IDisposable
+// missing gate), with signed requests, against a real ephemeral Mongo. The class shares one host
+// and one database (a host per test starts the app's startup work against the shared mongod over
+// and over), and every test starts from the database as the host's startup left it.
+public class AccreditationApiEndpointTests
+    : IClassFixture<AccreditationApiEndpointTests.Fixture>,
+        IAsyncLifetime
 {
     private const string ReExClientId = "epr-backend";
     private const string ReExSecret = "reex-integration-secret";
@@ -32,36 +36,59 @@ public class AccreditationApiEndpointTests : IDisposable
     private const string RegistrationPath =
         "/v1/organisations/500027/registrations/R27EX5000270012AL";
 
-    private readonly EphemeralMongoTestFactory _factory;
-    private readonly HttpClient _client;
+    private readonly Fixture _fixture;
 
-    public AccreditationApiEndpointTests(MongoIntegrationFixture fixture)
-    {
-        _factory = new EphemeralMongoTestFactory(
-            fixture,
-            "accreditation_api",
-            Environments.Production,
-            new Dictionary<string, string?>
-            {
-                ["ServiceClients:Clients:0:Name"] = "reex",
-                ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
-                ["ServiceClients:Clients:1:Name"] = "other",
-                ["ServiceClients:Clients:1:ClientId"] = OtherClientId,
-                ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
-                ["AUTH_SHARED_SECRET:OTHER"] = OtherSecret,
-                ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = ManagementBeSecret,
-                ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
-                ["CaseWorking:UseStub"] = "true",
-            }
-        );
-        _client = _factory.CreateClient();
-    }
+    public AccreditationApiEndpointTests(Fixture fixture) => _fixture = fixture;
 
-    public void Dispose()
+    private EphemeralMongoTestFactory Factory => _fixture.Factory;
+
+    private HttpClient Client => _fixture.Client;
+
+    public ValueTask InitializeAsync() => new(_fixture.Snapshot.RestoreAsync());
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    public sealed class Fixture : IAsyncLifetime
     {
-        _client.Dispose();
-        _factory.Dispose();
-        GC.SuppressFinalize(this);
+        private readonly MongoIntegrationFixture _mongo;
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        public EphemeralMongoTestFactory Factory { get; private set; } = null!;
+
+        public HttpClient Client { get; private set; } = null!;
+
+        public DatabaseSnapshot Snapshot { get; private set; } = null!;
+
+        public async ValueTask InitializeAsync()
+        {
+            Factory = new EphemeralMongoTestFactory(
+                _mongo,
+                "accreditation_api",
+                Environments.Production,
+                new Dictionary<string, string?>
+                {
+                    ["ServiceClients:Clients:0:Name"] = "reex",
+                    ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
+                    ["ServiceClients:Clients:1:Name"] = "other",
+                    ["ServiceClients:Clients:1:ClientId"] = OtherClientId,
+                    ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
+                    ["AUTH_SHARED_SECRET:OTHER"] = OtherSecret,
+                    ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = ManagementBeSecret,
+                    ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
+                    ["CaseWorking:UseStub"] = "true",
+                }
+            );
+            Client = Factory.CreateClient();
+            Snapshot = await DatabaseSnapshot.CaptureAsync(Factory, Factory.DatabaseName);
+        }
+
+        // Disposing the factory drops its database.
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await Factory.DisposeAsync();
+        }
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -99,7 +126,7 @@ public class AccreditationApiEndpointTests : IDisposable
             },
         };
         configure?.Invoke(application);
-        var created = await _factory
+        var created = await Factory
             .Services.GetRequiredService<IAccreditationApplicationPersistence>()
             .CreateAsync(application);
         created.Should().NotBeNull();
@@ -123,7 +150,7 @@ public class AccreditationApiEndpointTests : IDisposable
         string path,
         string clientId = ReExClientId,
         string secret = ReExSecret
-    ) => _client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
+    ) => Client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.Clone();
@@ -1406,7 +1433,7 @@ public class AccreditationApiEndpointTests : IDisposable
     [MemberData(nameof(Routes))]
     public async Task NoCredentials_Is401_OnEveryRoute(string path)
     {
-        var response = await _client.GetAsync(path, Ct);
+        var response = await Client.GetAsync(path, Ct);
 
         await AssertProblem(response, HttpStatusCode.Unauthorized, "missing_header");
         response.Headers.WwwAuthenticate.ToString().Should().NotBeNullOrEmpty();
@@ -1434,7 +1461,7 @@ public class AccreditationApiEndpointTests : IDisposable
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "invalid_signature"
         );
@@ -1454,7 +1481,7 @@ public class AccreditationApiEndpointTests : IDisposable
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "expired_timestamp"
         );
@@ -1477,8 +1504,8 @@ public class AccreditationApiEndpointTests : IDisposable
                 nonce
             );
 
-        var first = await _client.SendAsync(Signed(), Ct);
-        var second = await _client.SendAsync(Signed(), Ct);
+        var first = await Client.SendAsync(Signed(), Ct);
+        var second = await Client.SendAsync(Signed(), Ct);
 
         first.StatusCode.Should().Be(HttpStatusCode.OK);
         await AssertProblem(second, HttpStatusCode.Unauthorized, "reused_nonce");
@@ -1524,7 +1551,7 @@ public class AccreditationApiEndpointTests : IDisposable
         );
 
         await AssertProblem(
-            await _client.SendAsync(request, Ct),
+            await Client.SendAsync(request, Ct),
             HttpStatusCode.Unauthorized,
             "missing_header"
         );
@@ -1550,7 +1577,7 @@ public class AccreditationApiEndpointTests : IDisposable
             }
         )
         {
-            var response = await _client.SendAsync(
+            var response = await Client.SendAsync(
                 ServiceClientSigner.Request(new HttpMethod(method), path, ReExClientId, ReExSecret),
                 Ct
             );
@@ -1563,7 +1590,7 @@ public class AccreditationApiEndpointTests : IDisposable
     [Fact]
     public async Task WritingToTheSearchRoute_IsNotAllowed_AsAProblem()
     {
-        var response = await _client.SendAsync(
+        var response = await Client.SendAsync(
             ServiceClientSigner.Request(
                 HttpMethod.Post,
                 "/v1/accreditations",
@@ -1592,7 +1619,7 @@ public class AccreditationApiEndpointTests : IDisposable
         string path
     )
     {
-        var response = await _client.SendAsync(
+        var response = await Client.SendAsync(
             ServiceClientSigner.Request(new HttpMethod(method), path, ReExClientId, ReExSecret),
             Ct
         );
@@ -1607,7 +1634,7 @@ public class AccreditationApiEndpointTests : IDisposable
     public async Task AFailedSignature_IsLoggedAsAWarning_WithTheClientIdAndCode()
     {
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();
@@ -1632,7 +1659,7 @@ public class AccreditationApiEndpointTests : IDisposable
     {
         await Seed();
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();

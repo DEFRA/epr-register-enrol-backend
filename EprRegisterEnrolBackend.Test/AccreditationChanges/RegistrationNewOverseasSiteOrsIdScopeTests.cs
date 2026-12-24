@@ -16,7 +16,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddOverseasSite_OnAnAccreditation_SkipsTheOrsIdASubmittedNewOrsHolds()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
         await SeedOrs(factory, Ors(registration.EntityId, "004", "Active"));

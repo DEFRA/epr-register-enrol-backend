@@ -108,7 +108,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_Selected_WithAnApprovedAccreditation_NeedsTheAccreditationAnswers()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -128,7 +128,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_Selected_WithTheAnswers_IsComplete()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -153,7 +153,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_LowerCaseBaselCodes_AreStoredUpperCase()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -173,7 +173,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_Selected_WithoutAnApprovedAccreditation_Returns409()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var itemId = await CompleteNewSite(client);
@@ -189,7 +189,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_NeverAnswered_IsIncompleteUntilAnswered()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -206,7 +206,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_AnsweringNo_IsAnAnswer()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -225,7 +225,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task NewSite_WithoutAnApprovedAccreditation_NeedsNoAnswer()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -242,7 +242,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [InlineData(false, false)]
     public async Task OlderDraft_WithNoStoredAnswer_IsAnsweredOnlyWhenSelected(bool selected, bool answered)
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -260,7 +260,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_NewSiteNotAnswered_Returns422AndSendsNothing()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -278,7 +278,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_AccreditationAnswersOnARegisteredOnlySite_Returns422()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -297,7 +297,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_AnsweringNo_DropsTheAccreditationAnswers()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -325,7 +325,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     public async Task PatchNewSite_InvalidBaselCodes_Returns400(string sent)
     {
         var codes = sent.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -344,7 +344,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_ConditionsOfExportForPlastic_Returns400()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -364,7 +364,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_SteelOutsideTheEuAndOecd_NeedsConditionsThenBesUnlessTheyAreMet()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory, material: MaterialType.Steel);
         await SeedApprovedAccreditation(factory, MaterialType.Steel);
@@ -393,7 +393,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_PlasticOutsideTheEuAndOecd_NeedsBesEvidence()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -411,7 +411,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSite_WithAnAccreditationAnswer_Returns400()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -464,7 +464,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSiteBesFile_ACleanFile_CompletesTheSite_AndCanBeRemoved()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -488,7 +488,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSiteBesFile_SelectedSiteNeedsNone_TakesAnOptionalFile()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -510,7 +510,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSiteBesFile_SiteNotAddedToTheAccreditation_Returns422()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -528,7 +528,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task AddNewSiteBesFile_NameHeldOnTheAccreditation_Returns422()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory, MaterialType.Plastic, "evidence.pdf");
@@ -543,7 +543,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task DeleteNewSiteBesFile_UnknownFile_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -573,7 +573,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task PatchNewSite_Selected_HoldsTheAccreditation_AndNoReleasesIt()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var accreditation = await SeedApprovedAccreditation(factory);
@@ -601,7 +601,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task RemoveNewSite_TheLastApprovedOne_ReleasesTheAccreditation()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -616,7 +616,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Draft_MixedNewOrss_ChargesOnlyTheApprovedOne()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedApprovedAccreditation(factory);
@@ -632,7 +632,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_NewApprovedOrsWithoutAPaymentReference_Returns400AndSendsNothing()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -651,7 +651,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests
     [Fact]
     public async Task Submit_MixedNewOrss_TakesThePaymentAndSnapshotsTheCharge()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var (factory, sent) = SubmittingFactory(baseFactory);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);

@@ -23,26 +23,26 @@ namespace EprRegisterEnrolBackend.Test.DomainModel.ReadModel;
 /// It serves the facade's projection, except <c>Version</c>, <c>CreatedAt</c> and <c>UpdatedAt</c>, which still
 /// come from the legacy document: <c>Version</c> is the concurrency token every save and Submit check against
 /// legacy, and <c>CreatedAt</c> decides the newest-first order of GET list. Legacy owns all three until the cut
-/// (decided 2026-11-13).
+/// (decided 2026-11-13). The class shares one database, emptied before each test (RA-941).
 /// </summary>
-public sealed class ModelApplicationReaderTests : IDisposable
+public sealed class ModelApplicationReaderTests : IClassFixture<SharedTestDatabase>, IAsyncLifetime
 {
     private const string LegacyCollection = "accreditationApplications";
     private static readonly DateTime Day1 = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private readonly SharedTestDatabase _database;
     private readonly TestMongoDbClientFactory _factory;
-    private readonly string _databaseName;
     private readonly AccreditationApplicationPersistence _applications;
     private readonly ApplicationGroupMigrator _migrator;
     private readonly ApplicationReadModel _readModel;
     private readonly ModelApplicationReader _reader;
 
-    public ModelApplicationReaderTests(MongoIntegrationFixture fixture)
+    public ModelApplicationReaderTests(SharedTestDatabase database)
     {
-        _databaseName = MongoIntegrationFixture.NewDatabaseName("model-reader");
-        _factory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
+        _database = database;
+        _factory = database.Factory;
         var clock = new TestClock(new DateTime(2027, 1, 1, 9, 0, 0, DateTimeKind.Utc));
         var logs = NullLoggerFactory.Instance;
         _applications = new AccreditationApplicationPersistence(_factory, logs);
@@ -60,7 +60,9 @@ public sealed class ModelApplicationReaderTests : IDisposable
         _reader = new ModelApplicationReader(_factory, _readModel, _applications);
     }
 
-    public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
+    public async ValueTask InitializeAsync() => await _database.ResetAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     // The reconciler's builder fills every field the model holds, but with fixed references; ApplicationReference and
     // CaseManagementWorkItemId carry unique indexes, so each application here gets its own.

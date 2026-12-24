@@ -12,6 +12,7 @@ using EprRegisterEnrolBackend.Test.Utils.Logging;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
@@ -61,10 +62,23 @@ public sealed class PaymentEndpointsTests : IDisposable
         {
             base.ConfigureWebHost(builder);
             builder.UseSetting("GovPay:FrontendBaseUrl", "http://frontend.test");
-            // RA-860: card payment is only offered for an agency whose GOV.UK Pay key is set.
-            builder.UseSetting("GOV_PAY:EA:API_KEY", "test-ea-key");
-            if (nrwKeySet)
-                builder.UseSetting("GOV_PAY:NRW:API_KEY", "test-nrw-key");
+            // RA-860: card payment is only offered for an agency whose GOV.UK Pay key is set. RA-941: every
+            // agency's key is given here, null for not set, and added last, so a GOV_PAY__{agency}__API_KEY in the
+            // environment of the machine running the tests can't stand in for one.
+            builder.ConfigureAppConfiguration(config =>
+                config.AddInMemoryCollection(
+                    PaymentRules.CardRegulatorCodes.ToDictionary(
+                        GovPayConfig.ApiKeyConfigKey,
+                        code =>
+                            code switch
+                            {
+                                "EA" => "test-ea-key",
+                                "NRW" when nrwKeySet => "test-nrw-key",
+                                _ => (string?)null,
+                            }
+                    )
+                )
+            );
             // RA-891: and only while the agency's card payments are turned on.
             builder.UseSetting("GovPay:CardPaymentsEnabled:EA", "true");
             builder.UseSetting("GovPay:CardPaymentsEnabled:NRW", nrwEnabled ? "true" : "false");

@@ -25,7 +25,9 @@ jobs:
         uses: DEFRA/cdp-build-action/build@f95d7ca6ee42255191e17bbf5dd8e08810a189a3 # main
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          push-build-stages: true
+          # false: pushing the build stages rebuilt the build stage uncached,
+          # which ran the whole unit test suite a second time (~19 min).
+          push-build-stages: false
   sonarcloud-scan:
     name: CDP SonarCloud Scan
     uses: ./.github/workflows/sonarcloud.yml

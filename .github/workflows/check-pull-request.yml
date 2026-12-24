@@ -4,12 +4,19 @@ on:
   pull_request:
     branches:
       - main
+    # No 'edited': a title or description edit would re-run every job on an
+    # already-tested commit. Branch protection requires the branch to be up to
+    # date, so a base change still gets a fresh run.
     types:
       - opened
-      - edited
       - reopened
       - synchronize
       - ready_for_review
+
+# A new push cancels this PR's run for the outdated commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pr-validator:
@@ -27,7 +34,19 @@ jobs:
           dotnet-version: |
             10.0
       - name: Test with coverage
-        run: dotnet test --coverage --coverage-output-format cobertura --results-directory ./coverage
+        # The settings file asks for two formats from this one run: cobertura for
+        # the threshold below, and the binary .coverage file for Sonar.
+        run: dotnet test --coverage --coverage-settings .github/coverage-settings.xml --results-directory ./coverage
+
+      # The Sonar job reuses this coverage instead of running the tests again.
+      # It gets the binary file, not the cobertura one: see sonarcloud.yml.
+      - name: Upload coverage for Sonar
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: ./coverage/**/*.coverage
+          if-no-files-found: error
+          retention-days: 7
 
       # Baseline as measured on 2026-08-19 (RA-437 branch-coverage push, epr-register-enrol-3kj):
       # 95.6% line / 93.1% branch. Fails the job on regression; raise as coverage improves.
@@ -75,6 +94,8 @@ jobs:
     name: CDP SonarCloud Scan
     uses: ./.github/workflows/sonarcloud.yml
     needs: pr-validator
+    with:
+      coverage-artifact: backend-coverage
     secrets: inherit
 
   # This backend runs in both e2e stacks, so a PR here runs both suites. Each
@@ -98,13 +119,15 @@ jobs:
             echo "ref=main" >> "$GITHUB_OUTPUT"
           fi
 
+      # SKIP_TESTS: pr-validator runs the unit tests on this same commit and
+      # must pass to merge, so the e2e image doesn't run them again.
       - name: Build backend docker image
-        run: docker build -t defradigital/epr-register-enrol-backend:${{ github.sha }} .
+        run: docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:${{ github.sha }} .
 
       # No frontend tag is passed: the action then builds the same-named
       # frontend branch itself, or frontend main when there is none.
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
-        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@9131e3469f647b8c16389998abe32b5e881acec4 # main
+        uses: DEFRA/epr-register-enrol-fe-tests/run-journey-tests@c430740ab7331d34dca99cd8033692ca68b1e7c5 # main
         with:
           epr-register-enrol-be: ${{ github.sha }}
           branch: ${{ steps.e2e-branch.outputs.ref }}
@@ -127,8 +150,10 @@ jobs:
             echo "ref=main" >> "$GITHUB_OUTPUT"
           fi
 
+      # SKIP_TESTS: pr-validator runs the unit tests on this same commit and
+      # must pass to merge, so the e2e image doesn't run them again.
       - name: Build backend docker image
-        run: docker build -t defradigital/epr-register-enrol-backend:${{ github.sha }} .
+        run: docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:${{ github.sha }} .
 
       # The action doesn't look for sibling branches when called from another
       # repo, so build the same-named management-fe and management-be here.
@@ -161,7 +186,7 @@ jobs:
           echo "management-be : ${BE_TAG:-latest (published image)}"
 
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
-        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@f906a4044d665eefdef2367828bfbb2bd314ed5f # main
+        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@69975dc65fdfde7dbb30bba3ef21a8eda95b801b # main
         with:
           operator-be: ${{ github.sha }}
           management-fe: ${{ steps.siblings.outputs.management-fe }}

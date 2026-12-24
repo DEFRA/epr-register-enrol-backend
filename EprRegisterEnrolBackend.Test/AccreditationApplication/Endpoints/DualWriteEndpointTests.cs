@@ -20,6 +20,7 @@ using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using NSubstitute;
+using NSubstitute.ClearExtensions;
 using NSubstitute.ExceptionExtensions;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Endpoints;
@@ -29,7 +30,13 @@ namespace EprRegisterEnrolBackend.Test.AccreditationApplication.Endpoints;
 /// to end over HTTP against a real replica set: the legacy write and the model writes commit together or not at
 /// all, and side effects run only after the commit.
 /// </summary>
-public sealed partial class DualWriteEndpointTests : IAsyncDisposable
+/// <remarks>
+/// A host per test starts the app's startup work against the shared mongod over and over, so the class keeps one app
+/// per flag setting (see <see cref="Fixture"/>), all over one database, and every test starts from that database as
+/// startup left it, with fresh Case Management and ReEx substitutes. A test that replaces a service with an object of
+/// its own still gets an app of its own.
+/// </remarks>
+public sealed partial class DualWriteEndpointTests : IClassFixture<DualWriteEndpointTests.Fixture>, IAsyncLifetime
 {
     private const string OrganisationId = "6512a0f0c0ffee0000000001";
     private const string ReExRegistrationId = "6512a0f0c0ffee0000000002";
@@ -42,47 +49,183 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private readonly MongoIntegrationFixture _fixture;
-    private readonly ICaseWorkingApiAdapter _caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
+    private readonly Fixture _fixture;
 
     // Knows no organisation, so the registration number's OrgId comes from the request.
-    private readonly IReExApiAdapter _reEx = Substitute.For<IReExApiAdapter>();
+    private IReExApiAdapter ReEx => _fixture.ReEx;
+    private ICaseWorkingApiAdapter CaseWorking => _fixture.CaseWorking;
     private WebApplicationFactory<Program> _factory;
     private HttpClient _client;
-    private string _databaseName = "";
+    private string _databaseName;
 
-    public DualWriteEndpointTests(MongoIntegrationFixture fixture)
+    // Whether _factory is this test's own app (disposed with the test) rather than one the class keeps.
+    private bool _ownsFactory;
+
+    public DualWriteEndpointTests(Fixture fixture)
     {
         _fixture = fixture;
-        (_factory, _client) = Start(s_dualWriteOn);
+        _factory = fixture.App(s_dualWriteOn);
+        _client = _factory.CreateClient();
+        _databaseName = fixture.DatabaseName;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        CaseWorking.ClearSubstitute(ClearOptions.All);
+        ReEx.ClearSubstitute(ClearOptions.All);
+        await _fixture.Snapshot.RestoreAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
         _client.Dispose();
-        await _factory.DisposeAsync();
+        if (_ownsFactory)
+        {
+            await _factory.DisposeAsync();
+        }
     }
 
+    /// <summary>
+    /// The class's apps, one per flag setting (and per <see cref="AppVariant"/> of extra services), each started on
+    /// first use and kept until the class ends, all over the one database the first app created.
+    /// </summary>
+    /// <remarks>
+    /// Only the first app's startup runs over a fresh database, and <see cref="Snapshot"/> is the database it left.
+    /// An app started later runs its startup once, over the database as a test has it at that moment, and every
+    /// restore goes back to the first app's snapshot, so a later test on that app doesn't see its startup run again.
+    /// That is safe while no setting or variant used here adds startup work of its own (none of the
+    /// <c>DomainModel</c> flags used adds a hosted service), so every app's startup leaves what the first app's did.
+    /// A setting that does would need a snapshot per app.
+    /// </remarks>
+    public sealed class Fixture : IAsyncLifetime
+    {
+        private readonly MongoIntegrationFixture _mongo;
+        private readonly Dictionary<string, EphemeralMongoTestFactory> _apps = new(StringComparer.Ordinal);
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        public ICaseWorkingApiAdapter CaseWorking { get; } = Substitute.For<ICaseWorkingApiAdapter>();
+
+        public IReExApiAdapter ReEx { get; } = Substitute.For<IReExApiAdapter>();
+
+        public string DatabaseName { get; private set; } = "";
+
+        public DatabaseSnapshot Snapshot { get; private set; } = null!;
+
+        public async ValueTask InitializeAsync()
+        {
+            var app = App(s_dualWriteOn);
+            Snapshot = await DatabaseSnapshot.CaptureAsync(app, DatabaseName);
+        }
+
+        public WebApplicationFactory<Program> App(Dictionary<string, string?> settings, AppVariant? variant = null)
+        {
+            var key =
+                string.Join(';', settings.OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => $"{s.Key}={s.Value}"))
+                + "|"
+                + variant?.Name;
+            if (_apps.TryGetValue(key, out var app))
+            {
+                return app;
+            }
+
+            app = New(settings, variant?.Configure, DatabaseName == "" ? null : DatabaseName);
+            try
+            {
+                _ = app.Services;
+            }
+            catch
+            {
+                app.Dispose();
+                throw;
+            }
+
+            if (DatabaseName == "")
+            {
+                DatabaseName = app.DatabaseName;
+            }
+
+            _apps[key] = app;
+            return app;
+        }
+
+        public EphemeralMongoTestFactory New(
+            Dictionary<string, string?> settings,
+            Action<IServiceCollection>? configure,
+            string? sharedDatabaseName
+        ) =>
+            new(
+                _mongo,
+                "sitedualwrite",
+                Environments.Development,
+                settings,
+                sharedDatabaseName,
+                builder =>
+                    builder.ConfigureServices(services =>
+                    {
+                        services.AddSingleton(CaseWorking);
+                        services.AddSingleton(ReEx);
+                        configure?.Invoke(services);
+                    })
+            );
+
+        // The database is dropped when the last app over it is disposed.
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var app in _apps.Values)
+            {
+                await app.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Extra services for an app the class keeps. The class keys its apps by <see cref="Name"/>, so only the factories
+    /// here build one, naming it from the same inputs they build its services from: two variants with the same name
+    /// are the same services. Each holds no per-test state.
+    /// </summary>
+    public sealed class AppVariant
+    {
+        private AppVariant(string name, Action<IServiceCollection> configure)
+        {
+            Name = name;
+            Configure = configure;
+        }
+
+        public string Name { get; }
+
+        public Action<IServiceCollection> Configure { get; }
+
+        // One validated upload, "upload-1", ready to attach, as file fileId named filename.
+        public static AppVariant UploadReady(string fileId, string filename) =>
+            new(
+                $"scanned {fileId} {filename}",
+                services => services.Replace(ServiceDescriptor.Singleton(ScannedUpload(fileId, filename)))
+            );
+
+        // Every model write fails, plus with's services, if given.
+        public static AppVariant ModelWritesFail(AppVariant? with = null)
+        {
+            IApplicationModelSync sync = new FailingModelSync();
+            return new(
+                with is null ? "failing model sync" : $"failing model sync, {with.Name}",
+                services =>
+                {
+                    services.Replace(ServiceDescriptor.Singleton(sync));
+                    with?.Configure(services);
+                }
+            );
+        }
+    }
+
+    // A new app of the caller's own, which the caller disposes.
     private (WebApplicationFactory<Program>, HttpClient) Start(
         Dictionary<string, string?> settings,
         Action<IServiceCollection>? configure = null,
         string? sharedDatabaseName = null
     )
     {
-        var app = new EphemeralMongoTestFactory(
-            _fixture,
-            "sitedualwrite",
-            Environments.Development,
-            settings,
-            sharedDatabaseName,
-            builder =>
-                builder.ConfigureServices(services =>
-                {
-                    services.AddSingleton(_caseWorking);
-                    services.AddSingleton(_reEx);
-                    configure?.Invoke(services);
-                })
-        );
+        var app = _fixture.New(settings, configure, sharedDatabaseName);
         if (sharedDatabaseName is null)
         {
             _databaseName = app.DatabaseName;
@@ -91,21 +234,60 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         return (app, app.CreateClient());
     }
 
+    // Switches the test to an app with these settings. Called before the test builds any data: a restart used to start
+    // a fresh database, and the class's database is as startup left it until the test writes to it.
+    // configure gives the test an app of its own; variant, one the class keeps.
     private void Restart(
         Dictionary<string, string?> settings,
-        Action<IServiceCollection>? configure = null
+        Action<IServiceCollection>? configure = null,
+        AppVariant? variant = null
     )
     {
+        OneOf(configure, variant);
         _client.Dispose();
-        _factory.Dispose();
-        (_factory, _client) = Start(settings, configure);
+        if (_ownsFactory)
+        {
+            _factory.Dispose();
+        }
+
+        _ownsFactory = configure is not null;
+        if (_ownsFactory)
+        {
+            (_factory, _client) = Start(settings, configure);
+            return;
+        }
+
+        _factory = _fixture.App(settings, variant);
+        _client = _factory.CreateClient();
+        _databaseName = _fixture.DatabaseName;
     }
 
     // A second app over the current database, for example with another flag setting, so both serve the same data.
+    // Without extra services (or with an AppVariant of them) over the class's database it is one the class keeps,
+    // so the caller disposes only the client.
     private (WebApplicationFactory<Program> Factory, HttpClient Client) Alongside(
         Dictionary<string, string?> settings,
-        Action<IServiceCollection>? configure = null
-    ) => Start(settings, configure, _databaseName);
+        Action<IServiceCollection>? configure = null,
+        AppVariant? variant = null
+    )
+    {
+        OneOf(configure, variant);
+        if (configure is null && _databaseName == _fixture.DatabaseName)
+        {
+            var app = _fixture.App(settings, variant);
+            return (app, app.CreateClient());
+        }
+
+        return Start(settings, configure ?? variant?.Configure, _databaseName);
+    }
+
+    private static void OneOf(Action<IServiceCollection>? configure, AppVariant? variant)
+    {
+        if (configure is not null && variant is not null)
+        {
+            throw new ArgumentException("Give configure (an app of the test's own) or variant (a kept app), not both.");
+        }
+    }
 
     private IAccreditationApplicationPersistence Applications =>
         _factory.Services.GetRequiredService<IAccreditationApplicationPersistence>();
@@ -335,7 +517,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         Assert.Single((await LegacyAsync(application))!.OverseasSites!.Sites);
         Assert.Null((await LegacyAsync(application))!.RegistrationEntityId);
         Assert.Empty(await CurrentSitesAsync());
-        await NotifySiteAdded(_caseWorking.DidNotReceive());
+        await NotifySiteAdded(CaseWorking.DidNotReceive());
     }
 
     [Fact]
@@ -346,7 +528,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         var response = await _client.PostAsJsonAsync(Url(application), AddRequest(), Ct);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        await NotifySiteAdded(_caseWorking.Received(1));
+        await NotifySiteAdded(CaseWorking.Received(1));
     }
 
     private static Task NotifySiteAdded(ICaseWorkingApiAdapter adapter) =>
@@ -501,7 +683,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Empty((await LegacyAsync(application))!.OverseasSites!.Sites[0].InterimSites);
-        await NotifySiteAdded(_caseWorking.DidNotReceive());
+        await NotifySiteAdded(CaseWorking.DidNotReceive());
     }
 
     [Fact]
@@ -511,7 +693,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
 
         await AddInterimSiteAsync(application);
 
-        await NotifySiteAdded(_caseWorking.Received(1));
+        await NotifySiteAdded(CaseWorking.Received(1));
     }
 
     // --- B8e: registration and accreditation numbers --------------------------------------------------------------
@@ -720,18 +902,9 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
     private async Task<OverseasSiteEntity> CurrentSiteAsync(string orsId) =>
         Assert.Single(await CurrentSitesAsync(), s => s.OrsId == orsId);
 
-    private void FailModelWrites(Action<IServiceCollection>? configure = null)
-    {
-        IApplicationModelSync sync = new FailingModelSync();
-        Restart(
-            s_dualWriteOn,
-            services =>
-            {
-                services.Replace(ServiceDescriptor.Singleton(sync));
-                configure?.Invoke(services);
-            }
-        );
-    }
+    // Switches to the class's app whose model writes fail, with with's services too, if given.
+    private void FailModelWrites(AppVariant? with = null) =>
+        Restart(s_dualWriteOn, variant: AppVariant.ModelWritesFail(with));
 
     [Fact]
     public async Task StatusPush_Rejected_DiscardsTheApplicationsProposedSite()
@@ -857,7 +1030,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
             (await LegacyAsync(application))!.ApplicationStatus
         );
         Assert.Equal(OverseasSiteStatus.Discarded, (await CurrentSiteAsync(orsId)).Status);
-        await _caseWorking
+        await CaseWorking
             .Received(2)
             .WithdrawApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
@@ -982,11 +1155,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
 
     // Restarts with one validated upload, "upload-1", ready to attach.
     private void UseScannedUpload(string fileId, string filename) =>
-        Restart(
-            s_dualWriteOn,
-            services =>
-                services.Replace(ServiceDescriptor.Singleton(ScannedUpload(fileId, filename)))
-        );
+        Restart(s_dualWriteOn, variant: AppVariant.UploadReady(fileId, filename));
 
     private static IPendingUploadService ScannedUpload(string fileId, string filename)
     {
@@ -1256,9 +1425,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
     [InlineData("accreditation-number")]
     public async Task WriteRoute_ModelWriteFails_RollsBackTheLegacyWrite(string route)
     {
-        FailModelWrites(services =>
-            services.Replace(ServiceDescriptor.Singleton(ScannedUpload("file-2", "extra.pdf")))
-        );
+        FailModelWrites(AppVariant.UploadReady("file-2", "extra.pdf"));
         var application = await EveryRouteWritableAsync();
 
         var response = await WriteAsync(application, route);
@@ -1406,7 +1573,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         );
 
     private void CaseManagementAcceptsSubmissions(Guid workItemId) =>
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()
@@ -1557,7 +1724,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         if (!dualWrite)
             Restart(new() { ["DomainModel:ExpandEnabled"] = "true" });
         var application = await ReadyToSubmitAsync();
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()
@@ -1597,7 +1764,7 @@ public sealed partial class DualWriteEndpointTests : IAsyncDisposable
         HttpClient? through = null
     )
     {
-        _caseWorking
+        CaseWorking
             .ResumeFromQueryAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<QuerySubmitterContactDetails>(),
