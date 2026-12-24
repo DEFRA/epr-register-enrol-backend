@@ -22,7 +22,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
       - name: Build and Publish
-        uses: DEFRA/cdp-build-action/build@f95d7ca6ee42255191e17bbf5dd8e08810a189a3 # main
+        uses: DEFRA/cdp-build-action/build@e83560012e928c0161318ab9f7aeaebd9f0d77d1 # main
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # false: pushing the build stages rebuilt the build stage uncached,
