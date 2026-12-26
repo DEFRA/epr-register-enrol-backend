@@ -20,6 +20,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using NSubstitute;
+using NSubstitute.ClearExtensions;
 using NSubstitute.ExceptionExtensions;
 
 namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
@@ -30,7 +31,11 @@ namespace EprRegisterEnrolBackend.Test.AccreditationChanges;
 // outside Development; the Expand-off runs use Development, because elsewhere the in-year changes flag needs
 // DomainModel:DualWrite, which needs Expand.
 // The stub ReEx registry's org 50003 (Delta Green) holds registration Reg50003.
-public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegrationFixture fixture)
+// A host per test starts the app's startup work against the shared mongod over and over, so the class keeps one app
+// per setting (see Fixture), all over one database, and every test starts from that database as startup left it.
+public sealed partial class RegistrationChangeRequestsEndpointTests(
+    RegistrationChangeRequestsEndpointTests.Fixture fixture
+) : IClassFixture<RegistrationChangeRequestsEndpointTests.Fixture>, IAsyncLifetime
 {
     private const string FrontendSecret = "integration-frontend-secret";
     private const string Org = "50003";
@@ -43,36 +48,112 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
 
     private static readonly ChangeInfo Imported = new() { Reason = ChangeReason.ReExImport };
 
+    public async ValueTask InitializeAsync()
+    {
+        CaseWorking.ClearSubstitute(ClearOptions.All);
+        await fixture.Snapshot.RestoreAsync();
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    // The case-working adapter of the apps from Factory(caseWorkingSubstitute: true), reset before every test.
+    private ICaseWorkingApiAdapter CaseWorking => fixture.CaseWorking;
+
+    // The class's app for these settings. The apps are kept for the class, so a test never disposes one.
+    // caseWorkingSubstitute: Case Management is the CaseWorking substitute rather than the stub.
     private WebApplicationFactory<Program> Factory(
         bool expandEnabled = true,
         bool inYearChangesEnabled = true,
         string currentYearOverride = "0",
-        Action<IServiceCollection>? configureServices = null
-    ) =>
-        new EphemeralMongoTestFactory(
-            fixture,
-            "registration_change_requests",
-            expandEnabled ? Environments.Production : Environments.Development,
-            new Dictionary<string, string?>
+        bool caseWorkingSubstitute = false
+    ) => fixture.App(new AppSettings(expandEnabled, inYearChangesEnabled, currentYearOverride, caseWorkingSubstitute));
+
+    public readonly record struct AppSettings(
+        bool ExpandEnabled,
+        bool InYearChangesEnabled,
+        string CurrentYearOverride,
+        bool CaseWorkingSubstitute
+    );
+
+    /// <summary>
+    /// The class's apps, one per <see cref="AppSettings"/>, each started on first use and kept until the class ends, all
+    /// over the one database the first app created.
+    /// </summary>
+    public sealed class Fixture : IAsyncLifetime
+    {
+        private readonly MongoIntegrationFixture _mongo;
+        private readonly Dictionary<AppSettings, EphemeralMongoTestFactory> _apps = [];
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        public ICaseWorkingApiAdapter CaseWorking { get; } = Substitute.For<ICaseWorkingApiAdapter>();
+
+        public DatabaseSnapshot Snapshot { get; private set; } = null!;
+
+        private string? _databaseName;
+
+        public async ValueTask InitializeAsync()
+        {
+            var app = App(new AppSettings(true, true, "0", false));
+            Snapshot = await DatabaseSnapshot.CaptureAsync(app, _databaseName!);
+        }
+
+        public WebApplicationFactory<Program> App(AppSettings settings)
+        {
+            if (_apps.TryGetValue(settings, out var app))
             {
-                [FeatureFlags.CurrentYearOverrideKey] = currentYearOverride,
-                ["AUTH_SHARED_SECRET:FRONTEND"] = FrontendSecret,
-                ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
-                ["CaseWorking:UseStub"] = "true",
-                ["ReExApi:UseStub"] = "true",
-                ["DomainModel:ExpandEnabled"] = expandEnabled ? "true" : "false",
-                ["DomainModel:DualWrite"] = expandEnabled ? "true" : "false",
-                [FeatureFlags.InYearChangesEnabledKey] = inYearChangesEnabled ? "true" : "false",
-            },
-            configureWebHost: builder =>
-                builder.ConfigureServices(services =>
+                return app;
+            }
+
+            app = New(settings);
+            _databaseName ??= app.DatabaseName;
+            _apps[settings] = app;
+            return app;
+        }
+
+        // The app with the settings of the given one, but with the CaseWorking substitute as Case Management.
+        public WebApplicationFactory<Program> WithCaseWorkingSubstitute(WebApplicationFactory<Program> app) =>
+            App(_apps.Single(a => a.Value == app).Key with { CaseWorkingSubstitute = true });
+
+        private EphemeralMongoTestFactory New(AppSettings settings) =>
+            new(
+                _mongo,
+                "registration_change_requests",
+                settings.ExpandEnabled ? Environments.Production : Environments.Development,
+                new Dictionary<string, string?>
                 {
-                    services.AddSingleton<TimeProvider>(
-                        new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
-                    );
-                    configureServices?.Invoke(services);
-                })
-        );
+                    [FeatureFlags.CurrentYearOverrideKey] = settings.CurrentYearOverride,
+                    ["AUTH_SHARED_SECRET:FRONTEND"] = FrontendSecret,
+                    ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
+                    ["CaseWorking:UseStub"] = "true",
+                    ["ReExApi:UseStub"] = "true",
+                    ["DomainModel:ExpandEnabled"] = settings.ExpandEnabled ? "true" : "false",
+                    ["DomainModel:DualWrite"] = settings.ExpandEnabled ? "true" : "false",
+                    [FeatureFlags.InYearChangesEnabledKey] = settings.InYearChangesEnabled ? "true" : "false",
+                },
+                _databaseName,
+                builder =>
+                    builder.ConfigureServices(services =>
+                    {
+                        services.AddSingleton<TimeProvider>(
+                            new TestClock(new DateTime(Year, 9, 1, 9, 0, 0, DateTimeKind.Utc))
+                        );
+                        if (settings.CaseWorkingSubstitute)
+                        {
+                            services.AddSingleton(CaseWorking);
+                        }
+                    })
+            );
+
+        // The database is dropped when the last app over it is disposed.
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var app in _apps.Values)
+            {
+                await app.DisposeAsync();
+            }
+        }
+    }
 
     private static HttpClient FrontendClient(WebApplicationFactory<Program> factory)
     {
@@ -208,7 +289,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [InlineData(true)]
     public async Task ForAnExporter_ListsItsActiveOrsRecordsAsRegisteredSitesWithInterimSites(bool expandEnabled)
     {
-        using var factory = Factory(expandEnabled);
+        var factory = Factory(expandEnabled);
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
         await SeedOrs(
@@ -271,7 +352,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task ForAReprocessor_HasNoSitesButListsItsRequests()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory, kind: WasteProcessingKind.Reprocessor);
         await SeedOrs(factory, Ors(registration.EntityId, "001", "Not An Exporter's"));
@@ -289,7 +370,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task ListsEveryRequestOfThatRegistrationAndMaterial_NewestFirst()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var older = Request(1, ("001", ChangeItemStatus.Approved));
@@ -316,7 +397,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task PendingStatusesFollowTheActiveItemRule()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         var registration = await SeedRegistration(factory);
         await SeedOrs(
@@ -396,7 +477,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task GetDraft_ReturnsTheRegistrationsDraft()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         var draft = NewOrsDraft();
@@ -413,7 +494,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task GetDraft_NoDraft_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedRequests(factory, Request(1, ("001", ChangeItemStatus.Submitted)));
@@ -425,7 +506,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task GetDraft_ForAnotherMaterial_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedRequests(factory, NewOrsDraft());
@@ -440,7 +521,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_RegistrationOnlyDraft_SendsTheRegistrationAsTheApplicantWithNoPaymentReference()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
         ChangeRequestApplicant? sentApplicant = null;
         caseWorking
@@ -477,7 +558,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_CaseManagementFails_Returns503AndReopensTheDraft()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         var caseWorking = Substitute.For<ICaseWorkingApiAdapter>();
         caseWorking
             .SubmitChangeRequestAsync(
@@ -505,7 +586,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_NoDraft_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -515,7 +596,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_MissingDeclaration_Returns400AndStaysInProgress()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
         await SeedRequests(factory, NewOrsDraft());
@@ -532,7 +613,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task Submit_RegistrationNotApproved_Returns409()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExRegistrationStatus("cancelled");
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -544,7 +625,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task UnknownRegistration_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
 
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -557,7 +638,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [InlineData("cancelled")]
     public async Task RegistrationNotApprovedInReEx_Returns409(string reExStatus)
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -569,7 +650,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task RegistrationApprovedInReEx_StoredAsCreated_ReturnsTheView()
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExRegistrationStatus("approved");
         using var client = FrontendClient(factory);
         await SeedRegistration(factory, RegistrationStatus.Created);
@@ -585,7 +666,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [InlineData(null, RegistrationStatus.Approved)]
     public async Task ReExStatusMissingOrUnrecognised_Returns500(string? reExStatus, RegistrationStatus stored)
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExRegistrationStatus(reExStatus);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory, stored);
@@ -602,7 +683,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [InlineData(ReExErrorKind.ClientError, HttpStatusCode.ServiceUnavailable)]
     public async Task ReExFailing_FailsTheView(ReExErrorKind kind, HttpStatusCode expected)
     {
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithReExFailing(kind);
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
@@ -616,7 +697,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     public async Task AnOrsWithoutANumericOrsId_IsLeftOutWithAWarning()
     {
         var logs = new CapturingLoggerFactory();
-        using var baseFactory = Factory();
+        var baseFactory = Factory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
@@ -643,7 +724,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task ForAnOrganisationThatDoesNotHoldTheRegistration_Returns404()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -657,7 +738,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [InlineData("not-a-material")]
     public async Task ForAnotherMaterial_Returns404(string material)
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -669,7 +750,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task MaterialIsCaseInsensitive()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = FrontendClient(factory);
         await SeedRegistration(factory);
 
@@ -679,7 +760,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task InYearChangesFlagOff_Returns404()
     {
-        using var factory = Factory(inYearChangesEnabled: false);
+        var factory = Factory(inYearChangesEnabled: false);
         using var client = FrontendClient(factory);
 
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -688,7 +769,7 @@ public sealed partial class RegistrationChangeRequestsEndpointTests(MongoIntegra
     [Fact]
     public async Task WithoutTheFrontendSecret_IsRejected()
     {
-        using var factory = Factory();
+        var factory = Factory();
         using var client = factory.CreateClient();
 
         (await client.GetAsync(Path, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);

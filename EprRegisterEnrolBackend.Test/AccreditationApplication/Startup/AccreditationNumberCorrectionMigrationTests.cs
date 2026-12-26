@@ -429,7 +429,8 @@ public sealed class AccreditationNumberCorrectionMigrationTests : IDisposable
             new OverseasSitePersistence(_factory, logs, clock),
             new ApplicationVersionPersistence(_factory, logs, clock),
             new AccreditationPersistence(_factory, logs, clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         var meters = new ServiceCollection()
             .AddMetrics()

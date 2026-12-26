@@ -89,7 +89,8 @@ public sealed partial class SeedDualWriterTests : IDisposable
                 new OverseasSitePersistence(factory, NullLoggerFactory.Instance, _clock),
                 new ApplicationVersionPersistence(factory, NullLoggerFactory.Instance, _clock),
                 new AccreditationPersistence(factory, NullLoggerFactory.Instance, _clock),
-                new MigrationConflictPersistence(factory, NullLoggerFactory.Instance)
+                new MigrationConflictPersistence(factory, NullLoggerFactory.Instance),
+                new InterimSiteRenumberingPersistence(factory, NullLoggerFactory.Instance)
             ),
             _clock
         );

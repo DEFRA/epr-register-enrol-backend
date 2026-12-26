@@ -51,7 +51,8 @@ public sealed class ApplicationReconcilerTests : IDisposable
             new OverseasSitePersistence(_factory, logs, clock),
             new ApplicationVersionPersistence(_factory, logs, clock),
             new AccreditationPersistence(_factory, logs, clock),
-            new MigrationConflictPersistence(_factory, logs)
+            new MigrationConflictPersistence(_factory, logs),
+            new InterimSiteRenumberingPersistence(_factory, logs)
         );
         _migrator = new ApplicationGroupMigrator(_applications, stores, clock);
         _stores = stores;
@@ -346,7 +347,8 @@ public sealed class ApplicationReconcilerTests : IDisposable
             new OverseasSitePersistence(secondaries, logs, clock),
             new ApplicationVersionPersistence(secondaries, logs, clock),
             new AccreditationPersistence(secondaries, logs, clock),
-            new MigrationConflictPersistence(secondaries, logs)
+            new MigrationConflictPersistence(secondaries, logs),
+            new InterimSiteRenumberingPersistence(secondaries, logs)
         );
         var reconciler = new ApplicationReconciler(
             secondaries,

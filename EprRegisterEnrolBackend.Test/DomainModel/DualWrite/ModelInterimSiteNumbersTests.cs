@@ -36,7 +36,8 @@ public sealed class ModelInterimSiteNumbersTests : IDisposable
                 _sites,
                 new ApplicationVersionPersistence(_factory, logs, clock),
                 new AccreditationPersistence(_factory, logs, clock),
-                new MigrationConflictPersistence(_factory, logs)
+                new MigrationConflictPersistence(_factory, logs),
+                new InterimSiteRenumberingPersistence(_factory, logs)
             )
         );
     }

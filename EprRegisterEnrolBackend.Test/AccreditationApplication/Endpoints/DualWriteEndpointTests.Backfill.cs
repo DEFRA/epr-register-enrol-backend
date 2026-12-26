@@ -28,10 +28,10 @@ public sealed partial class DualWriteEndpointTests
     // ReEx knows nothing, so GetById's backfills leave the application as it is. A test stubs the one call it needs after.
     private void ReExKnowsNothing()
     {
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Fail(new ReExError(ReExErrorKind.ServerError, "down"), 500));
-        _reEx
+        ReEx
             .GetNationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(
                 ReExResult<Nation>.Fail(new ReExError(ReExErrorKind.ServerError, "down"), 500)
@@ -75,7 +75,7 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
 
@@ -108,7 +108,7 @@ public sealed partial class DualWriteEndpointTests
         );
         var held = await RegistrationOfAsync(application);
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
 
@@ -127,23 +127,23 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(OrganisationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Success(500123, 200));
         Assert.Equal(HttpStatusCode.OK, (await GetByIdAsync(application)).StatusCode);
         var legacy = (await LegacyAsync(application))!;
         var registration = await RegistrationOfAsync(application);
         var entity = (await CurrentApplicationAsync(application))!;
-        _reEx.ClearReceivedCalls();
+        ReEx.ClearReceivedCalls();
 
         var response = await GetByIdAsync(application);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await _reEx.DidNotReceiveWithAnyArgs().GetNationAsync(default!, default!, Ct);
-        await _reEx.DidNotReceiveWithAnyArgs().GetOrganisationNumberAsync(default!, Ct);
+        await ReEx.DidNotReceiveWithAnyArgs().GetNationAsync(default!, default!, Ct);
+        await ReEx.DidNotReceiveWithAnyArgs().GetOrganisationNumberAsync(default!, Ct);
         Assert.Equal(legacy.Version, (await LegacyAsync(application))!.Version);
         Assert.Equal(registration.Version, (await RegistrationOfAsync(application)).Version);
         Assert.Equal(entity.Version, (await CurrentApplicationAsync(application))!.Version);
@@ -157,10 +157,10 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(OrganisationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Success(500123, 200));
         IApplicationModelSync failing = new FailingModelSync();
@@ -196,10 +196,10 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<Nation>.Success(Nation.Wales, 200));
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(OrganisationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Success(500123, 200));
         IApplicationModelSync failing = new FailingModelSync();
@@ -226,7 +226,7 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetOrganisationNumberAsync(OrganisationId, Arg.Any<CancellationToken>())
             .Returns(ReExResult<int?>.Success(500123, 200));
 
@@ -252,7 +252,7 @@ public sealed partial class DualWriteEndpointTests
     {
         var application = await MigratedWithoutNationOrOrgIdAsync();
         ReExKnowsNothing();
-        _reEx
+        ReEx
             .GetNationAsync(OrganisationId, ReExRegistrationId, Arg.Any<CancellationToken>())
             .Returns(
                 ReExResult<Nation>.Fail(new ReExError(ReExErrorKind.ServerError, "down"), 500)

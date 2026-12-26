@@ -89,8 +89,8 @@ public sealed partial class DualWriteEndpointTests
     public async Task Parity_GetById_SameJsonFromBothSources()
     {
         var application = await MigratedEveryRouteWritableAsync();
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var fromLegacy = await NodeAsync(await GetAsync(_client, ByIdPath(application)));
         var fromModel = await NodeAsync(await GetAsync(on, ByIdPath(application)));
@@ -105,8 +105,8 @@ public sealed partial class DualWriteEndpointTests
     public async Task Parity_GetList_SameJsonFromBothSources()
     {
         await MigratedEveryRouteWritableAsync();
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var fromLegacy = await NodeAsync(await GetAsync(_client, ListPath));
         var fromModel = await NodeAsync(await GetAsync(on, ListPath));
@@ -144,8 +144,8 @@ public sealed partial class DualWriteEndpointTests
         var missing = await ApplicationAsync();
         missing.RegistrationId = "reex-registration-never-written";
         missing = (await Applications.UpdateAsync(missing))!;
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var fromLegacy = await NodeAsync(await GetAsync(_client, ListPath));
         var fromModel = await NodeAsync(await GetAsync(on, ListPath));
@@ -199,8 +199,8 @@ public sealed partial class DualWriteEndpointTests
     )
     {
         var application = await MigratedEveryRouteWritableAsync();
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var written = await WriteAsync(application, route, on);
         Assert.True(written.IsSuccessStatusCode, $"{route}: {(int)written.StatusCode}");
@@ -301,8 +301,8 @@ public sealed partial class DualWriteEndpointTests
     {
         ReExKnowsNothing();
         var application = await WithWasteProcessingTypeAsync(route);
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var written = await StatusNumberOrAddWriteAsync(route, application, on);
 
@@ -318,7 +318,7 @@ public sealed partial class DualWriteEndpointTests
 
         var flagOn = await ReceiptWithoutItsReferenceAsync(written, application);
         var other = await WithWasteProcessingTypeAsync(route);
-        _caseWorking
+        CaseWorking
             .SubmitApplicationAsync(
                 Arg.Any<AccreditationApplicationModel>(),
                 Arg.Any<CancellationToken>()
@@ -407,8 +407,8 @@ public sealed partial class DualWriteEndpointTests
     public async Task Parity_PrnsResponse_SameJsonAsLegacyAfterTheWrite()
     {
         var application = await MigratedEveryRouteWritableAsync();
-        var (onFactory, on) = Alongside(s_readFromModelOn);
-        using var _ = onFactory;
+        var (_, on) = Alongside(s_readFromModelOn);
+        using var __ = on;
 
         var response = ToMilliseconds(await NodeAsync(await PatchPrnsAsync(application, on)));
         var legacy = ToMilliseconds(

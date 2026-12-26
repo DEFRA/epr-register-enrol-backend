@@ -32,14 +32,17 @@ A more extensive setup is available in [github.com/DEFRA/cdp-local-environment](
 ### Docker image without the unit tests
 
 The [Dockerfile](Dockerfile)'s build stage runs the whole unit test suite, which takes over 15 minutes. To build an
-image for a local fe-tests sandbox run only, from code whose tests you have already run, pass the opt-in
+image for an e2e or local fe-tests sandbox run, from code whose tests you have already run, pass the opt-in
 `SKIP_TESTS` build arg:
 
 ```bash
 docker build --build-arg SKIP_TESTS=true -t defradigital/epr-register-enrol-backend:local .
 ```
 
-It defaults to `false`. Never pass it in CI or a PR check: the default build, and so every pipeline, runs the tests.
+It defaults to `false`. CI passes `SKIP_TESTS=true` only for e2e image builds, because the backend commit they build
+is tested elsewhere: for this repo's own e2e jobs, by the PR's unit test job (`Run Pull Request Checks`) on the same
+commit; for other repos' e2e jobs, which build a sibling backend branch or `main`, by that branch's own PR or by
+`main`'s checks. The default build, and so publish, still runs the tests.
 
 ### MongoDB
 
@@ -102,11 +105,21 @@ alone in a rollback. See §6 of the design doc for the release plan.
   every legacy application not yet in the domain model, one organisation and registration group per transaction, in
   the background at each startup. It skips what dual-write has already migrated and picks up where it stopped. A group
   it can't migrate shows as Degraded on `/health/ready` and is tried again at the next startup.
-  The same flag runs three backfills at startup for applications migrated before the model held a field: `createdAt`,
-  interim sites' status history (`InterimSiteStatusHistoryBackfill` in the logs), and organisation numbers
-  (`OrganisationNumberBackfill`: it fills an Organisation's missing number from its legacy applications' `orgId`, and
-  logs a conflict for one whose applications disagree or whose number another organisation holds). Where the flag is
-  off, check with check C in `tools/domain-model/read-switch-readiness-checks.js` before phase 6.
+  The same flag runs five backfills at startup for applications migrated before the model held a field: `createdAt`,
+  interim sites' status history (`InterimSiteStatusHistoryBackfill` in the logs), the interim site withdrawal cause
+  (`WithdrawalCauseBackfill`, RA-869), organisation numbers (`OrganisationNumberBackfill`: it fills an Organisation's
+  missing number from its legacy applications' `orgId`, and logs a conflict for one whose applications disagree or
+  whose number another organisation holds), and the interim site renumberings Case Management has to be told about
+  (`InterimSiteRenumberingBackfill`, RA-872: one per `InterimSiteRenumbered` conflict recorded before the migration
+  recorded them). Where the flag is off, check with check C in `tools/domain-model/read-switch-readiness-checks.js`
+  before phase 6.
+- `DomainModel__InterimSiteRenumbering__SendEnabled=true` (RA-872, off by default; needs `DualWrite`, and refuses to
+  start after the cut) sends the interim site renumberings the migration records to Case Management every minute
+  (`PUT /work-items/interim-site-numbers`), and adds the `interim-site-renumbering` readiness check (Degraded while any
+  is pending or needs attention). Deploy a management-be with that endpoint first. Off, the renumberings are still
+  recorded, and turning it on sends them all. `DomainModel__InterimSiteRenumbering__ResendDoneBefore=<UTC time>` sends
+  every renumbering done before that time once more, the last step before phase 5: see
+  `tools/domain-model/read-switch-readiness.md`.
 - `DomainModel__ReconcileEnabled=true` (phase 4, test environments only, needs `DualWrite`, and `MigrateEnabled` to have
   anything to report) compares every migrated
   application with its legacy document through the read model, at startup and every 6 hours, and logs lines starting
@@ -178,7 +191,7 @@ What to do about a result (a draft, to be confirmed with the team). A check with
 | J | A value that differs, or is partly blank, between the applications of one organisation or registration | The model stores it once, so it serves a value an application did not have (RA-905) | Nothing blocks the migration. Expect the RA-905 differences, and decide before phase 5 whether serving the shared value is acceptable |
 | K | A site with no ORS ID (null or empty) | A null ORS ID is recorded as a conflict; the migrator groups every site with an empty one in a registration as a single ORS | Nothing before migrating: the migration records a conflict to review afterwards |
 | L | An Approved application with no accreditation reference | Recorded as a conflict | Nothing before migrating: the migration records a conflict to review afterwards |
-| M1, M2 | An interim site number that is not three digits, or one number on two ORSs of a registration | The migration renumbers it (RA-872) | Nothing blocks the migration, which renumbers it. Case Management work items keep the old number until RA-872 is done: count them and plan for it |
+| M1, M2 | An interim site number that is not three digits, or one number on two ORSs of a registration | The migration renumbers it (RA-872) | Nothing blocks the migration, which renumbers it and records the renumbering. With `DomainModel__InterimSiteRenumbering__SendEnabled` on, the backend sends it to Case Management (RA-872); check with `tools/domain-model/interim-site-renumbering-check.js` |
 | N | An ORS with a withdrawn interim site list | Needs the withdrawal cause backfill (RA-869) | Nothing before migrating if the build includes the RA-869 fix; otherwise release it first |
 
 ### Inspect MongoDB
@@ -576,6 +589,10 @@ Error.
 ### Testing
 
 Tests run a full `WebApplication` backed by [Ephemeral MongoDB](https://github.com/asimmon/ephemeral-mongo). Endpoint tests use no mocks — they read and write an in-memory database. The one accepted exception is a query timeout, which Ephemeral MongoDB can't produce on demand: the `503 query_timeout` tests fake it by throwing `MongoExecutionTimeoutException`. The Operator journey search tests use an NSubstitute `IMongoDbClientFactory`/`IMongoCollection`; the Legacy admin tests (`AdminApiEndpointTests`) use a hand-written `ILegacyApplicationSearch`.
+
+Rather than a host per test, a slow endpoint test class can share one app per class (an `IClassFixture`) and put
+the database back to what startup left before each test with `TestSupport/DatabaseSnapshot`; tests that drive the
+persistence classes straight against Mongo can share one database per class with `TestSupport/SharedTestDatabase`.
 
 ```bash
 dotnet test

@@ -150,6 +150,9 @@ public sealed class ApplicationGroupMigrator(
 
         public List<InterimSiteEntry> NewInterimSites { get; } = [];
         public bool Renumbered { get; set; }
+
+        /// <summary>RA-872: the interim sites this run renumbered, for Case Management to be told about.</summary>
+        public List<(string Legacy, string Number, List<ObjectId> Holders)> RenumberedInterims { get; } = [];
     }
 
     /// <summary>The state of one migration of one group. Never shared between calls.</summary>
@@ -173,6 +176,8 @@ public sealed class ApplicationGroupMigrator(
         private RegistrationEntity? _registration;
 
         public List<MigrationConflict> Conflicts { get; } = [];
+
+        private readonly List<InterimSiteRenumbering> _renumberings = [];
 
         private AccreditationApplicationModel Newest => ranked[0];
 
@@ -223,6 +228,8 @@ public sealed class ApplicationGroupMigrator(
             }
 
             await SaveConflictsAsync();
+            // RA-872: in the same transaction, so a renumbering is never committed without Case Management's record.
+            await stores.Renumberings.InsertManyAsync(_renumberings, session, cancellationToken);
         }
 
         // --- step 1: Organisation and Registration -------------------------------------------------------------------
@@ -552,6 +559,30 @@ public sealed class ApplicationGroupMigrator(
                 await SaveSiteAsync(registrationId, plan);
                 RecordSiteDifferences(plan);
                 RecordApprovalDateDifferences(plan);
+                RecordRenumberingsForCaseManagement(registrationId, plan);
+            }
+        }
+
+        // RA-872: Case Management holds the legacy numbers, so each interim site renumbered here is queued for it.
+        // After the save, because a new ORS has no entityId before it.
+        private void RecordRenumberingsForCaseManagement(ObjectId registrationId, SitePlan plan)
+        {
+            foreach (var (legacy, number, holders) in plan.RenumberedInterims)
+            {
+                _renumberings.Add(
+                    new InterimSiteRenumbering
+                    {
+                        Id = ObjectId.GenerateNewId(),
+                        ReExRegistrationId = Newest.RegistrationId ?? "",
+                        RegistrationId = registrationId,
+                        OverseasSiteId = plan.EntityId,
+                        OrsId = plan.OrsId,
+                        OldSiteNumber = legacy,
+                        NewSiteNumber = number,
+                        ApplicationIds = holders,
+                        RecordedAt = now,
+                    }
+                );
             }
         }
 
@@ -602,6 +633,7 @@ public sealed class ApplicationGroupMigrator(
                     .Select(h => h.Holding.ApplicationId)
                     .Distinct()
                     .ToList();
+                plan.RenumberedInterims.Add((legacy, next, holders));
                 Conflicts.Add(
                     Conflict(
                         MigrationConflictKind.InterimSiteRenumbered,

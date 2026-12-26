@@ -26,8 +26,12 @@ namespace EprRegisterEnrolBackend.Test.AdminApi;
 // RA-753: the Operator journey search, driven the way the admin service calls it (signed, through the
 // real host outside Development) over a real ephemeral Mongo seeded with a small domain model: two
 // organisations with a registration each, one with none, and an older version of several records that
-// must never show.
-public class OperatorJourneySearchEndpointTests : IDisposable
+// must never show. The class shares one host and one seeded database (a host per test starts the app's
+// startup work against the shared mongod over and over); every test starts from the seeded database, so
+// what one test adds is gone before the next.
+public class OperatorJourneySearchEndpointTests
+    : IClassFixture<OperatorJourneySearchEndpointTests.Fixture>,
+        IAsyncLifetime
 {
     private const string AdminClientId = "epr-register-enrol-admin";
     private const string AdminSecret = "admin-integration-secret";
@@ -42,49 +46,70 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     private static readonly DateTime BandUpgradedOn = new(2027, 6, 10, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime AccreditationBApprovedAt = new(2026, 3, 2, 14, 30, 0, DateTimeKind.Utc);
 
-    private readonly EphemeralMongoTestFactory _factory;
-    private readonly HttpClient _client;
-    private readonly World _world;
+    private readonly Fixture _fixture;
 
-    public OperatorJourneySearchEndpointTests(MongoIntegrationFixture fixture)
-    {
-        _factory = new EphemeralMongoTestFactory(
-            fixture,
-            "admin_oj_search",
-            Environments.Production,
-            new Dictionary<string, string?>
-            {
-                ["ServiceClients:Clients:0:Name"] = "reex",
-                ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
-                ["ServiceClients:Clients:1:Name"] = "admin",
-                ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
-                ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
-                ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
-                ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
-                ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
-                ["CaseWorking:UseStub"] = "true",
-            }
-        );
-        _client = _factory.CreateClient();
-        _world = new World();
-        _world.SeedAsync(Mongo).GetAwaiter().GetResult();
-    }
+    public OperatorJourneySearchEndpointTests(Fixture fixture) => _fixture = fixture;
 
-    // Each test seeds a database of its own on the shared mongod; drop it so they don't pile up there.
-    public void Dispose()
+    private EphemeralMongoTestFactory Factory => _fixture.Factory;
+
+    private HttpClient Client => _fixture.Client;
+
+    public ValueTask InitializeAsync() => new(_fixture.Snapshot.RestoreAsync());
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    public sealed class Fixture : IAsyncLifetime
     {
-        Mongo.GetClient().DropDatabase(_factory.DatabaseName);
-        _client.Dispose();
-        _factory.Dispose();
-        GC.SuppressFinalize(this);
+        private readonly MongoIntegrationFixture _mongo;
+
+        public Fixture(MongoIntegrationFixture mongo) => _mongo = mongo;
+
+        public EphemeralMongoTestFactory Factory { get; private set; } = null!;
+
+        public HttpClient Client { get; private set; } = null!;
+
+        internal World World { get; } = new();
+
+        public DatabaseSnapshot Snapshot { get; private set; } = null!;
+
+        public async ValueTask InitializeAsync()
+        {
+            Factory = new EphemeralMongoTestFactory(
+                _mongo,
+                "admin_oj_search",
+                Environments.Production,
+                new Dictionary<string, string?>
+                {
+                    ["ServiceClients:Clients:0:Name"] = "reex",
+                    ["ServiceClients:Clients:0:ClientId"] = ReExClientId,
+                    ["ServiceClients:Clients:1:Name"] = "admin",
+                    ["ServiceClients:Clients:1:ClientId"] = AdminClientId,
+                    ["AUTH_SHARED_SECRET:REEX"] = ReExSecret,
+                    ["AUTH_SHARED_SECRET:ADMIN"] = AdminSecret,
+                    ["AUTH_SHARED_SECRET:MANAGEMENT_BE"] = "integration-management-be-secret",
+                    ["AUTH_SHARED_SECRET:FRONTEND"] = "integration-frontend-secret",
+                    ["CaseWorking:UseStub"] = "true",
+                }
+            );
+            Client = Factory.CreateClient();
+            await World.SeedAsync(Factory.Services.GetRequiredService<IMongoDbClientFactory>());
+            Snapshot = await DatabaseSnapshot.CaptureAsync(Factory, Factory.DatabaseName);
+        }
+
+        // Disposing the factory drops the seeded database, so it doesn't pile up on the shared mongod.
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await Factory.DisposeAsync();
+        }
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IMongoDbClientFactory Mongo => _factory.Services.GetRequiredService<IMongoDbClientFactory>();
+    private IMongoDbClientFactory Mongo => Factory.Services.GetRequiredService<IMongoDbClientFactory>();
 
     private Task<HttpResponseMessage> Get(string path, string clientId = AdminClientId, string secret = AdminSecret) =>
-        _client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
+        Client.SendAsync(ServiceClientSigner.Request(HttpMethod.Get, path, clientId, secret), Ct);
 
     private async Task<JsonElement> Page(string path)
     {
@@ -153,25 +178,25 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     )]
     public async Task ApplicationTypes_ListTheApplicationsOfAnyOfThoseTypes_NewestFirst(string query, string expected)
     {
-        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_fixture.World.IdsOf(expected));
     }
 
     // RA-755's exact links back match an application of any type.
     [Fact]
     public async Task TheLinkFilters_MatchApplicationsOfEveryType()
     {
-        (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}"))
-            .Should().Equal(_world.IdsOf("AnnualChargeApplication,OrsChangeApplication,ApplicationA"));
-        (await Ids($"{Base}/applications?registrationId={_world.RegistrationB}"))
-            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
+        (await Ids($"{Base}/applications?registrationId={_fixture.World.RegistrationA}"))
+            .Should().Equal(_fixture.World.IdsOf("AnnualChargeApplication,OrsChangeApplication,ApplicationA"));
+        (await Ids($"{Base}/applications?registrationId={_fixture.World.RegistrationB}"))
+            .Should().Equal(_fixture.World.IdsOf("TonnageChangeApplication"));
         (await Ids($"{Base}/applications?reExOrganisationId=reex-org-b"))
-            .Should().Equal(_world.IdsOf("TonnageChangeApplication,DraftApplicationB"));
+            .Should().Equal(_fixture.World.IdsOf("TonnageChangeApplication,DraftApplicationB"));
         (await Ids($"{Base}/applications?reExOrganisationId=reex-org-d"))
-            .Should().Equal(_world.IdsOf("NewRegistrationApplication"));
+            .Should().Equal(_fixture.World.IdsOf("NewRegistrationApplication"));
         (await Ids($"{Base}/applications?caseManagementWorkItemId={World.TonnageChangeWorkItem}"))
-            .Should().Equal(_world.IdsOf("TonnageChangeApplication"));
-        (await Ids($"{Base}/applications?registrationId={_world.RegistrationA}&applicationType=OrsChange"))
-            .Should().Equal(_world.IdsOf("OrsChangeApplication"));
+            .Should().Equal(_fixture.World.IdsOf("TonnageChangeApplication"));
+        (await Ids($"{Base}/applications?registrationId={_fixture.World.RegistrationA}&applicationType=OrsChange"))
+            .Should().Equal(_fixture.World.IdsOf("OrsChangeApplication"));
     }
 
     // RA-824 AC03: material and nation are the linked registration's, so
@@ -185,7 +210,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         await Mongo
             .GetCollection<RegistrationEntity>(DomainModelCollections.RegistrationVersions)
             .InsertOneAsync(
-                World.Registration(registration, _world.OrganisationA, "R25ER5001120020PA", RegistrationStatus.Created, MaterialType.Paper, null, T0.AddHours(13), current: true, version: 1),
+                World.Registration(registration, _fixture.World.OrganisationA, "R25ER5001120020PA", RegistrationStatus.Created, MaterialType.Paper, null, T0.AddHours(13), current: true, version: 1),
                 cancellationToken: Ct
             );
         await Mongo
@@ -218,7 +243,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
         var ids = expected
             .Split(',')
-            .Select(name => name == "NoNation" ? noNation : _world.IdsOf(name).Single())
+            .Select(name => name == "NoNation" ? noNation : _fixture.World.IdsOf(name).Single())
             .ToList();
 
         (await Ids($"{Base}/applications?{query}")).Should().Equal(ids);
@@ -231,7 +256,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var noNation = await SeedApplicationWhoseRegistrationHoldsNoNationAsync();
         var everyMaterial = string.Join("&", Enum.GetNames<MaterialType>().Select(m => $"material={m}"));
         var everyNation = string.Join("&", Enum.GetNames<Nation>().Select(n => $"nation={n}"));
-        var unlinked = _world.IdsOf("DraftApplicationB");
+        var unlinked = _fixture.World.IdsOf("DraftApplicationB");
 
         (await Ids($"{Base}/applications?{everyMaterial}")).Should().NotBeEmpty().And.NotContain(unlinked);
         (await Ids($"{Base}/applications?{everyNation}")).Should().NotBeEmpty().And.NotContain(unlinked).And.NotContain(noNation);
@@ -281,7 +306,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("applicationType=Accreditation&applicationType=Accreditation&year=2026", "DraftApplicationB")]
     public async Task Year_FiltersAccreditationApplications_WhenAccreditationIsTheOnlyType(string query, string expected)
     {
-        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_fixture.World.IdsOf(expected));
     }
 
     // RA-824 AC03: the accreditation year is an accreditation application's own. With any other type, or with none
@@ -295,7 +320,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     public async Task Year_WithAnyTypeButAccreditation_OrWithNone_Is400_AndLoggedAtWarning(string query)
     {
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();
@@ -372,19 +397,19 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task AnAccreditationRow_HasItsNumberStatusYearBandRegistrationAndOrganisation()
     {
-        var item = (await Page($"{Base}/accreditations?q={_world.AccreditationA}&searchFields=id"))
+        var item = (await Page($"{Base}/accreditations?q={_fixture.World.AccreditationA}&searchFields=id"))
             .GetProperty("items")[0];
 
-        item.GetProperty("id").GetString().Should().Be(_world.AccreditationA.ToString());
+        item.GetProperty("id").GetString().Should().Be(_fixture.World.AccreditationA.ToString());
         item.GetProperty("accreditationNumber").GetString().Should().Be("A27ER5001120018PL");
         item.GetProperty("status").GetString().Should().Be("Approved");
         item.GetProperty("year").GetInt32().Should().Be(2027);
         item.GetProperty("tonnageBand").GetString().Should().Be("up_to_5000");
         item.GetProperty("tonnageBandUpdatedAt").GetDateTime().Should().Be(BandUpgradedOn);
-        item.GetProperty("registrationId").GetString().Should().Be(_world.RegistrationA.ToString());
+        item.GetProperty("registrationId").GetString().Should().Be(_fixture.World.RegistrationA.ToString());
         item.GetProperty("registrationNumber").GetString().Should().Be("R25ER5001120018PL");
         item.GetProperty("material").GetString().Should().Be("Plastic");
-        AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+        AssertOrganisation(item, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
         item.GetProperty("updatedAt").GetDateTime().Should().Be(T0.AddHours(3));
     }
 
@@ -393,7 +418,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task AnAccreditationRow_WithNoBandUpgrade_HasItsApprovalAsTheBandsLastUpdate()
     {
-        var item = (await Page($"{Base}/accreditations?q={_world.AccreditationB}&searchFields=id"))
+        var item = (await Page($"{Base}/accreditations?q={_fixture.World.AccreditationB}&searchFields=id"))
             .GetProperty("items")[0];
 
         item.GetProperty("tonnageBand").GetString().Should().Be("over_10000");
@@ -404,7 +429,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     public async Task AnApplicationRow_HasItsReferenceStatusYearRegistrationAndOrganisation()
     {
         var items = (await Page($"{Base}/applications")).GetProperty("items");
-        var submitted = items.EnumerateArray().Single(i => i.GetProperty("id").GetString() == _world.ApplicationA.ToString());
+        var submitted = items.EnumerateArray().Single(i => i.GetProperty("id").GetString() == _fixture.World.ApplicationA.ToString());
 
         submitted.GetProperty("applicationType").GetString().Should().Be("Accreditation");
         submitted.GetProperty("applicationReference").GetString().Should().Be("AP27EA500112ABPL");
@@ -414,15 +439,15 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         submitted.GetProperty("registrationNumber").GetString().Should().Be("R25ER5001120018PL");
         submitted.GetProperty("material").GetString().Should().Be("Plastic");
         submitted.GetProperty("nation").GetString().Should().Be("England");
-        AssertOrganisation(submitted, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+        AssertOrganisation(submitted, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
 
         // A draft has no reference and no registration yet: those are null, its organisation still shows.
-        var draft = items.EnumerateArray().Single(i => i.GetProperty("id").GetString() == _world.DraftApplicationB.ToString());
+        var draft = items.EnumerateArray().Single(i => i.GetProperty("id").GetString() == _fixture.World.DraftApplicationB.ToString());
         draft.GetProperty("applicationReference").ValueKind.Should().Be(JsonValueKind.Null);
         draft.GetProperty("registrationId").ValueKind.Should().Be(JsonValueKind.Null);
         draft.GetProperty("material").ValueKind.Should().Be(JsonValueKind.Null);
         draft.GetProperty("nation").ValueKind.Should().Be(JsonValueKind.Null);
-        AssertOrganisation(draft, _world.OrganisationB, "Delta Green Recycling", 500390);
+        AssertOrganisation(draft, _fixture.World.OrganisationB, "Delta Green Recycling", 500390);
     }
 
     // RA-824 AC05: every type's row has its type, reference, status, organisation and last changed date. The reserved
@@ -442,7 +467,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     )
     {
         var item = (await Page($"{Base}/applications")).GetProperty("items").EnumerateArray()
-            .Single(i => i.GetProperty("id").GetString() == _world.IdsOf(application)[0]);
+            .Single(i => i.GetProperty("id").GetString() == _fixture.World.IdsOf(application)[0]);
 
         item.GetProperty("applicationType").GetString().Should().Be(type);
         if (reference is null)
@@ -456,17 +481,17 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         if (registration is null)
             item.GetProperty("registrationId").ValueKind.Should().Be(JsonValueKind.Null);
         else
-            item.GetProperty("registrationId").GetString().Should().Be(_world.IdsOf(registration)[0]);
+            item.GetProperty("registrationId").GetString().Should().Be(_fixture.World.IdsOf(registration)[0]);
         switch (type)
         {
             case "TonnageChange":
-                AssertOrganisation(item, _world.OrganisationB, "Delta Green Recycling", 500390);
+                AssertOrganisation(item, _fixture.World.OrganisationB, "Delta Green Recycling", 500390);
                 break;
             case "NewRegistration":
-                AssertOrganisation(item, _world.OrganisationD, "Northgate Timber Ltd", 500777);
+                AssertOrganisation(item, _fixture.World.OrganisationD, "Northgate Timber Ltd", 500777);
                 break;
             default:
-                AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+                AssertOrganisation(item, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
                 break;
         }
     }
@@ -476,13 +501,13 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         var item = (await Page($"{Base}/registrations?q=R25ER")).GetProperty("items")[0];
 
-        item.GetProperty("id").GetString().Should().Be(_world.RegistrationA.ToString());
+        item.GetProperty("id").GetString().Should().Be(_fixture.World.RegistrationA.ToString());
         item.GetProperty("registrationNumber").GetString().Should().Be("R25ER5001120018PL");
         item.GetProperty("status").GetString().Should().Be("Approved");
         item.GetProperty("material").GetString().Should().Be("Plastic");
         item.GetProperty("nation").GetString().Should().Be("England");
         item.GetProperty("wasteProcessingType").GetString().Should().Be("Reprocessor");
-        AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+        AssertOrganisation(item, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
     }
 
     [Fact]
@@ -490,12 +515,12 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         var items = (await Page($"{Base}/organisations")).GetProperty("items").EnumerateArray().ToList();
 
-        var harbourside = items.Single(i => i.GetProperty("id").GetString() == _world.OrganisationA.ToString());
-        AssertOrganisation(harbourside, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+        var harbourside = items.Single(i => i.GetProperty("id").GetString() == _fixture.World.OrganisationA.ToString());
+        AssertOrganisation(harbourside, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
         harbourside.GetProperty("registrationCount").GetInt32().Should().Be(1);
         harbourside.TryGetProperty("status", out _).Should().BeFalse("an organisation has no status");
 
-        var empty = items.Single(i => i.GetProperty("id").GetString() == _world.OrganisationC.ToString());
+        var empty = items.Single(i => i.GetProperty("id").GetString() == _fixture.World.OrganisationC.ToString());
         empty.GetProperty("organisation").GetProperty("number").ValueKind.Should().Be(JsonValueKind.Null);
         empty.GetProperty("registrationCount").GetInt32().Should().Be(0);
     }
@@ -510,7 +535,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         item.GetProperty("country").GetString().Should().Be("Netherlands");
         item.GetProperty("status").GetString().Should().Be("Active");
         item.GetProperty("registrationNumber").GetString().Should().Be("R25ER5001120018PL");
-        AssertOrganisation(item, _world.OrganisationA, "Harbourside Plastics Ltd", 500112);
+        AssertOrganisation(item, _fixture.World.OrganisationA, "Harbourside Plastics Ltd", 500112);
     }
 
     // AC14: rows hold no contact details, addresses, users or submitter, though the stored records do.
@@ -574,18 +599,18 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [InlineData("q=500112&searchFields=organisationNumber&applicationType=OrsChange", "OrsChangeApplication")]
     public async Task AReferenceOrNumber_FindsTheMatchingApplicationsOfEverySelectedType(string query, string expected)
     {
-        (await Ids($"{Base}/applications?{query}")).Should().Equal(_world.IdsOf(expected));
+        (await Ids($"{Base}/applications?{query}")).Should().Equal(_fixture.World.IdsOf(expected));
     }
 
     [Fact]
     public async Task AKnownId_FindsThatRecord_InAnyCase()
     {
-        (await Ids($"{Base}/accreditations?q={_world.AccreditationA}")).Should().Equal(_world.AccreditationA.ToString());
-        (await Ids($"{Base}/applications?q={_world.ApplicationA.ToString().ToUpperInvariant()}"))
-            .Should().Equal(_world.ApplicationA.ToString());
-        (await Ids($"{Base}/registrations?q={_world.RegistrationB}")).Should().Equal(_world.RegistrationB.ToString());
-        (await Ids($"{Base}/organisations?q={_world.OrganisationC}")).Should().Equal(_world.OrganisationC.ToString());
-        (await Ids($"{Base}/overseas-sites?q={_world.SiteB}")).Should().Equal(_world.SiteB.ToString());
+        (await Ids($"{Base}/accreditations?q={_fixture.World.AccreditationA}")).Should().Equal(_fixture.World.AccreditationA.ToString());
+        (await Ids($"{Base}/applications?q={_fixture.World.ApplicationA.ToString().ToUpperInvariant()}"))
+            .Should().Equal(_fixture.World.ApplicationA.ToString());
+        (await Ids($"{Base}/registrations?q={_fixture.World.RegistrationB}")).Should().Equal(_fixture.World.RegistrationB.ToString());
+        (await Ids($"{Base}/organisations?q={_fixture.World.OrganisationC}")).Should().Equal(_fixture.World.OrganisationC.ToString());
+        (await Ids($"{Base}/overseas-sites?q={_fixture.World.SiteB}")).Should().Equal(_fixture.World.SiteB.ToString());
     }
 
     [Theory]
@@ -623,8 +648,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task UpperOrLowerCase_MakesNoDifferenceToANumberMatch()
     {
-        (await Ids($"{Base}/accreditations?q=a27er")).Should().Equal(_world.AccreditationA.ToString());
-        (await Ids($"{Base}/overseas-sites?q=ors-0002")).Should().Equal(_world.SiteB.ToString());
+        (await Ids($"{Base}/accreditations?q=a27er")).Should().Equal(_fixture.World.AccreditationA.ToString());
+        (await Ids($"{Base}/overseas-sites?q=ors-0002")).Should().Equal(_fixture.World.SiteB.ToString());
     }
 
     [Fact]
@@ -635,8 +660,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         (await Ids($"{Base}/accreditations?q=500112&searchFields=organisationName&searchFields=organisationNumber"))
             .Should().ContainSingle();
         // An id is only matched exactly, and only when id is searched.
-        (await Ids($"{Base}/registrations?q={_world.RegistrationA}&searchFields=registrationNumber")).Should().BeEmpty();
-        (await Ids($"{Base}/registrations?q={_world.RegistrationA.ToString()[..10]}&searchFields=id")).Should().BeEmpty();
+        (await Ids($"{Base}/registrations?q={_fixture.World.RegistrationA}&searchFields=registrationNumber")).Should().BeEmpty();
+        (await Ids($"{Base}/registrations?q={_fixture.World.RegistrationA.ToString()[..10]}&searchFields=id")).Should().BeEmpty();
     }
 
     [Theory]
@@ -656,7 +681,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task ANameHoldingPatternCharacters_IsFoundByThem()
     {
-        (await Ids($"{Base}/organisations?q={Uri.EscapeDataString("(UK) Ltd.")}")).Should().Equal(_world.OrganisationC.ToString());
+        (await Ids($"{Base}/organisations?q={Uri.EscapeDataString("(UK) Ltd.")}")).Should().Equal(_fixture.World.OrganisationC.ToString());
     }
 
     [Theory]
@@ -819,7 +844,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [MemberData(nameof(Paths))]
     public async Task AnUnsignedRequest_Is401(string type)
     {
-        var response = await _client.GetAsync($"{Base}/{type}", Ct);
+        var response = await Client.GetAsync($"{Base}/{type}", Ct);
 
         await AssertProblem(response, HttpStatusCode.Unauthorized, "missing_header");
     }
@@ -831,9 +856,9 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         await Mongo
             .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
-            .DeleteOneAsync(o => o.Id == _world.OrganisationB, Ct);
+            .DeleteOneAsync(o => o.Id == _fixture.World.OrganisationB, Ct);
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();
@@ -847,8 +872,8 @@ public class OperatorJourneySearchEndpointTests : IDisposable
         var error = logs.Entries.Should()
             .ContainSingle(e => e.LogLevel == LogLevel.Error && e.Message.StartsWith("Admin Operator journey search"))
             .Subject;
-        error.Properties["RecordId"].Should().Be(_world.RegistrationB.ToString());
-        error.Properties["LinkedId"].Should().Be(_world.OrganisationB.ToString());
+        error.Properties["RecordId"].Should().Be(_fixture.World.RegistrationB.ToString());
+        error.Properties["LinkedId"].Should().Be(_fixture.World.OrganisationB.ToString());
     }
 
     [Theory]
@@ -858,7 +883,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         await Mongo
             .GetCollection<RegistrationEntity>(DomainModelCollections.RegistrationVersions)
-            .DeleteManyAsync(r => r.EntityId == _world.RegistrationA, Ct);
+            .DeleteManyAsync(r => r.EntityId == _fixture.World.RegistrationA, Ct);
 
         await AssertProblem(await Get($"{Base}/{type}"), HttpStatusCode.InternalServerError, "invalid_stored_record");
     }
@@ -868,7 +893,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     {
         await Mongo
             .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
-            .DeleteOneAsync(o => o.Id == _world.OrganisationB, Ct);
+            .DeleteOneAsync(o => o.Id == _fixture.World.OrganisationB, Ct);
 
         await AssertProblem(
             await Get($"{Base}/applications"),
@@ -883,7 +908,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [MemberData(nameof(Paths))]
     public async Task ASearchTheDatabaseStopped_Is503_AsAProblem(string type)
     {
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services =>
                 services.AddSingleton(sp => new OperatorJourneyStore(
                     TimingOutMongo(),
@@ -961,13 +986,13 @@ public class OperatorJourneySearchEndpointTests : IDisposable
                 refused
                     .Append(new string('b', 100))
                     .Select(country => World.Site(
-                        ObjectId.GenerateNewId(), _world.RegistrationA, "ORS-X", "Site X", country,
+                        ObjectId.GenerateNewId(), _fixture.World.RegistrationA, "ORS-X", "Site X", country,
                         OverseasSiteStatus.Proposed, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true, 1
                     )),
                 cancellationToken: Ct
             );
         var logs = new CapturingLoggerFactory();
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<ILoggerFactory>(logs))
         );
         using var client = factory.CreateClient();
@@ -1010,7 +1035,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     [Fact]
     public async Task OverseasSiteCountries_TheDatabaseStopped_Is503()
     {
-        using var factory = _factory.WithWebHostBuilder(builder =>
+        using var factory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services =>
                 services.AddSingleton(sp => new OperatorJourneyStore(
                     TimingOutMongo(),
@@ -1029,7 +1054,7 @@ public class OperatorJourneySearchEndpointTests : IDisposable
     }
 
     // The seeded domain model. Each record is changed at its own time, so the order is known.
-    private sealed class World
+    internal sealed class World
     {
         public const string ContactName = "Jo Bloggs";
         public const string ContactEmail = "jo.bloggs@example.com";

@@ -57,7 +57,8 @@ public sealed class DomainModelStartupTests(MongoIntegrationFixture fixture)
                 "overseasSiteVersions",
                 "applicationVersions",
                 "accreditationVersions",
-                "migrationConflicts"
+                "migrationConflicts",
+                "interimSiteRenumberings"
             );
         foreach (var collection in collections)
         {
