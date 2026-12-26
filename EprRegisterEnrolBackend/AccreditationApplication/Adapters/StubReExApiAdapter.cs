@@ -247,6 +247,8 @@ public class StubReExApiAdapter(
             OrganisationId = organisationId,
             MaterialType = materialType,
             Year = year,
+            // RA-930: as ReEx's validFrom, the first day of the year.
+            ValidFrom = new DateOnly(year, 1, 1),
             OrganisationName = organisationName ?? "Stub Reprocessing Ltd",
             OrganisationNumber = StubOrganisationNumber(organisationId),
             RegistrationReference = registrationReference,

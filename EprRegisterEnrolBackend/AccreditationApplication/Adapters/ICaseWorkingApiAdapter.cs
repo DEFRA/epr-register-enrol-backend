@@ -101,6 +101,45 @@ public interface ICaseWorkingApiAdapter
         string reason,
         CancellationToken cancellationToken = default
     );
+
+    // RA-930: asks ManagementBe to record an accreditation approved off service as a re-accreditation case that is
+    // already approved (POST /work-items/re-accreditation/off-service-imports). ManagementBe sends no email and pushes
+    // nothing back, and keys the case on the application's id, so asking again hands back the same case. Never throws:
+    // anything that stops the case being recorded is NotImported with the reason, for the caller to log and retry.
+    Task<OffServiceCaseImportResult> ImportOffServiceAccreditationAsync(
+        AccreditationApplicationModel application,
+        OffServiceCaseImport import,
+        CancellationToken cancellationToken = default
+    );
+}
+
+/// <summary>RA-930: what Case Management records about an accreditation approved off service, beyond the application.</summary>
+/// <param name="AccreditationNumber">The number it was approved with.</param>
+/// <param name="AccreditationStartDate">The date it is valid from.</param>
+/// <param name="Reason">Why it was imported, for the case's history.</param>
+/// <param name="Source">Where the import came from, for the case's history.</param>
+public sealed record OffServiceCaseImport(
+    string AccreditationNumber,
+    DateOnly AccreditationStartDate,
+    string Reason,
+    string Source
+);
+
+/// <summary>
+/// RA-930: whether Case Management recorded the case. When it did, its application reference and work item id; when
+/// not, why not.
+/// </summary>
+public sealed record OffServiceCaseImportResult(
+    bool IsImported,
+    string? CaseReference,
+    Guid? WorkItemId,
+    string? Failure
+)
+{
+    public static OffServiceCaseImportResult Imported(string caseReference, Guid? workItemId) =>
+        new(true, caseReference, workItemId, null);
+
+    public static OffServiceCaseImportResult NotImported(string failure) => new(false, null, null, failure);
 }
 
 // CaseReference is ManagementBe's case reference for an application: its AP reference (format:

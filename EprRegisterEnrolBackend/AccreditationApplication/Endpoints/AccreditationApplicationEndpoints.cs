@@ -875,9 +875,6 @@ public static class AccreditationApplicationEndpoints
                 : Results.Problem(statusCode: adapterResult.IsUpstreamFailure ? 502 : 503);
 
         var priorYearData = adapterResult.Value!;
-        // RA-928: the year of the accreditation copied, which a re-accreditation may find earlier
-        // than last year.
-        var sourceYear = priorYearData.Year;
         var glassRecyclingProcess = await GlassProcessToSeedAsync(
             priorYearData,
             decision.Approval,
@@ -886,88 +883,14 @@ public static class AccreditationApplicationEndpoints
             registrations
         );
 
-        var application = new AccreditationApplicationModel
-        {
-            OrganisationId = organisationId,
-            // From the same ReEx call, and passed on to the domain model's Organisation, which will be the only copy
-            // once the legacy application goes. Null when ReEx holds none; Submit's lookup then tries again.
-            OrgId = priorYearData.OrganisationNumber,
-            OrganisationName = priorYearData.OrganisationName,
-            Year = request.Year,
-            RegistrationId = registrationId,
-            IsExporter = priorYearData.IsExporter,
-            Nation = priorYearData.Nation,
-            SiteAddress = priorYearData.SiteAddress,
-            CompanyRegisterAddressPostcode = priorYearData.CompanyRegisterAddressPostcode,
-            CompanyRegisteredAddress = priorYearData.CompanyRegisteredAddress,
-            IsUkRegisteredAddress = priorYearData.IsUkRegisteredAddress,
-            CompaniesHouseNumber = priorYearData.CompaniesHouseNumber,
-            PermitNumbers = priorYearData.PermitNumbers,
-            SubmitterContactDetails = priorYearData.SubmitterContactDetails is { } submitterContact
-                ? new SubmitterContactDetailsModel
-                {
-                    FullName = submitterContact.FullName,
-                    Email = submitterContact.Email,
-                    Phone = submitterContact.Phone,
-                    JobTitle = submitterContact.JobTitle,
-                }
-                : null,
-            WasteProcessingType = priorYearData.WasteProcessingType,
-            RegistrationReference = priorYearData.RegistrationReference,
-            MaterialType = materialTypeEnum,
-            GlassRecyclingProcess = glassRecyclingProcess,
-            ApplicationStatus = ApplicationStatus.Saved,
-            SourceReExAccreditationId = priorYearData.AccreditationId,
-            SourceYear = sourceYear,
-            // RA-765/RA-928: named for the usual case; it's the number of the accreditation copied,
-            // for its year. AccreditationNumberIssuer renews the later of it and the approval held
-            // here, and uses it only when it is last year's.
-            LastYearsAccreditationNumber = string.IsNullOrWhiteSpace(
-                priorYearData.AccreditationNumber
-            )
-                ? null
-                : new AccreditationNumberForYearModel
-                {
-                    Year = sourceYear,
-                    AccreditationNumber = priorYearData.AccreditationNumber,
-                },
-            OverseasSites = priorYearData.IsExporter
-                ? new AccreditationApplicationOverseasSites { Sites = priorYearData.OverseasSites }
-                : null,
-        };
-
-        if (priorYearData.Prns != null)
-        {
-            application.Prns = new AccreditationApplicationPrns
-            {
-                PlannedTonnageBand = priorYearData.Prns.PlannedTonnageBand,
-                // RA-292 AC03: prior-year contacts carried over from ReEx existed before this
-                // application, so they are never flagged new to the regulator.
-                Authorisers = PrnsAuthoriserMerge.MarkAsExisting(priorYearData.Prns.Authorisers),
-                SectionStatus = SectionStatus.NotStarted,
-            };
-        }
-
-        if (priorYearData.BusinessPlan != null)
-        {
-            application.BusinessPlan = new AccreditationApplicationBusinessPlan
-            {
-                NewInfrastructurePercent = priorYearData.BusinessPlan.NewInfrastructurePercent,
-                PriceSupportPercent = priorYearData.BusinessPlan.PriceSupportPercent,
-                BusinessCollectionsPercent = priorYearData.BusinessPlan.BusinessCollectionsPercent,
-                CommunicationsPercent = priorYearData.BusinessPlan.CommunicationsPercent,
-                NewMarketsPercent = priorYearData.BusinessPlan.NewMarketsPercent,
-                NewUsesPercent = priorYearData.BusinessPlan.NewUsesPercent,
-                // RA-456: ReEx already sends this category ("Activities or investment not covered
-                // by the other categories") and HttpReExApiAdapter already maps it into
-                // ReExBusinessPlanDto.OtherPercent — this copy was the missing link that silently
-                // dropped it before it ever reached the domain model.
-                OtherPercent = priorYearData.BusinessPlan.OtherPercent,
-                SectionStatus = SectionStatus.NotStarted,
-            };
-        }
-
-        application.DateLastEdited = application.CreatedAt;
+        var application = SeededApplication.Build(
+            organisationId,
+            registrationId,
+            materialTypeEnum,
+            request.Year,
+            priorYearData,
+            glassRecyclingProcess
+        );
 
         var created = await persistence.CreateAsync(application);
         if (created is null)

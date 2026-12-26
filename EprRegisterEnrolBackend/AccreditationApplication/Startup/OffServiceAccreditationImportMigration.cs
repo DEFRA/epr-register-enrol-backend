@@ -1,0 +1,576 @@
+using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
+using EprRegisterEnrolBackend.AccreditationApplication.Models;
+using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel.Seeding;
+using Microsoft.Extensions.Options;
+
+namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
+
+// RA-930: bound from Migrations:Ra930OffServiceImport. Every setting defaults off.
+public sealed class OffServiceAccreditationImportOptions
+{
+    public const string SectionName = "Migrations:Ra930OffServiceImport";
+
+    // Off: the migration does nothing at all (not even a read).
+    public bool Enabled { get; set; }
+
+    // Off (with Enabled on): dry run - reads ReEx, logs what it would import, writes nothing.
+    public bool Apply { get; set; }
+
+    // Who spot-checked this environment's dry run. Required before Apply takes effect.
+    // It is a person's name, so it is never logged.
+    public string? SpotCheckConfirmedBy { get; set; }
+
+    // The accreditations to import.
+    public List<OffServiceAccreditationEntry> Accreditations { get; set; } = [];
+}
+
+// RA-930: one accreditation approved off service, as the product team identifies it, plus ReEx's own organisation id:
+// our ReEx credentials can't search ReEx by number, only read an organisation by its id. Public register data and an
+// internal id, not personal data, so it may be logged.
+public sealed class OffServiceAccreditationEntry
+{
+    // ReEx's 24-character id for the organisation.
+    public string? ReExOrganisationId { get; set; }
+
+    // The organisation number on the public register (e.g. 500027).
+    public int? OrganisationNumber { get; set; }
+
+    public string? RegistrationNumber { get; set; }
+
+    public string? AccreditationNumber { get; set; }
+
+    // A MaterialType name, e.g. Plastic.
+    public string? Material { get; set; }
+}
+
+// RA-930: TEMPORARY one-off - remove once the 2027 accreditations approved off service are imported everywhere. Five
+// 2027 accreditations were reviewed and approved outside the service, each for a brand new organisation, registration
+// and accreditation, and must be usable from 1 January 2027. ReEx already holds their data, so for each configured
+// entry this reads ReEx, checks it holds exactly that organisation number, registration number, accreditation number
+// and material valid from 2027, and on Apply creates:
+//
+//   - the application, as a seed builds it from ReEx, approved for 2027 with ReEx's accreditation number, approved
+//     from ReEx's validFrom (both AccreditedFrom and the approval date), with no charge or payment;
+//   - the domain model's organisation, registration, overseas sites and accreditation, through the seed dual writer;
+//   - a pre-approved case in Case Management (ImportOffServiceAccreditationAsync), which emails nobody, linked back.
+//
+// Data ReEx doesn't hold (site contacts, codes, BES evidence) is left empty and doesn't block anything. An exporter with
+// no approved sites is still imported. Nothing is ever emailed.
+//
+// Safe to re-run: an entry whose accreditation number is already held by its approved 2027 application is not created
+// again; if its case wasn't created last time, it is now (Case Management keys the case on the application id, so a
+// case created but not linked is handed back, not duplicated). An entry is refused, and nothing written, when its
+// number is held by any other application, or the operator already has a live 2027 application for the registration.
+//
+// Every instance runs this at once. Two instances can both find nothing and both create: run Apply with one instance,
+// or check afterwards with tools/domain-model/ra930-off-service-import-check.js.
+public sealed class OffServiceAccreditationImportMigration(
+    IServiceProvider serviceProvider,
+    IOptions<OffServiceAccreditationImportOptions> options,
+    ILogger<OffServiceAccreditationImportMigration> logger
+) : BackgroundService
+{
+    public const int ImportYear = 2027;
+    internal const string CaseReason = "Approved off service; imported from the data ReEx holds";
+    internal const string CaseSource = "RA-930 off-service import";
+
+    private const string DryRunMode = "DRY RUN";
+    private const string ApplyMode = "APPLY";
+
+    internal sealed record RunSummary(
+        int Entries = 0,
+        int Imported = 0,
+        int CaseCreated = 0,
+        int AlreadyImported = 0,
+        int InvalidEntries = 0,
+        int ReExErrors = 0,
+        int Mismatched = 0,
+        int Conflicts = 0,
+        int WriteFailed = 0,
+        int CaseFailed = 0
+    )
+    {
+        public RunSummary Add(Outcome outcome) =>
+            outcome switch
+            {
+                Outcome.Imported => this with { Imported = Imported + 1 },
+                Outcome.ImportedCaseFailed => this with { Imported = Imported + 1, CaseFailed = CaseFailed + 1 },
+                Outcome.CaseCreated => this with { CaseCreated = CaseCreated + 1 },
+                Outcome.AlreadyImported => this with { AlreadyImported = AlreadyImported + 1 },
+                Outcome.InvalidEntry => this with { InvalidEntries = InvalidEntries + 1 },
+                Outcome.ReExError => this with { ReExErrors = ReExErrors + 1 },
+                Outcome.Mismatched => this with { Mismatched = Mismatched + 1 },
+                Outcome.Conflict => this with { Conflicts = Conflicts + 1 },
+                Outcome.CaseFailed => this with { CaseFailed = CaseFailed + 1 },
+                _ => this with { WriteFailed = WriteFailed + 1 },
+            };
+    }
+
+    internal enum Outcome
+    {
+        Imported,
+        ImportedCaseFailed,
+        CaseCreated,
+        AlreadyImported,
+        InvalidEntry,
+        ReExError,
+        Mismatched,
+        Conflict,
+        WriteFailed,
+        CaseFailed,
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Yield so host startup is never held up by anything below.
+        await Task.Yield();
+
+        // Read once, here: a setting that fails to bind throws on this read, and must not stop the host.
+        OffServiceAccreditationImportOptions settings;
+        try
+        {
+            settings = options.Value;
+        }
+        catch (Exception ex)
+        {
+            // The type only: the message could echo the bad value.
+            logger.LogError(
+                "RA-930 {Mode:l}: the settings could not be read, so nothing was done: error={Error}",
+                DryRunMode,
+                ex.GetType().Name
+            );
+            return;
+        }
+
+        try
+        {
+            await RunAsync(settings, stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            logger.LogError(
+                "RA-930 {Mode:l}: off-service import failed: error={Error}",
+                ModeOf(settings),
+                ex.GetType().Name
+            );
+        }
+    }
+
+    // Apply takes effect only with a named reviewer.
+    private static bool Applies(OffServiceAccreditationImportOptions settings) =>
+        settings.Apply && !string.IsNullOrWhiteSpace(settings.SpotCheckConfirmedBy);
+
+    private static string ModeOf(OffServiceAccreditationImportOptions settings) =>
+        Applies(settings) ? ApplyMode : DryRunMode;
+
+    // Extracted so tests can await the run deterministically.
+    internal Task<RunSummary> RunAsync(CancellationToken cancellationToken) =>
+        RunAsync(options.Value, cancellationToken);
+
+    private async Task<RunSummary> RunAsync(
+        OffServiceAccreditationImportOptions settings,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!settings.Enabled)
+            return new RunSummary();
+
+        var mode = ModeOf(settings);
+        if (settings.Apply && !Applies(settings))
+            logger.LogError(
+                "RA-930 {Mode:l}: Apply is set without SpotCheckConfirmedBy, so this is a dry run",
+                mode
+            );
+
+        var importer = new Importer(
+            serviceProvider.GetRequiredService<IAccreditationApplicationPersistence>(),
+            serviceProvider.GetRequiredService<IReExApiAdapter>(),
+            serviceProvider.GetRequiredService<ICaseWorkingApiAdapter>(),
+            serviceProvider.GetRequiredService<ISeedDualWriter>(),
+            logger,
+            Applies(settings)
+        );
+        logger.LogInformation(
+            "RA-930 {Mode:l}: starting: entries={Entries}",
+            mode,
+            settings.Accreditations.Count
+        );
+
+        var summary = new RunSummary(Entries: settings.Accreditations.Count);
+        try
+        {
+            for (var index = 0; index < settings.Accreditations.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                summary = summary.Add(
+                    await importer.ImportAsync(index, settings.Accreditations[index], cancellationToken)
+                );
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogSummary(LogLevel.Warning, mode, "cancelled part-way", summary);
+            throw;
+        }
+
+        LogSummary(LogLevel.Information, mode, "finished", summary);
+        return summary;
+    }
+
+    private void LogSummary(LogLevel level, string mode, string state, RunSummary s) =>
+        logger.Log(
+            level,
+            "RA-930 {Mode:l}: {State:l}: entries={Entries} {ImportedLabel:l}={Imported} case-created={CaseCreated} already-imported={AlreadyImported} invalid-entry={InvalidEntries} reex-error={ReExErrors} mismatched={Mismatched} conflict={Conflicts} write-failed={WriteFailed} case-failed={CaseFailed}",
+            mode,
+            state,
+            s.Entries,
+            mode == ApplyMode ? "imported" : "would-import",
+            s.Imported,
+            s.CaseCreated,
+            s.AlreadyImported,
+            s.InvalidEntries,
+            s.ReExErrors,
+            s.Mismatched,
+            s.Conflicts,
+            s.WriteFailed,
+            s.CaseFailed
+        );
+
+    // One entry, checked against ReEx and imported. Holds the run's services and mode so each step stays small.
+    private sealed class Importer(
+        IAccreditationApplicationPersistence persistence,
+        IReExApiAdapter reEx,
+        ICaseWorkingApiAdapter caseWorking,
+        ISeedDualWriter seedDualWriter,
+        ILogger logger,
+        bool apply
+    )
+    {
+        private readonly string _mode = apply ? ApplyMode : DryRunMode;
+
+        private sealed record Entry(
+            string ReExOrganisationId,
+            int OrganisationNumber,
+            string RegistrationNumber,
+            string AccreditationNumber,
+            MaterialType Material
+        );
+
+        private sealed record Source(ReExRegistration Registration, ReExAccreditationDto Accreditation, DateOnly ValidFrom);
+
+        public async Task<Outcome> ImportAsync(
+            int index,
+            OffServiceAccreditationEntry configured,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Parse(configured) is not { } entry)
+            {
+                logger.LogError(
+                    "RA-930 {Mode:l}: skipped entry {Index}: it needs a ReEx organisation id, organisation number, registration number, accreditation number and a known material: accreditationNumber={AccreditationNumber}",
+                    _mode,
+                    index,
+                    configured.AccreditationNumber
+                );
+                return Outcome.InvalidEntry;
+            }
+
+            try
+            {
+                var (outcome, source) = await ReadReExAsync(entry, cancellationToken);
+                if (source is null)
+                    return outcome;
+
+                var (conflict, existing) = await FindExistingAsync(entry, source, cancellationToken);
+                if (conflict)
+                    return Outcome.Conflict;
+
+                return existing is null
+                    ? await CreateAsync(entry, source, cancellationToken)
+                    : await EnsureCaseAsync(entry, existing, source.ValidFrom, created: false, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} failed part-way, re-run to finish it: error={Error}",
+                    _mode,
+                    entry.AccreditationNumber,
+                    ex.GetType().Name
+                );
+                return Outcome.WriteFailed;
+            }
+        }
+
+        private static Entry? Parse(OffServiceAccreditationEntry configured)
+        {
+            var material = Enum.GetNames<MaterialType>()
+                .FirstOrDefault(name => name.Equals(configured.Material?.Trim(), StringComparison.OrdinalIgnoreCase));
+            return string.IsNullOrWhiteSpace(configured.ReExOrganisationId)
+                || configured.OrganisationNumber is not { } organisationNumber
+                || string.IsNullOrWhiteSpace(configured.RegistrationNumber)
+                || string.IsNullOrWhiteSpace(configured.AccreditationNumber)
+                || material is null
+                ? null
+                : new Entry(
+                    configured.ReExOrganisationId.Trim(),
+                    organisationNumber,
+                    configured.RegistrationNumber.Trim(),
+                    configured.AccreditationNumber.Trim(),
+                    Enum.Parse<MaterialType>(material)
+                );
+        }
+
+        // The registration and its 2027 accreditation as ReEx holds them, when they are exactly the entry's.
+        private async Task<(Outcome Outcome, Source? Source)> ReadReExAsync(
+            Entry entry,
+            CancellationToken cancellationToken
+        )
+        {
+            var registration = await reEx.GetRegistrationByNumberAsync(
+                entry.ReExOrganisationId,
+                entry.RegistrationNumber,
+                cancellationToken
+            );
+            if (!registration.IsSuccess)
+                return (LogReExFailure(entry, "registration", registration.Error?.Kind, registration.StatusCode), null);
+            // Checked before the accreditation is asked for, so ReEx is never asked for another material's.
+            if (RegistrationMismatch(entry, registration.Value!) is { } registrationMismatch)
+                return (LogMismatch(entry, registrationMismatch), null);
+
+            var accreditation = await reEx.GetAccreditationAsync(
+                entry.ReExOrganisationId,
+                registration.Value!.RegistrationId,
+                entry.Material,
+                ImportYear,
+                OverseasSitesNotFound.NoSites
+            );
+            if (!accreditation.IsSuccess)
+                return (LogReExFailure(entry, "2027 accreditation", accreditation.Error?.Kind, accreditation.StatusCode), null);
+            if (AccreditationMismatch(entry, accreditation.Value!) is { } accreditationMismatch)
+                return (LogMismatch(entry, accreditationMismatch), null);
+
+            return (Outcome.Imported, new Source(registration.Value, accreditation.Value!, accreditation.Value!.ValidFrom!.Value));
+        }
+
+        private Outcome LogMismatch(Entry entry, string mismatch)
+        {
+            logger.LogError(
+                "RA-930 {Mode:l}: skipped accreditationNumber={AccreditationNumber}: ReEx disagrees: {Mismatch}",
+                _mode,
+                entry.AccreditationNumber,
+                mismatch
+            );
+            return Outcome.Mismatched;
+        }
+
+        private Outcome LogReExFailure(Entry entry, string what, object? kind, int? statusCode)
+        {
+            logger.LogError(
+                "RA-930 {Mode:l}: skipped accreditationNumber={AccreditationNumber}: ReEx could not give its {What}: registrationNumber={RegistrationNumber} kind={Kind} statusCode={StatusCode}",
+                _mode,
+                entry.AccreditationNumber,
+                what,
+                entry.RegistrationNumber,
+                kind,
+                statusCode
+            );
+            return Outcome.ReExError;
+        }
+
+        // What ReEx holds that isn't the entry's, or null when it agrees. ReEx's numbers, not names, so loggable.
+        private static string? RegistrationMismatch(Entry entry, ReExRegistration registration)
+        {
+            if (registration.Holder.OrganisationNumber != entry.OrganisationNumber)
+                return $"organisation number {registration.Holder.OrganisationNumber}, not {entry.OrganisationNumber}";
+            return registration.Material is { } material && material != entry.Material
+                ? $"material {material}, not {entry.Material}"
+                : null;
+        }
+
+        private static string? AccreditationMismatch(Entry entry, ReExAccreditationDto accreditation)
+        {
+            if (!string.Equals(accreditation.AccreditationNumber?.Trim(), entry.AccreditationNumber, StringComparison.OrdinalIgnoreCase))
+                return $"accreditation number {accreditation.AccreditationNumber ?? "(none)"}";
+            return accreditation.ValidFrom is null ? "no validFrom date" : null;
+        }
+
+        // This entry's approved 2027 application when it was imported before; a conflict when the number, or a live
+        // 2027 application for the registration, belongs to anything else.
+        private async Task<(bool Conflict, AccreditationApplicationModel? Existing)> FindExistingAsync(
+            Entry entry,
+            Source source,
+            CancellationToken cancellationToken
+        )
+        {
+            var registrationId = source.Registration.RegistrationId;
+            var holders = await persistence.GetByAccreditationReferenceAsync(entry.AccreditationNumber, cancellationToken);
+            var mine = holders.Where(h => IsThisImport(h, entry, registrationId)).ToList();
+            var others = holders.Count - mine.Count;
+            var live = await persistence.GetLiveByRegistrationAsync(
+                entry.ReExOrganisationId,
+                registrationId,
+                entry.Material,
+                ImportYear
+            );
+            var liveElsewhere = live is not null && mine.TrueForAll(m => m.Id != live.Id);
+            if (others == 0 && mine.Count <= 1 && !liveElsewhere)
+                return (false, mine.FirstOrDefault());
+
+            logger.LogError(
+                "RA-930 {Mode:l}: skipped accreditationNumber={AccreditationNumber}: already held here: other-holders={Others} imported-copies={Copies} live-2027-application={LiveId} status={LiveStatus}",
+                _mode,
+                entry.AccreditationNumber,
+                others,
+                mine.Count,
+                liveElsewhere ? live!.Id : null,
+                liveElsewhere ? live!.ApplicationStatus : null
+            );
+            return (true, null);
+        }
+
+        private static bool IsThisImport(AccreditationApplicationModel holder, Entry entry, string registrationId) =>
+            holder.ApplicationStatus == ApplicationStatus.Approved
+            && holder.Year == ImportYear
+            && holder.MaterialType == entry.Material
+            && holder.OrganisationId == entry.ReExOrganisationId
+            && holder.RegistrationId == registrationId;
+
+        private async Task<Outcome> CreateAsync(Entry entry, Source source, CancellationToken cancellationToken)
+        {
+            var sites = source.Accreditation.OverseasSites.Count(s => s.Selected);
+            logger.LogInformation(
+                "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} registrationNumber={RegistrationNumber} organisationNumber={OrganisationNumber} material={Material} validFrom={ValidFrom} approvedSites={Sites}: {Action:l}",
+                _mode,
+                entry.AccreditationNumber,
+                entry.RegistrationNumber,
+                entry.OrganisationNumber,
+                entry.Material,
+                source.ValidFrom,
+                sites,
+                apply ? "importing" : "would import"
+            );
+            if (!apply)
+                return Outcome.Imported;
+
+            var application = Approved(entry, source);
+            var created = await persistence.CreateAsync(application);
+            if (created is null)
+            {
+                logger.LogError(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber}: the application could not be written",
+                    _mode,
+                    entry.AccreditationNumber
+                );
+                return Outcome.WriteFailed;
+            }
+
+            // Never throws: a failure is logged and counted by the writer, as for a seed, and the reconciler repairs it.
+            await seedDualWriter.WriteAsync(
+                new SeedDualWrite(
+                    entry.ReExOrganisationId,
+                    source.Registration.RegistrationId,
+                    entry.Material,
+                    source.Accreditation,
+                    created
+                ),
+                cancellationToken
+            );
+            return await EnsureCaseAsync(entry, created, source.ValidFrom, created: true, cancellationToken);
+        }
+
+        // The application a seed builds from ReEx, approved for 2027 with ReEx's number and from ReEx's validFrom. It
+        // renews nothing, so it carries no previous number, and it was never charged.
+        private static AccreditationApplicationModel Approved(Entry entry, Source source)
+        {
+            var application = SeededApplication.Build(
+                entry.ReExOrganisationId,
+                source.Registration.RegistrationId,
+                entry.Material,
+                ImportYear,
+                source.Accreditation,
+                source.Accreditation.GlassRecyclingProcess ?? source.Registration.GlassRecyclingProcess
+            );
+            application.ApplicationStatus = ApplicationStatus.Approved;
+            application.AccreditationReference = source.Accreditation.AccreditationNumber!.Trim();
+            application.AccreditedFrom = source.ValidFrom;
+            application.CaseManagementStatusUpdatedAt = source.ValidFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            application.LastYearsAccreditationNumber = null;
+            return application;
+        }
+
+        private async Task<Outcome> EnsureCaseAsync(
+            Entry entry,
+            AccreditationApplicationModel application,
+            DateOnly validFrom,
+            bool created,
+            CancellationToken cancellationToken
+        )
+        {
+            if (application.CaseManagementWorkItemId is not null)
+            {
+                logger.LogInformation(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} already imported: applicationId={ApplicationId} workItemId={WorkItemId}",
+                    _mode,
+                    entry.AccreditationNumber,
+                    application.Id,
+                    application.CaseManagementWorkItemId
+                );
+                return Outcome.AlreadyImported;
+            }
+
+            if (!apply)
+            {
+                logger.LogInformation(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: imported without its case, would create it",
+                    _mode,
+                    entry.AccreditationNumber,
+                    application.Id
+                );
+                return Outcome.CaseCreated;
+            }
+
+            var result = await caseWorking.ImportOffServiceAccreditationAsync(
+                application,
+                new OffServiceCaseImport(application.AccreditationReference!, validFrom, CaseReason, CaseSource),
+                cancellationToken
+            );
+            if (!result.IsImported)
+            {
+                logger.LogError(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: the case could not be created, re-run to create it: {Failure}",
+                    _mode,
+                    entry.AccreditationNumber,
+                    application.Id,
+                    result.Failure
+                );
+                return created ? Outcome.ImportedCaseFailed : Outcome.CaseFailed;
+            }
+
+            application.ApplicationReference = result.CaseReference;
+            application.CaseManagementWorkItemId = result.WorkItemId;
+            if (await persistence.UpdateAsync(application) is null)
+            {
+                logger.LogError(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: case {WorkItemId} was created but not linked, re-run to link it",
+                    _mode,
+                    entry.AccreditationNumber,
+                    application.Id,
+                    result.WorkItemId
+                );
+                return Outcome.WriteFailed;
+            }
+
+            logger.LogInformation(
+                "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId} workItemId={WorkItemId} applicationReference={ApplicationReference}: {Action:l}",
+                _mode,
+                entry.AccreditationNumber,
+                application.Id,
+                result.WorkItemId,
+                result.CaseReference,
+                created ? "imported" : "case created"
+            );
+            return created ? Outcome.Imported : Outcome.CaseCreated;
+        }
+    }
+}
