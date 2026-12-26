@@ -43,14 +43,25 @@ const applicationProjection = {
     "overseasSites.sites.selected": 1,
 };
 
+const IMPORT_YEAR = 2027;
+
 function problemsOf(application) {
     const problems = [];
-    if (application.applicationStatus !== "Approved")
+    if (application.applicationStatus !== "Approved") {
         problems.push(`status ${application.applicationStatus}`);
-    if (application.year !== 2027) problems.push(`year ${application.year}`);
-    if (!application.accreditedFrom) problems.push("no accreditedFrom");
-    if (!application.caseManagementWorkItemId) problems.push("no case linked");
-    if (application.paymentReference) problems.push("has a payment reference");
+    }
+    if (application.year !== IMPORT_YEAR) {
+        problems.push(`year ${application.year}`);
+    }
+    if (!application.accreditedFrom) {
+        problems.push("no accreditedFrom");
+    }
+    if (!application.caseManagementWorkItemId) {
+        problems.push("no case linked");
+    }
+    if (application.paymentReference) {
+        problems.push("has a payment reference");
+    }
     return problems;
 }
 
@@ -77,11 +88,12 @@ for (const number of numbers) {
         reasons.push(...problemsOf(applications[0]));
         verdict = reasons.length === 0 ? "PASS" : "FAIL";
     }
-    if (verdict === "FAIL") failures++;
+    if (verdict === "FAIL") {
+        failures++;
+    }
 
-    print(
-        `${verdict}  ${number}${reasons.length > 0 ? `: ${reasons.join("; ")}` : ""}`,
-    );
+    const why = reasons.length > 0 ? ": " + reasons.join("; ") : "";
+    print(`${verdict}  ${number}${why}`);
     printjson({
         applications: applications.map((a) => ({
             id: a._id,

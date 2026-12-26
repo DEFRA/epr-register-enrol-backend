@@ -1425,7 +1425,7 @@ public class HttpCaseWorkingApiAdapter(
             var reference = answer?["applicationReference"]?.GetValue<string>();
             if (!string.IsNullOrWhiteSpace(reference))
             {
-                Guid? workItemId = Guid.TryParse(answer?["workItemId"]?.GetValue<string>(), out var id) ? id : null;
+                Guid? workItemId = Guid.TryParse(answer!["workItemId"]?.GetValue<string>(), out var id) ? id : null;
                 return OffServiceCaseImportResult.Imported(reference, workItemId);
             }
         }
