@@ -1355,6 +1355,89 @@ public class HttpCaseWorkingApiAdapter(
         return outcomes;
     }
 
+    // RA-930: who the off-service import acts as. ManagementBe needs a user for every mutation; no person runs the import.
+    public const string OffServiceImportUserId = "ra930-off-service-import";
+    public const string OffServiceImportUserName = "RA-930 off-service import";
+
+    public async Task<OffServiceCaseImportResult> ImportOffServiceAccreditationAsync(
+        AccreditationApplicationModel application,
+        OffServiceCaseImport import,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = _config.Url;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            logger.LogError("CaseWorking API URL is not configured. Cannot import an off-service accreditation.");
+            return OffServiceCaseImportResult.NotImported("The Case Management URL is not configured.");
+        }
+
+        var endpoint = $"{url.TrimEnd('/')}/work-items/re-accreditation/off-service-imports";
+        // The application as any re-accreditation is submitted, so the case reads like every other one, but with no
+        // charge: none was taken through the service.
+        var payload = JsonSerializer.SerializeToNode(BuildPayload(application), JsonOptions)!.AsObject();
+        payload.Remove("chargeAmountPence");
+        var body = new
+        {
+            accreditationNumber = import.AccreditationNumber,
+            accreditationStartDate = import.AccreditationStartDate.ToString(
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            ),
+            reason = import.Reason,
+            source = import.Source,
+            payload,
+        };
+        try
+        {
+            using var request = BuildRequest(
+                HttpMethod.Post,
+                endpoint,
+                body,
+                OffServiceImportUserId,
+                OffServiceImportUserName
+            );
+            var client = httpClientFactory.CreateClient(DefaultHttpClientName);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return ImportedCase(responseBody, endpoint);
+            }
+
+            LogManagementBeError(LogLevel.Warning, (int)response.StatusCode, endpoint, responseBody);
+            return OffServiceCaseImportResult.NotImported($"Case Management answered {(int)response.StatusCode}.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, FailedToReachManagementBe, endpoint);
+            return OffServiceCaseImportResult.NotImported("Case Management could not be reached.");
+        }
+    }
+
+    // RA-930: the case from ManagementBe's 200 or 201 { workItemId, applicationReference, outcome }. With no
+    // application reference there is nothing to link, so it is not imported.
+    private OffServiceCaseImportResult ImportedCase(string responseBody, string endpoint)
+    {
+        try
+        {
+            var answer = JsonNode.Parse(responseBody);
+            var reference = answer?["applicationReference"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(reference))
+            {
+                Guid? workItemId = Guid.TryParse(answer!["workItemId"]?.GetValue<string>(), out var id) ? id : null;
+                return OffServiceCaseImportResult.Imported(reference, workItemId);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "ManagementBe's answer from {Endpoint} could not be read", endpoint);
+        }
+
+        logger.LogError("ManagementBe's answer from {Endpoint} did not include an application reference", endpoint);
+        return OffServiceCaseImportResult.NotImported("Case Management's answer had no application reference.");
+    }
+
     // The work items ManagementBe answered "updated" for, from a 200 or a 409's workItems list; none when the body has
     // no such list.
     private static List<Guid> UpdatedWorkItems(string responseBody)

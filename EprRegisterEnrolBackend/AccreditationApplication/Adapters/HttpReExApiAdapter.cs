@@ -315,6 +315,7 @@ public partial class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReEx
                 // RA-928: the accreditation's own year, which a lookup for an earlier year may
                 // not have asked for.
                 Year = validFrom.Year,
+                ValidFrom = validFrom,
                 OrganisationName = org.CompanyDetails?.Name,
                 OrganisationNumber = org.OrgId,
                 RegistrationReference = registration.RegistrationNumber,

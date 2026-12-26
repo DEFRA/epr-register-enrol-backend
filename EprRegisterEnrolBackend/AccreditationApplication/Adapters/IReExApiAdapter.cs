@@ -162,6 +162,10 @@ public class ReExAccreditationDto
     public string? OrganisationId { get; set; }
     public MaterialType MaterialType { get; set; }
     public int Year { get; set; }
+
+    // RA-930: the accreditation's validFrom date, whose year is Year. An off-service import approves it from this date.
+    public DateOnly? ValidFrom { get; set; }
+
     public string? OrganisationName { get; set; }
 
     // The organisation's numeric orgId, the public register's "Org Id" (e.g. 500027 in the Public register of
