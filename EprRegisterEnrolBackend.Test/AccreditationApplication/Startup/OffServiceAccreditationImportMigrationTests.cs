@@ -184,7 +184,7 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
             .Returns(call =>
             {
                 var application = call.Arg<AccreditationApplicationModel>();
-                application.Id = MongoDB.Bson.ObjectId.GenerateNewId();
+                application.Id ??= MongoDB.Bson.ObjectId.GenerateNewId();
                 return create ? application : null;
             });
         persistence
@@ -458,6 +458,84 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
 
         summary.Should().Be(new Migration.RunSummary(Entries: 1, Conflicts: 1));
         (await ImportedAsync()).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Two_imported_copies_of_one_accreditation_block_the_import_and_say_so()
+    {
+        // The race the class warns about: two instances both found nothing and both created.
+        await SeedLiveApplicationAsync(ApplicationStatus.Approved, AccreditationNumber);
+        await SeedLiveApplicationAsync(ApplicationStatus.Approved, AccreditationNumber);
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Conflicts: 1));
+        (await ImportedAsync()).Should().HaveCount(2);
+        _caseWorking.ReceivedCalls().Should().BeEmpty();
+        Errors.Should().Contain(m => m.Contains("imported-copies=2"));
+    }
+
+    [Fact]
+    public async Task Each_imported_application_s_id_comes_from_its_accreditation_number()
+    {
+        await Applying().RunAsync(Ct);
+
+        var application = (await ImportedAsync()).Single();
+        application.Id.Should().Be(Migration.ApplicationIdFor(AccreditationNumber));
+        Migration.ApplicationIdFor(AccreditationNumber.ToLowerInvariant()).Should().Be(application.Id!.Value);
+        Migration.ApplicationIdFor("A27EX5009300002PL").Should().NotBe(application.Id!.Value);
+    }
+
+    [Fact]
+    public async Task An_accreditation_another_instance_imports_at_the_same_moment_is_imported_once()
+    {
+        // Both instances found nothing; the other one's insert won, so this one's insert of the same _id is refused.
+        var persistence = PersistenceThatWrites(create: false, update: true);
+        var winner = new AccreditationApplicationModel
+        {
+            Id = Migration.ApplicationIdFor(AccreditationNumber),
+            OrganisationId = ReExOrganisationId,
+            RegistrationId = ReExRegistrationId,
+            MaterialType = MaterialType.Plastic,
+            Year = 2027,
+            ApplicationStatus = ApplicationStatus.Approved,
+            AccreditationReference = AccreditationNumber,
+        };
+        persistence
+            .GetByIdAsync(ReExOrganisationId, winner.Id.ToString()!, Arg.Any<MongoDB.Driver.IClientSessionHandle?>())
+            .Returns(winner);
+
+        var summary = await Create(apply: true, confirmedBy: Reviewer, persistence: persistence).RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, AlreadyImported: 1));
+        _caseWorking.ReceivedCalls().Should().BeEmpty();
+        _seedDualWriter.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Two_instances_applying_at_once_import_the_accreditation_once()
+    {
+        var results = await Task.WhenAll(Applying().RunAsync(Ct), Applying().RunAsync(Ct));
+
+        var application = (await ImportedAsync()).Should().ContainSingle().Subject;
+        application.CaseManagementWorkItemId.Should().Be(WorkItemId);
+        results.Sum(r => r.Imported).Should().Be(1);
+        results.Sum(r => r.WriteFailed).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task An_accreditation_without_an_organisation_name_is_skipped_before_anything_is_written()
+    {
+        // Case Management refuses a case with no organisation name, so the application would be stranded without one.
+        var accreditation = Accreditation();
+        accreditation.OrganisationName = " ";
+        ReExHolds(accreditation);
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        (await ImportedAsync()).Should().BeEmpty();
+        Errors.Should().Contain(m => m.Contains("no organisation name"));
     }
 
     public static TheoryData<OffServiceAccreditationEntry> IncompleteEntries =>

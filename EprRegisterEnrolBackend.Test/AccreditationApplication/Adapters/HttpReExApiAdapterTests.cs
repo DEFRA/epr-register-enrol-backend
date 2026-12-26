@@ -169,6 +169,24 @@ public partial class HttpReExApiAdapterTests
         result.Value!.CompaniesHouseNumber.Should().Be("09876543");
     }
 
+    // RA-930: the off-service import approves an accreditation from the date ReEx holds it valid from.
+    [Fact]
+    public async Task GetAccreditationAsync_MapsTheAccreditationsValidFromDate()
+    {
+        var sut = BuildSut(OrganisationJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.ValidFrom.Should().Be(new DateOnly(2026, 1, 1));
+        result.Value.Year.Should().Be(2026);
+    }
+
     // RA-480: submitterContactDetails is org-wide (the original registration submitter), not
     // per-registration — same rationale as companiesHouseNumber above.
     [Fact]

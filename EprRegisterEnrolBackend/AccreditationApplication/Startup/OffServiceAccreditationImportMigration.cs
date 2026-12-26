@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 
 namespace EprRegisterEnrolBackend.AccreditationApplication.Startup;
 
@@ -63,8 +66,10 @@ public sealed class OffServiceAccreditationEntry
 // case created but not linked is handed back, not duplicated). An entry is refused, and nothing written, when its
 // number is held by any other application, or the operator already has a live 2027 application for the registration.
 //
-// Every instance runs this at once. Two instances can both find nothing and both create: run Apply with one instance,
-// or check afterwards with tools/domain-model/ra930-off-service-import-check.js.
+// Every instance runs this at once. Two can both find nothing and both try to create, so the application's _id is
+// derived from its accreditation number (ApplicationIdFor): Mongo refuses the second insert, and that instance counts it
+// as already imported and leaves the case to the one that won. Check afterwards with
+// tools/domain-model/ra930-off-service-import-check.js.
 public sealed class OffServiceAccreditationImportMigration(
     IServiceProvider serviceProvider,
     IOptions<OffServiceAccreditationImportOptions> options,
@@ -163,6 +168,16 @@ public sealed class OffServiceAccreditationImportMigration(
 
     private static string ModeOf(OffServiceAccreditationImportOptions settings) =>
         Applies(settings) ? ApplyMode : DryRunMode;
+
+    // The _id an imported application is written with: derived from its accreditation number (case-insensitive), so two
+    // instances importing the same accreditation at once write the same _id and Mongo refuses the second insert.
+    internal static ObjectId ApplicationIdFor(string accreditationNumber) =>
+        new(
+            SHA256
+                .HashData(Encoding.UTF8.GetBytes("RA-930 off-service import " + accreditationNumber.Trim().ToUpperInvariant()))
+                .AsSpan(0, 12)
+                .ToArray()
+        );
 
     // Extracted so tests can await the run deterministically.
     internal Task<RunSummary> RunAsync(CancellationToken cancellationToken) =>
@@ -392,7 +407,10 @@ public sealed class OffServiceAccreditationImportMigration(
         {
             if (!string.Equals(accreditation.AccreditationNumber?.Trim(), entry.AccreditationNumber, StringComparison.OrdinalIgnoreCase))
                 return $"accreditation number {accreditation.AccreditationNumber ?? "(none)"}";
-            return accreditation.ValidFrom is null ? "no validFrom date" : null;
+            if (accreditation.ValidFrom is null)
+                return "no validFrom date";
+            // Case Management refuses a case without one, which would strand the application with no case.
+            return string.IsNullOrWhiteSpace(accreditation.OrganisationName) ? "no organisation name" : null;
         }
 
         // This entry's approved 2027 application when it was imported before; a conflict when the number, or a live
@@ -455,6 +473,16 @@ public sealed class OffServiceAccreditationImportMigration(
 
             var application = Approved(entry, source);
             var created = await persistence.CreateAsync(application);
+            if (created is null && await IsImportedByAnotherInstanceAsync(entry, source, application.Id!.Value))
+            {
+                logger.LogInformation(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber}: another instance imported it at the same moment; it creates the case",
+                    _mode,
+                    entry.AccreditationNumber
+                );
+                return Outcome.AlreadyImported;
+            }
+
             if (created is null)
             {
                 logger.LogError(
@@ -479,8 +507,13 @@ public sealed class OffServiceAccreditationImportMigration(
             return await EnsureCaseAsync(entry, created, source.ValidFrom, created: true, cancellationToken);
         }
 
-        // The application a seed builds from ReEx, approved for 2027 with ReEx's number and from ReEx's validFrom. It
-        // renews nothing, so it carries no previous number, and it was never charged.
+        // A refused insert of the derived _id: another instance wrote this import between our read and our write.
+        private async Task<bool> IsImportedByAnotherInstanceAsync(Entry entry, Source source, ObjectId id) =>
+            await persistence.GetByIdAsync(entry.ReExOrganisationId, id.ToString()) is { } holder
+            && IsThisImport(holder, entry, source.Registration.RegistrationId);
+
+        // The application a seed builds from ReEx, approved for 2027 with ReEx's number and from ReEx's validFrom, under
+        // the _id derived from that number. It renews nothing, so it carries no previous number, and it was never charged.
         private static AccreditationApplicationModel Approved(Entry entry, Source source)
         {
             var application = SeededApplication.Build(
@@ -491,6 +524,7 @@ public sealed class OffServiceAccreditationImportMigration(
                 source.Accreditation,
                 source.Accreditation.GlassRecyclingProcess ?? source.Registration.GlassRecyclingProcess
             );
+            application.Id = ApplicationIdFor(entry.AccreditationNumber);
             application.ApplicationStatus = ApplicationStatus.Approved;
             application.AccreditationReference = source.Accreditation.AccreditationNumber!.Trim();
             application.AccreditedFrom = source.ValidFrom;
