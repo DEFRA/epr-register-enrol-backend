@@ -187,6 +187,24 @@ public partial class HttpReExApiAdapterTests
         result.Value.Year.Should().Be(2026);
     }
 
+    // RA-930: the off-service import imports only an accreditation ReEx holds as approved, of the material asked for.
+    [Fact]
+    public async Task GetAccreditationAsync_MapsTheAccreditationsOwnStatusAndMaterial()
+    {
+        var sut = BuildSut(OrganisationJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.AccreditationStatus.Should().Be("approved");
+        result.Value.AccreditationMaterial.Should().Be("aluminium");
+    }
+
     // RA-480: submitterContactDetails is org-wide (the original registration submitter), not
     // per-registration — same rationale as companiesHouseNumber above.
     [Fact]

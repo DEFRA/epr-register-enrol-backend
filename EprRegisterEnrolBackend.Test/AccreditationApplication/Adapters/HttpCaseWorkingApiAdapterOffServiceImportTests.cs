@@ -115,7 +115,10 @@ public sealed class HttpCaseWorkingApiAdapterOffServiceImportTests
 
         await AdapterFor(handler).ImportOffServiceAccreditationAsync(Application(), Import, Ct);
 
-        handler.Body!["payload"]!.AsObject().ContainsKey("chargeAmountPence").Should().BeFalse();
+        // By any name: the adapter removes the submission payload's charge field, so a rename there must not let one through.
+        handler.Body!["payload"]!.AsObject().Select(p => p.Key).Should().NotContain(key =>
+            key.Contains("charge", StringComparison.OrdinalIgnoreCase)
+        );
     }
 
     [Theory]

@@ -47,7 +47,30 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
         _persistence = new AccreditationApplicationPersistence(_factory, NullLoggerFactory.Instance);
         ReExHolds();
         CaseManagementImports();
+        DualWriterStamps();
     }
+
+    private static readonly MongoDB.Bson.ObjectId StampedRegistrationEntityId = MongoDB.Bson.ObjectId.Parse("65f0c0ffee0000000000ee01");
+
+    // As the real seed dual writer does when it succeeds: it stamps the domain model's registration id onto the
+    // application in Mongo (StampDomainModelForeignKeysAsync).
+    private void DualWriterStamps() =>
+        _seedDualWriter
+            .WriteAsync(Arg.Any<SeedDualWrite>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+                _factory
+                    .GetCollection<AccreditationApplicationModel>("accreditationApplications")
+                    .UpdateOneAsync(
+                        MongoDB.Driver.Builders<AccreditationApplicationModel>.Filter.Eq(
+                            a => a.Id,
+                            call.Arg<SeedDualWrite>().Application.Id
+                        ),
+                        MongoDB.Driver.Builders<AccreditationApplicationModel>.Update.Set(
+                            a => a.RegistrationEntityId,
+                            StampedRegistrationEntityId
+                        )
+                    )
+            );
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
@@ -94,6 +117,8 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
             MaterialType = MaterialType.Plastic,
             Year = 2027,
             ValidFrom = ValidFrom,
+            AccreditationStatus = "approved",
+            AccreditationMaterial = "plastic",
             RegistrationReference = RegistrationNumber,
             RegistrationStatus = RegistrationStatus.Approved,
             IsExporter = true,
@@ -188,8 +213,24 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
                 return create ? application : null;
             });
         persistence
-            .UpdateAsync(Arg.Any<AccreditationApplicationModel>(), Arg.Any<MongoDB.Driver.IClientSessionHandle?>())
-            .Returns(call => update ? call.Arg<AccreditationApplicationModel>() : null);
+            .UpdateFieldsAsync(
+                Arg.Any<MongoDB.Bson.ObjectId>(),
+                Arg.Any<MongoDB.Driver.FilterDefinition<AccreditationApplicationModel>?>(),
+                Arg.Any<MongoDB.Driver.UpdateDefinition<AccreditationApplicationModel>>(),
+                Arg.Any<MongoDB.Driver.IClientSessionHandle?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(_ =>
+                update
+                    ? new AccreditationApplicationModel
+                    {
+                        OrganisationId = ReExOrganisationId,
+                        RegistrationId = ReExRegistrationId,
+                        MaterialType = MaterialType.Plastic,
+                        Year = 2027,
+                    }
+                    : null
+            );
         return persistence;
     }
 
@@ -565,6 +606,161 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
 
         summary.Should().Be(new Migration.RunSummary(Entries: 2, Imported: 1, InvalidEntries: 1));
         (await ImportedAsync()).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Linking_the_case_keeps_the_domain_model_links_the_seed_wrote()
+    {
+        await Applying().RunAsync(Ct);
+
+        var application = (await ImportedAsync()).Single();
+        application.CaseManagementWorkItemId.Should().Be(WorkItemId);
+        application.RegistrationEntityId.Should().Be(StampedRegistrationEntityId);
+    }
+
+    [Fact]
+    public async Task A_domain_model_write_that_did_not_finish_is_written_on_the_next_run()
+    {
+        // The writer never throws: a failure leaves the application without its domain model registration id.
+        _seedDualWriter
+            .WriteAsync(Arg.Any<SeedDualWrite>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        await Applying().RunAsync(Ct);
+        DualWriterStamps();
+
+        await Applying().RunAsync(Ct);
+
+        await _seedDualWriter.Received(2).WriteAsync(Arg.Any<SeedDualWrite>(), Arg.Any<CancellationToken>());
+        (await ImportedAsync()).Single().RegistrationEntityId.Should().Be(StampedRegistrationEntityId);
+    }
+
+    // An import found again without its case: its application, with its domain model records, and Case Management
+    // hands back the case; but the guarded link finds the application already holding a case.
+    private IAccreditationApplicationPersistence PersistenceWhereTheCaseIsAlreadyLinkedTo(Guid storedWorkItemId)
+    {
+        var persistence = PersistenceThatWrites(create: true, update: false);
+        AccreditationApplicationModel Imported(Guid? workItemId) =>
+            new()
+            {
+                Id = Migration.ApplicationIdFor(AccreditationNumber),
+                OrganisationId = ReExOrganisationId,
+                RegistrationId = ReExRegistrationId,
+                MaterialType = MaterialType.Plastic,
+                Year = 2027,
+                ApplicationStatus = ApplicationStatus.Approved,
+                AccreditationReference = AccreditationNumber,
+                RegistrationEntityId = StampedRegistrationEntityId,
+                CaseManagementWorkItemId = workItemId,
+            };
+        persistence
+            .GetByAccreditationReferenceAsync(AccreditationNumber, Arg.Any<CancellationToken>())
+            .Returns([Imported(null)]);
+        persistence
+            .GetByIdAsync(ReExOrganisationId, Arg.Any<string>(), Arg.Any<MongoDB.Driver.IClientSessionHandle?>())
+            .Returns(Imported(storedWorkItemId));
+        return persistence;
+    }
+
+    [Fact]
+    public async Task A_case_another_instance_linked_first_counts_as_already_imported()
+    {
+        var summary = await Create(apply: true, confirmedBy: Reviewer, persistence: PersistenceWhereTheCaseIsAlreadyLinkedTo(WorkItemId))
+            .RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, AlreadyImported: 1));
+        Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_application_linked_to_another_case_is_reported_as_not_linked()
+    {
+        var otherWorkItemId = Guid.Parse("0f9e4c5a-9a3b-4d8e-8b1a-930000000099");
+
+        var summary = await Create(apply: true, confirmedBy: Reviewer, persistence: PersistenceWhereTheCaseIsAlreadyLinkedTo(otherWorkItemId))
+            .RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, WriteFailed: 1));
+        Errors.Should().Contain(m => m.Contains("not linked"));
+    }
+
+    [Fact]
+    public async Task A_dry_run_of_an_import_without_its_domain_model_records_says_it_would_write_them()
+    {
+        _seedDualWriter
+            .WriteAsync(Arg.Any<SeedDualWrite>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        await Applying().RunAsync(Ct);
+
+        await Create().RunAsync(Ct);
+
+        await _seedDualWriter.Received(1).WriteAsync(Arg.Any<SeedDualWrite>(), Arg.Any<CancellationToken>());
+        _logger.Entries.Should().Contain(e => e.Message.Contains("DRY RUN") && e.Message.Contains("would write them"));
+    }
+
+    [Fact]
+    public async Task An_accreditation_ReEx_does_not_hold_as_approved_is_skipped()
+    {
+        var accreditation = Accreditation();
+        accreditation.AccreditationStatus = "suspended";
+        ReExHolds(accreditation);
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        (await ImportedAsync()).Should().BeEmpty();
+        Errors.Should().Contain(m => m.Contains("accreditation status suspended"));
+    }
+
+    [Fact]
+    public async Task A_registration_ReEx_does_not_hold_as_approved_is_skipped()
+    {
+        var accreditation = Accreditation();
+        accreditation.RegistrationStatus = RegistrationStatus.Created;
+        ReExHolds(accreditation);
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        (await ImportedAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_accreditation_of_another_material_is_skipped()
+    {
+        var accreditation = Accreditation();
+        accreditation.AccreditationMaterial = "glass";
+        ReExHolds(accreditation);
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        Errors.Should().Contain(m => m.Contains("accreditation material glass"));
+    }
+
+    [Fact]
+    public async Task A_registration_whose_material_ReEx_does_not_give_is_skipped()
+    {
+        _reEx
+            .GetRegistrationByNumberAsync(ReExOrganisationId, RegistrationNumber, Arg.Any<CancellationToken>())
+            .Returns(
+                ReExResult<ReExRegistration>.Success(
+                    new ReExRegistration(
+                        new RegistrationHolder(OrganisationName, ReExOrganisationId, OrganisationNumber, "approved"),
+                        ReExRegistrationId,
+                        RegistrationNumber,
+                        null,
+                        null,
+                        true,
+                        null
+                    ),
+                    200
+                )
+            );
+
+        var summary = await Applying().RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        await _reEx.DidNotReceiveWithAnyArgs().GetAccreditationAsync(default!, default!, default, default, default);
     }
 
     [Fact]

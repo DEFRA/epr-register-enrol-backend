@@ -3,6 +3,7 @@ using System.Text;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -51,7 +52,8 @@ public sealed class OffServiceAccreditationEntry
 // 2027 accreditations were reviewed and approved outside the service, each for a brand new organisation, registration
 // and accreditation, and must be usable from 1 January 2027. ReEx already holds their data, so for each configured
 // entry this reads ReEx, checks it holds exactly that organisation number, registration number, accreditation number
-// and material valid from 2027, and on Apply creates:
+// and material (on the registration and the accreditation), approved on an approved registration and valid from 2027,
+// and on Apply creates:
 //
 //   - the application, as a seed builds it from ReEx, approved for 2027 with ReEx's accreditation number, approved
 //     from ReEx's validFrom (both AccreditedFrom and the approval date), with no charge or payment;
@@ -62,8 +64,10 @@ public sealed class OffServiceAccreditationEntry
 // no approved sites is still imported. Nothing is ever emailed.
 //
 // Safe to re-run: an entry whose accreditation number is already held by its approved 2027 application is not created
-// again; if its case wasn't created last time, it is now (Case Management keys the case on the application id, so a
-// case created but not linked is handed back, not duplicated). An entry is refused, and nothing written, when its
+// again; if its domain model write didn't finish last time (the writer never throws), it is written now; if its case
+// wasn't created last time, it is now (Case Management keys the case on the application id, so a case created but not
+// linked is handed back, not duplicated). The case is linked by setting only its two fields, so the domain model ids the
+// writer stamped on the application are kept. An entry is refused, and nothing written, when its
 // number is held by any other application, or the operator already has a live 2027 application for the registration.
 //
 // Every instance runs this at once. Two can both find nothing and both try to create, so the application's _id is
@@ -82,6 +86,9 @@ public sealed class OffServiceAccreditationImportMigration(
 
     private const string DryRunMode = "DRY RUN";
     private const string ApplyMode = "APPLY";
+
+    // ReEx's accreditation status for an approved accreditation.
+    private const string ApprovedStatus = "approved";
 
     internal sealed record RunSummary(
         int Entries = 0,
@@ -301,9 +308,11 @@ public sealed class OffServiceAccreditationImportMigration(
                 if (conflict)
                     return Outcome.Conflict;
 
-                return existing is null
-                    ? await CreateAsync(entry, source, cancellationToken)
-                    : await EnsureCaseAsync(entry, existing, source.ValidFrom, created: false, cancellationToken);
+                if (existing is null)
+                    return await CreateAsync(entry, source, cancellationToken);
+
+                await EnsureDomainModelAsync(entry, source, existing, cancellationToken);
+                return await EnsureCaseAsync(entry, existing, source.ValidFrom, created: false, cancellationToken);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -393,25 +402,45 @@ public sealed class OffServiceAccreditationImportMigration(
             return Outcome.ReExError;
         }
 
-        // What ReEx holds that isn't the entry's, or null when it agrees. ReEx's numbers, not names, so loggable.
-        private static string? RegistrationMismatch(Entry entry, ReExRegistration registration)
-        {
-            if (registration.Holder.OrganisationNumber != entry.OrganisationNumber)
-                return $"organisation number {registration.Holder.OrganisationNumber}, not {entry.OrganisationNumber}";
-            return registration.Material is { } material && material != entry.Material
-                ? $"material {material}, not {entry.Material}"
-                : null;
-        }
+        // What ReEx holds that isn't the entry's, or null when it agrees: the first failing check, in order. ReEx's
+        // numbers, statuses and material names, never a name of a person or company, so loggable.
+        private static string? FirstMismatch(params (bool Fails, string Why)[] checks) =>
+            checks.FirstOrDefault(check => check.Fails).Why;
 
-        private static string? AccreditationMismatch(Entry entry, ReExAccreditationDto accreditation)
-        {
-            if (!string.Equals(accreditation.AccreditationNumber?.Trim(), entry.AccreditationNumber, StringComparison.OrdinalIgnoreCase))
-                return $"accreditation number {accreditation.AccreditationNumber ?? "(none)"}";
-            if (accreditation.ValidFrom is null)
-                return "no validFrom date";
-            // Case Management refuses a case without one, which would strand the application with no case.
-            return string.IsNullOrWhiteSpace(accreditation.OrganisationName) ? "no organisation name" : null;
-        }
+        // An unrecognised material maps to null (RA-925 leaves refusing it to the caller): refused here.
+        private static string? RegistrationMismatch(Entry entry, ReExRegistration registration) =>
+            FirstMismatch(
+                (
+                    registration.Holder.OrganisationNumber != entry.OrganisationNumber,
+                    $"organisation number {registration.Holder.OrganisationNumber}, not {entry.OrganisationNumber}"
+                ),
+                (registration.Material is null, "no registration material, or one we don't hold"),
+                (registration.Material != entry.Material, $"material {registration.Material}, not {entry.Material}")
+            );
+
+        private static string? AccreditationMismatch(Entry entry, ReExAccreditationDto accreditation) =>
+            FirstMismatch(
+                (
+                    !string.Equals(accreditation.AccreditationNumber?.Trim(), entry.AccreditationNumber, StringComparison.OrdinalIgnoreCase),
+                    $"accreditation number {accreditation.AccreditationNumber ?? "(none)"}"
+                ),
+                // The ticket imports an accreditation approved and held in ReEx, on an approved registration.
+                (
+                    !string.Equals(accreditation.AccreditationStatus, ApprovedStatus, StringComparison.OrdinalIgnoreCase),
+                    $"accreditation status {accreditation.AccreditationStatus ?? "(none)"}, not {ApprovedStatus}"
+                ),
+                (
+                    accreditation.RegistrationStatus != RegistrationStatus.Approved,
+                    $"registration status {accreditation.RegistrationStatus}, not {RegistrationStatus.Approved}"
+                ),
+                (
+                    !string.Equals(accreditation.AccreditationMaterial, entry.Material.ToString(), StringComparison.OrdinalIgnoreCase),
+                    $"accreditation material {accreditation.AccreditationMaterial ?? "(none)"}, not {entry.Material}"
+                ),
+                (accreditation.ValidFrom is null, "no validFrom date"),
+                // Case Management refuses a case without one, which would strand the application with no case.
+                (string.IsNullOrWhiteSpace(accreditation.OrganisationName), "no organisation name")
+            );
 
         // This entry's approved 2027 application when it was imported before; a conflict when the number, or a live
         // 2027 application for the registration, belongs to anything else.
@@ -581,9 +610,20 @@ public sealed class OffServiceAccreditationImportMigration(
                 return created ? Outcome.ImportedCaseFailed : Outcome.CaseFailed;
             }
 
-            application.ApplicationReference = result.CaseReference;
-            application.CaseManagementWorkItemId = result.WorkItemId;
-            if (await persistence.UpdateAsync(application) is null)
+            var linked = await LinkCaseAsync(entry, application.Id!.Value, result, cancellationToken);
+            if (linked is CaseLink.LinkedElsewhere)
+            {
+                logger.LogInformation(
+                    "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: another instance linked case {WorkItemId}",
+                    _mode,
+                    entry.AccreditationNumber,
+                    application.Id,
+                    result.WorkItemId
+                );
+                return Outcome.AlreadyImported;
+            }
+
+            if (linked is CaseLink.NotLinked)
             {
                 logger.LogError(
                     "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: case {WorkItemId} was created but not linked, re-run to link it",
@@ -605,6 +645,77 @@ public sealed class OffServiceAccreditationImportMigration(
                 created ? "imported" : "case created"
             );
             return created ? Outcome.Imported : Outcome.CaseCreated;
+        }
+
+        private enum CaseLink
+        {
+            Linked,
+            LinkedElsewhere,
+            NotLinked,
+        }
+
+        // Sets only the case fields, so the domain model ids the seed dual writer stamped (RegistrationEntityId, the
+        // sites' entity ids) are kept: a whole-document replace from the copy read before that write would drop them.
+        // Guarded on no case being linked yet; when another instance linked this same case first, that is fine.
+        private async Task<CaseLink> LinkCaseAsync(
+            Entry entry,
+            ObjectId applicationId,
+            OffServiceCaseImportResult result,
+            CancellationToken cancellationToken
+        )
+        {
+            var filter = MongoDB.Driver.Builders<AccreditationApplicationModel>.Filter;
+            var update = MongoDB.Driver.Builders<AccreditationApplicationModel>.Update;
+            var written = await persistence.UpdateFieldsAsync(
+                applicationId,
+                filter.Eq(a => a.CaseManagementWorkItemId, null),
+                update.Combine(
+                    update.Set(a => a.ApplicationReference, result.CaseReference),
+                    update.Set(a => a.CaseManagementWorkItemId, result.WorkItemId)
+                ),
+                cancellationToken: cancellationToken
+            );
+            if (written is not null)
+                return CaseLink.Linked;
+
+            var stored = await persistence.GetByIdAsync(entry.ReExOrganisationId, applicationId.ToString());
+            return stored?.CaseManagementWorkItemId is { } linked && linked == result.WorkItemId
+                ? CaseLink.LinkedElsewhere
+                : CaseLink.NotLinked;
+        }
+
+        // RA-930: the seed dual writer never throws, so a failed write leaves the application without its domain
+        // model registration id. An import found again with none gets the write again; one that has it is left alone.
+        private async Task EnsureDomainModelAsync(
+            Entry entry,
+            Source source,
+            AccreditationApplicationModel application,
+            CancellationToken cancellationToken
+        )
+        {
+            if (application.RegistrationEntityId is not null)
+                return;
+
+            logger.LogWarning(
+                "RA-930 {Mode:l}: accreditationNumber={AccreditationNumber} applicationId={ApplicationId}: imported without its domain model records, {Action:l}",
+                _mode,
+                entry.AccreditationNumber,
+                application.Id,
+                apply ? "writing them" : "would write them"
+            );
+            if (!apply)
+                return;
+
+            await seedDualWriter.WriteAsync(
+                new SeedDualWrite(
+                    entry.ReExOrganisationId,
+                    source.Registration.RegistrationId,
+                    entry.Material,
+                    source.Accreditation,
+                    application
+                ),
+                cancellationToken
+            );
         }
     }
 }

@@ -247,8 +247,10 @@ public class StubReExApiAdapter(
             OrganisationId = organisationId,
             MaterialType = materialType,
             Year = year,
-            // RA-930: as ReEx's validFrom, the first day of the year.
+            // RA-930: as ReEx's validFrom, the first day of the year, and an approved accreditation of that material.
             ValidFrom = new DateOnly(year, 1, 1),
+            AccreditationStatus = "approved",
+            AccreditationMaterial = materialType.ToString().ToLowerInvariant(),
             OrganisationName = organisationName ?? "Stub Reprocessing Ltd",
             OrganisationNumber = StubOrganisationNumber(organisationId),
             RegistrationReference = registrationReference,

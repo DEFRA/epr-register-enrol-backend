@@ -316,6 +316,8 @@ public partial class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReEx
                 // not have asked for.
                 Year = validFrom.Year,
                 ValidFrom = validFrom,
+                AccreditationStatus = accreditation.Status,
+                AccreditationMaterial = accreditation.Material,
                 OrganisationName = org.CompanyDetails?.Name,
                 OrganisationNumber = org.OrgId,
                 RegistrationReference = registration.RegistrationNumber,
