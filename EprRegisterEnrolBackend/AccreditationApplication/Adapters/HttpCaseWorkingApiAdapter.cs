@@ -1415,17 +1415,18 @@ public class HttpCaseWorkingApiAdapter(
         }
     }
 
-    // RA-930: the case from ManagementBe's 200 or 201 { workItemId, applicationReference, outcome }. With no
-    // application reference there is nothing to link, so it is not imported.
+    // RA-930: the case from ManagementBe's 200 or 201 { workItemId, applicationReference, outcome }. Both are needed:
+    // without the reference there is nothing to show, and without the work item id the application can't be linked
+    // to its case, so a re-run would post it again. Either missing is not imported.
     private OffServiceCaseImportResult ImportedCase(string responseBody, string endpoint)
     {
         try
         {
             var answer = JsonNode.Parse(responseBody);
             var reference = answer?["applicationReference"]?.GetValue<string>();
-            if (!string.IsNullOrWhiteSpace(reference))
+            var workItemId = Guid.TryParse(answer?["workItemId"]?.GetValue<string>(), out var id) ? id : Guid.Empty;
+            if (!string.IsNullOrWhiteSpace(reference) && workItemId != Guid.Empty)
             {
-                Guid? workItemId = Guid.TryParse(answer!["workItemId"]?.GetValue<string>(), out var id) ? id : null;
                 return OffServiceCaseImportResult.Imported(reference, workItemId);
             }
         }
@@ -1434,8 +1435,13 @@ public class HttpCaseWorkingApiAdapter(
             logger.LogWarning(ex, "ManagementBe's answer from {Endpoint} could not be read", endpoint);
         }
 
-        logger.LogError("ManagementBe's answer from {Endpoint} did not include an application reference", endpoint);
-        return OffServiceCaseImportResult.NotImported("Case Management's answer had no application reference.");
+        logger.LogError(
+            "ManagementBe's answer from {Endpoint} did not include an application reference and a work item id",
+            endpoint
+        );
+        return OffServiceCaseImportResult.NotImported(
+            "Case Management's answer had no application reference or no work item id."
+        );
     }
 
     // The work items ManagementBe answered "updated" for, from a 200 or a 409's workItems list; none when the body has

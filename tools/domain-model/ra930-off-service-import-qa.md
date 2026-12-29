@@ -38,6 +38,7 @@ mismatched=... conflict=... write-failed=... case-failed=...`).
 | 8 | Wrong number in config | change `AccreditationNumber` to one ReEx doesn't hold for the registration | `ReEx disagrees: accreditation number ...`, `mismatched=1` | `NONE` for both numbers |
 | 9 | Wrong material in config | change `Material` | `ReEx disagrees: material ...`, `mismatched=1` | `NONE` |
 | 10 | Not approved in ReEx | the accreditation, or its registration, not approved in ReEx | `ReEx disagrees: accreditation status ...` or `registration status ...` | `NONE` |
+| 10a | No regulator in ReEx | the registration's `submittedToRegulator` missing or not one we recognise | `ReEx disagrees: no regulator nation ...` (never imported as England) | `NONE` |
 | 11 | Operator already started 2027 | the operator starts a 2027 application for the registration first, then apply | `already held here ... live-2027-application=<id>`, `conflict=1` | the operator's application untouched; no import |
 
 Several instances may apply at once: the application's `_id` comes from its accreditation number, so only one insert

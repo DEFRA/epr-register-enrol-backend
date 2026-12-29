@@ -697,6 +697,25 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
         _logger.Entries.Should().Contain(e => e.Message.Contains("DRY RUN") && e.Message.Contains("would write them"));
     }
 
+    // The adapter defaults a regulator it cannot map to England. The case would be routed there, and management-be
+    // cannot tell (England is a known nation), so the import refuses it, in the dry run as on Apply.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_registration_whose_regulator_ReEx_does_not_give_is_skipped(bool apply)
+    {
+        var accreditation = Accreditation();
+        accreditation.NationDefaulted = true;
+        ReExHolds(accreditation);
+
+        var summary = await Create(apply: apply, confirmedBy: apply ? Reviewer : null).RunAsync(Ct);
+
+        summary.Should().Be(new Migration.RunSummary(Entries: 1, Mismatched: 1));
+        (await ImportedAsync()).Should().BeEmpty();
+        _caseWorking.ReceivedCalls().Should().BeEmpty();
+        Errors.Should().Contain(m => m.Contains("no regulator nation"));
+    }
+
     [Fact]
     public async Task An_accreditation_ReEx_does_not_hold_as_approved_is_skipped()
     {

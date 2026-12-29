@@ -438,6 +438,8 @@ public sealed class OffServiceAccreditationImportMigration(
                     $"accreditation material {accreditation.AccreditationMaterial ?? "(none)"}, not {entry.Material}"
                 ),
                 (accreditation.ValidFrom is null, "no validFrom date"),
+                // The adapter defaults an unmapped regulator to England, which management-be cannot tell from a real one.
+                (accreditation.NationDefaulted, "no regulator nation: ReEx gives no regulator we recognise"),
                 // Case Management refuses a case without one, which would strand the application with no case.
                 (string.IsNullOrWhiteSpace(accreditation.OrganisationName), "no organisation name")
             );

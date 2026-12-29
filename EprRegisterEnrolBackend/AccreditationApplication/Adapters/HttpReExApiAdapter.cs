@@ -181,7 +181,8 @@ public partial class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReEx
         // never from postcode. Missing/unrecognised codes default to England; an unrecognised
         // non-null code is logged so the gap stays observable, same precedent as the postcode
         // warning above.
-        if (!RegulatorNationMapper.TryMap(registration.SubmittedToRegulator, out var nation))
+        var nationMapped = RegulatorNationMapper.TryMap(registration.SubmittedToRegulator, out var nation);
+        if (!nationMapped)
         {
             logger.LogWarning(
                 "Unrecognised regulator code {RegulatorCode} for org={OrganisationId} reg={RegistrationId}; defaulting to England",
@@ -318,6 +319,8 @@ public partial class HttpReExApiAdapter(IReExClient reExClient, ILogger<HttpReEx
                 ValidFrom = validFrom,
                 AccreditationStatus = accreditation.Status,
                 AccreditationMaterial = accreditation.Material,
+                // RA-930: TryMap answers true for a missing code (England, quietly) and false for an unknown one.
+                NationDefaulted = !nationMapped || string.IsNullOrWhiteSpace(registration.SubmittedToRegulator),
                 OrganisationName = org.CompanyDetails?.Name,
                 OrganisationNumber = org.OrgId,
                 RegistrationReference = registration.RegistrationNumber,

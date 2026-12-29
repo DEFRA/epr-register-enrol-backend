@@ -171,6 +171,10 @@ public class ReExAccreditationDto
     public string? AccreditationStatus { get; set; }
     public string? AccreditationMaterial { get; set; }
 
+    // RA-930: true when the registration's regulator was missing or unrecognised and Nation is the England default
+    // (RA-526). The off-service import refuses such an entry: its case would be routed to a nation it was not given.
+    public bool NationDefaulted { get; set; }
+
     public string? OrganisationName { get; set; }
 
     // The organisation's numeric orgId, the public register's "Org Id" (e.g. 500027 in the Public register of

@@ -154,6 +154,26 @@ public sealed class HttpCaseWorkingApiAdapterOffServiceImportTests
         result.IsImported.Should().BeFalse();
     }
 
+    public static TheoryData<object> AnswersWithoutAUsableWorkItemId =>
+        new()
+        {
+            new { applicationReference = "AP-930" },
+            new { applicationReference = "AP-930", workItemId = "not-a-guid" },
+            new { applicationReference = "AP-930", workItemId = Guid.Empty },
+        };
+
+    // Without the case's id the application cannot be linked to it, and a re-run would post the case again.
+    [Theory]
+    [MemberData(nameof(AnswersWithoutAUsableWorkItemId))]
+    public async Task An_answer_without_a_usable_work_item_id_is_not_imported(object answer)
+    {
+        var result = await AdapterFor(new RecordingHandler(HttpStatusCode.Created, answer))
+            .ImportOffServiceAccreditationAsync(Application(), Import, Ct);
+
+        result.IsImported.Should().BeFalse();
+        result.Failure.Should().Contain("work item id");
+    }
+
     [Fact]
     public async Task An_answer_that_is_not_json_is_not_imported()
     {
