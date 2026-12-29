@@ -169,6 +169,42 @@ public partial class HttpReExApiAdapterTests
         result.Value!.CompaniesHouseNumber.Should().Be("09876543");
     }
 
+    // RA-930: the off-service import approves an accreditation from the date ReEx holds it valid from.
+    [Fact]
+    public async Task GetAccreditationAsync_MapsTheAccreditationsValidFromDate()
+    {
+        var sut = BuildSut(OrganisationJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.ValidFrom.Should().Be(new DateOnly(2026, 1, 1));
+        result.Value.Year.Should().Be(2026);
+    }
+
+    // RA-930: the off-service import imports only an accreditation ReEx holds as approved, of the material asked for.
+    [Fact]
+    public async Task GetAccreditationAsync_MapsTheAccreditationsOwnStatusAndMaterial()
+    {
+        var sut = BuildSut(OrganisationJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.AccreditationStatus.Should().Be("approved");
+        result.Value.AccreditationMaterial.Should().Be("aluminium");
+    }
+
     // RA-480: submitterContactDetails is org-wide (the original registration submitter), not
     // per-registration — same rationale as companiesHouseNumber above.
     [Fact]
@@ -1293,6 +1329,43 @@ public partial class HttpReExApiAdapterTests
 
         result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
         result.Value!.Nation.Should().Be(Nation.England);
+        // RA-930: and says so, as the off-service import refuses a nation it was not given.
+        result.Value.NationDefaulted.Should().BeTrue();
+    }
+
+    // RA-930: an unrecognised regulator code also falls back to England, and says so.
+    [Fact]
+    public async Task GetAccreditationAsync_UnrecognisedRegulator_IsADefaultedNation()
+    {
+        var sut = BuildSut(OrganisationJson.Replace("\"submittedToRegulator\": \"ea\"", "\"submittedToRegulator\": \"zz\""));
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.Nation.Should().Be(Nation.England);
+        result.Value.NationDefaulted.Should().BeTrue();
+    }
+
+    // RA-930: a regulator that maps is not a defaulted nation.
+    [Fact]
+    public async Task GetAccreditationAsync_RecognisedRegulator_IsNotADefaultedNation()
+    {
+        var sut = BuildSut(OrganisationJson);
+
+        var result = await sut.GetAccreditationAsync(
+            "6a2fcd74e16883c137d01188",
+            "reg-reprocessor-1",
+            MaterialType.Aluminium,
+            2026
+        );
+
+        result.IsSuccess.Should().BeTrue(because: result.Error?.Message);
+        result.Value!.NationDefaulted.Should().BeFalse();
     }
 
     // RA-526 AC5: the missing-postcode warning must still fire (not error) when registeredAddress

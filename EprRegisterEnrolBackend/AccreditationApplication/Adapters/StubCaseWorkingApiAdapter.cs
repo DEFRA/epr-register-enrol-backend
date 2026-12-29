@@ -108,6 +108,25 @@ public class StubCaseWorkingApiAdapter(ILogger<StubCaseWorkingApiAdapter> logger
         return Task.FromResult(new CaseWorkingSubmissionResult(applicationReference, workItemId));
     }
 
+    // RA-930: as SubmitApplicationAsync, a made-up reference and work item id, as there is no ManagementBe to ask.
+    public Task<OffServiceCaseImportResult> ImportOffServiceAccreditationAsync(
+        AccreditationApplicationModel application,
+        OffServiceCaseImport import,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var applicationReference = GenerateReference(application);
+        var workItemId = Guid.NewGuid();
+        logger.LogInformation(
+            "StubCaseWorkingApiAdapter.ImportOffServiceAccreditationAsync called for applicationId={ApplicationId} accreditationNumber={AccreditationNumber} generatedRef={ApplicationReference} workItemId={WorkItemId}",
+            application.Id,
+            import.AccreditationNumber,
+            applicationReference,
+            workItemId
+        );
+        return Task.FromResult(OffServiceCaseImportResult.Imported(applicationReference, workItemId));
+    }
+
     // RA-739: as ManagementBe, one work item per site, each with its own in-year change reference, and (RA-767) one
     // submission reference shared by every site of the request, whatever its change type.
     public Task<ChangeRequestSubmissionResult> SubmitChangeRequestAsync(

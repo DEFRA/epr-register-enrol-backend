@@ -251,6 +251,14 @@ static void ConfigureBuilder(WebApplicationBuilder builder)
     );
     builder.Services.AddHostedService<RegistrationStatusBackfillMigration>();
 
+    // RA-930: one-off import of the 2027 accreditations approved off service, from ReEx, with their
+    // pre-approved cases. Off by default; Enabled alone is a dry run (reads ReEx, logs, writes
+    // nothing) - see the class comment.
+    builder.Services.Configure<OffServiceAccreditationImportOptions>(
+        builder.Configuration.GetSection(OffServiceAccreditationImportOptions.SectionName)
+    );
+    builder.Services.AddHostedService<OffServiceAccreditationImportMigration>();
+
     // RA-794: read-only audit and gated correction of wrongly-defaulted overseas-site isNewSite.
     // Both off by default (Diagnostics:Ra292*) - see docs/diagnostics/ra-794-isnewsite-correction.md.
     builder.Services.AddHostedService<IsNewSiteAudit>();
