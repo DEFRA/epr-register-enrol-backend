@@ -179,6 +179,7 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
         services.AddSingleton(_reEx);
         services.AddSingleton(_caseWorking);
         services.AddSingleton(_seedDualWriter);
+        services.AddSingleton<EprRegisterEnrolBackend.DomainModel.DualWrite.IDualWriteUnitOfWork>(_unitOfWork);
         return new Migration(
             services.BuildServiceProvider(),
             Options.Create(
@@ -606,6 +607,38 @@ public sealed class OffServiceAccreditationImportMigrationTests : IDisposable
 
         summary.Should().Be(new Migration.RunSummary(Entries: 2, Imported: 1, InvalidEntries: 1));
         (await ImportedAsync()).Should().ContainSingle();
+    }
+
+    // As DomainModel:DualWrite's legacy-only unit of work, but it records each write path run through it.
+    private sealed class RecordingUnitOfWork : EprRegisterEnrolBackend.DomainModel.DualWrite.IDualWriteUnitOfWork
+    {
+        public List<(string Operation, string ApplicationId)> Runs { get; } = [];
+
+        public Task<Microsoft.AspNetCore.Http.IResult> RunAsync(
+            string operation,
+            string applicationId,
+            Func<MongoDB.Driver.IClientSessionHandle?, CancellationToken, Task<Microsoft.AspNetCore.Http.IResult>> work,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Runs.Add((operation, applicationId));
+            return work(null, cancellationToken);
+        }
+    }
+
+    private readonly RecordingUnitOfWork _unitOfWork = new();
+
+    [Fact]
+    public async Task Linking_the_case_is_dual_written_so_the_domain_model_holds_it_too()
+    {
+        // The model's application holds the case reference and id as the legacy one does. Written outside the unit of
+        // work, the legacy document alone would get them (it syncs the model after the write, or rolls both back).
+        await Applying().RunAsync(Ct);
+
+        var application = (await ImportedAsync()).Single();
+        _unitOfWork.Runs.Should().ContainSingle().Which.Should().Be(
+            (Migration.LinkCaseOperation, application.Id.ToString()!)
+        );
     }
 
     [Fact]

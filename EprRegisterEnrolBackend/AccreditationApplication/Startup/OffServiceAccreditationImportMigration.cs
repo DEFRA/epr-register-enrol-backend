@@ -3,6 +3,7 @@ using System.Text;
 using EprRegisterEnrolBackend.AccreditationApplication.Adapters;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.DomainModel.DualWrite;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Seeding;
 using Microsoft.Extensions.Options;
@@ -81,6 +82,9 @@ public sealed class OffServiceAccreditationImportMigration(
 ) : BackgroundService
 {
     public const int ImportYear = 2027;
+
+    // The write path the case link runs as, through the dual-write unit of work (its log line and metric).
+    internal const string LinkCaseOperation = "Ra930OffServiceImportLinkCase";
     internal const string CaseReason = "Approved off service; imported from the data ReEx holds";
     internal const string CaseSource = "RA-930 off-service import";
 
@@ -209,7 +213,10 @@ public sealed class OffServiceAccreditationImportMigration(
             serviceProvider.GetRequiredService<IAccreditationApplicationPersistence>(),
             serviceProvider.GetRequiredService<IReExApiAdapter>(),
             serviceProvider.GetRequiredService<ICaseWorkingApiAdapter>(),
-            serviceProvider.GetRequiredService<ISeedDualWriter>(),
+            new DomainModelWriters(
+                serviceProvider.GetRequiredService<ISeedDualWriter>(),
+                serviceProvider.GetRequiredService<IDualWriteUnitOfWork>()
+            ),
             logger,
             Applies(settings)
         );
@@ -260,11 +267,15 @@ public sealed class OffServiceAccreditationImportMigration(
         );
 
     // One entry, checked against ReEx and imported. Holds the run's services and mode so each step stays small.
+    // The domain model's two writers: the seed's (organisation, registration, sites, accreditation) and the unit of work
+    // that syncs a later legacy write into the model, or rolls both back.
+    private sealed record DomainModelWriters(ISeedDualWriter Seed, IDualWriteUnitOfWork UnitOfWork);
+
     private sealed class Importer(
         IAccreditationApplicationPersistence persistence,
         IReExApiAdapter reEx,
         ICaseWorkingApiAdapter caseWorking,
-        ISeedDualWriter seedDualWriter,
+        DomainModelWriters domainModel,
         ILogger logger,
         bool apply
     )
@@ -525,7 +536,7 @@ public sealed class OffServiceAccreditationImportMigration(
             }
 
             // Never throws: a failure is logged and counted by the writer, as for a seed, and the reconciler repairs it.
-            await seedDualWriter.WriteAsync(
+            await domainModel.Seed.WriteAsync(
                 new SeedDualWrite(
                     entry.ReExOrganisationId,
                     source.Registration.RegistrationId,
@@ -668,16 +679,29 @@ public sealed class OffServiceAccreditationImportMigration(
         {
             var filter = MongoDB.Driver.Builders<AccreditationApplicationModel>.Filter;
             var update = MongoDB.Driver.Builders<AccreditationApplicationModel>.Update;
-            var written = await persistence.UpdateFieldsAsync(
-                applicationId,
-                filter.Eq(a => a.CaseManagementWorkItemId, null),
-                update.Combine(
-                    update.Set(a => a.ApplicationReference, result.CaseReference),
-                    update.Set(a => a.CaseManagementWorkItemId, result.WorkItemId)
-                ),
-                cancellationToken: cancellationToken
+            // Through the dual-write unit of work, as every legacy write path is: with DomainModel:DualWrite on, it
+            // syncs the change into the model's application in the same transaction, or rolls both back; with it off,
+            // it is the legacy write alone.
+            var written = await domainModel.UnitOfWork.RunAsync(
+                LinkCaseOperation,
+                applicationId.ToString(),
+                async (session, token) =>
+                    await persistence.UpdateFieldsAsync(
+                        applicationId,
+                        filter.Eq(a => a.CaseManagementWorkItemId, null),
+                        update.Combine(
+                            update.Set(a => a.ApplicationReference, result.CaseReference),
+                            update.Set(a => a.CaseManagementWorkItemId, result.WorkItemId)
+                        ),
+                        session,
+                        token
+                    )
+                        is null
+                        ? Microsoft.AspNetCore.Http.Results.Conflict()
+                        : Microsoft.AspNetCore.Http.Results.Ok(),
+                cancellationToken
             );
-            if (written is not null)
+            if (written is Microsoft.AspNetCore.Http.IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
                 return CaseLink.Linked;
 
             var stored = await persistence.GetByIdAsync(entry.ReExOrganisationId, applicationId.ToString());
@@ -708,7 +732,7 @@ public sealed class OffServiceAccreditationImportMigration(
             if (!apply)
                 return;
 
-            await seedDualWriter.WriteAsync(
+            await domainModel.Seed.WriteAsync(
                 new SeedDualWrite(
                     entry.ReExOrganisationId,
                     source.Registration.RegistrationId,
