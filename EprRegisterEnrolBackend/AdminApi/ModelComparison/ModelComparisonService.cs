@@ -213,10 +213,7 @@ public sealed class ModelComparisonService(
 
         var found = comparison.Found;
         var kinds = comparison.ConflictKinds;
-        var outcome =
-            found.Paths.Count == 0 ? "matching"
-            : ConflictExplanations.Unaccepted(found, kinds).Count == 0 ? "acceptedConflicts"
-            : "withDifferences";
+        var outcome = Outcome(found, kinds);
         var differences = found
             .Paths.Order(StringComparer.Ordinal)
             .Select(path => Difference(comparison, path))
@@ -317,16 +314,37 @@ public sealed class ModelComparisonService(
         );
     }
 
-    // Compared, never returned: the person sees whether a sibling's own value is the model's.
-    private static string Match(BsonValue? modelValue, BsonValue? siblingValue) =>
-        BsonDifferences.IsBlank(siblingValue) ? "blank"
-        : siblingValue!.Equals(modelValue) ? "same"
-        : "differs";
+    // The reconciler's outcome for an application it could compare.
+    private static string Outcome(DocumentDifferences found, IReadOnlyCollection<MigrationConflictKind> kinds)
+    {
+        if (found.Paths.Count == 0)
+        {
+            return "matching";
+        }
 
-    private static string? Shown(string path, BsonValue? value) =>
-        BsonDifferences.IsBlank(value) || !PersonalData.MayShow(path, value!) ? null
-        : value is BsonString text ? text.Value
-        : value.ToJson(s_relaxed);
+        return ConflictExplanations.Unaccepted(found, kinds).Count == 0 ? "acceptedConflicts" : "withDifferences";
+    }
+
+    // Compared, never returned: the person sees whether a sibling's own value is the model's.
+    private static string Match(BsonValue? modelValue, BsonValue? siblingValue)
+    {
+        if (BsonDifferences.IsBlank(siblingValue))
+        {
+            return "blank";
+        }
+
+        return siblingValue!.Equals(modelValue) ? "same" : "differs";
+    }
+
+    private static string? Shown(string path, BsonValue? value)
+    {
+        if (BsonDifferences.IsBlank(value) || !PersonalData.MayShow(path, value!))
+        {
+            return null;
+        }
+
+        return value is BsonString text ? text.Value : value.ToJson(s_relaxed);
+    }
 
     private static string? Text(BsonDocument document, string name) =>
         document.GetValue(name, BsonNull.Value) is { IsBsonNull: false } value ? value.ToString() : null;

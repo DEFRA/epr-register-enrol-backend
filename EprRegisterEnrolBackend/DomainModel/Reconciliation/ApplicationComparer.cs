@@ -24,7 +24,8 @@ internal sealed record ApplicationComparison(
     ApplicationSources Sources
 )
 {
-    public IReadOnlyCollection<MigrationConflictKind> ConflictKinds => [.. Conflicts.Select(c => c.Kind)];
+    /// <summary>The kinds of the recorded conflicts, worked out once.</summary>
+    public IReadOnlyCollection<MigrationConflictKind> ConflictKinds { get; } = [.. Conflicts.Select(c => c.Kind)];
 }
 
 /// <summary>

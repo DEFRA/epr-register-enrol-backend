@@ -15,310 +15,305 @@
 // 1. The ids: a Legacy application _id for each application to check, for example from the reconciler's
 //    "DomainModelReconciliation model-only applications ..." log lines, or from the Admin UI.
 const ids = [
-  // "6650f1c2a4b3d2e1f0a9b8c7",
+    // "6650f1c2a4b3d2e1f0a9b8c7",
 ].map((s) => ObjectId(s));
-if (ids.length === 0) print("Add the application ids to check to `ids` at the top of this script.");
+if (ids.length === 0) {
+    print(
+        "Add the application ids to check to `ids` at the top of this script.",
+    );
+}
 
 // Legacy field -> where the model holds it (ApplicationProjection.ToLegacy). `level` follows the classifier:
 // registration-level fields are compared within the registration group, the rest across the whole organisation.
 const fieldMap = {
-  previousRegistrationNumbers: {
-    level: "registration",
-    model: "previousRegistrationNumbers",
-  },
-  permitNumbers: { level: "registration", model: "permitNumbers" },
-  wasteProcessingType: {
-    level: "registration",
-    model: "wasteProcessingType",
-    ignoreCase: true,
-  },
-  nation: { level: "registration", model: "nation" },
-  glassRecyclingProcess: {
-    level: "registration",
-    model: "glassRecyclingProcess",
-  },
-  companiesHouseNumber: {
-    level: "organisation",
-    model: "companiesHouseNumber",
-  },
-  companyRegisteredAddress: {
-    level: "organisation",
-    model: "formattedRegisteredAddress",
-  },
-  companyRegisterAddressPostcode: {
-    level: "organisation",
-    model: "registeredAddress.postcode",
-  },
-  orgId: { level: "organisation", model: "organisationNumber" },
-  submitterContactDetails: {
-    level: "organisation",
-    model: "submitterContactDetails",
-  },
+    previousRegistrationNumbers: {
+        level: "registration",
+        model: "previousRegistrationNumbers",
+    },
+    permitNumbers: { level: "registration", model: "permitNumbers" },
+    wasteProcessingType: {
+        level: "registration",
+        model: "wasteProcessingType",
+        ignoreCase: true,
+    },
+    nation: { level: "registration", model: "nation" },
+    glassRecyclingProcess: {
+        level: "registration",
+        model: "glassRecyclingProcess",
+    },
+    companiesHouseNumber: {
+        level: "organisation",
+        model: "companiesHouseNumber",
+    },
+    companyRegisteredAddress: {
+        level: "organisation",
+        model: "formattedRegisteredAddress",
+    },
+    companyRegisterAddressPostcode: {
+        level: "organisation",
+        model: "registeredAddress.postcode",
+    },
+    orgId: { level: "organisation", model: "organisationNumber" },
+    submitterContactDetails: {
+        level: "organisation",
+        model: "submitterContactDetails",
+    },
 };
 const fields = Object.keys(fieldMap);
+const fieldsAt = (level) => fields.filter((f) => fieldMap[f].level === level);
 
 const blank = (v) =>
-  v === undefined ||
-  v === null ||
-  v === "" ||
-  (Array.isArray(v) && v.length === 0);
+    v === undefined ||
+    v === null ||
+    v === "" ||
+    (Array.isArray(v) && v.length === 0);
 
-const at = (doc, path) =>
-  path
-    .split(".")
-    .reduce((v, k) => (v === undefined || v === null ? undefined : v[k]), doc);
+const at = (doc, path) => path.split(".").reduce((v, k) => v?.[k], doc);
 
 // Compares without printing. Objects (submitterContactDetails) compare by their JSON; the model and legacy shapes may
 // differ for that field, so a "differs" on it needs a manual look in a terminal, never a paste into the ticket.
 const norm = (v, ignoreCase) => {
-  if (blank(v)) return null;
-  const s = typeof v === "object" ? JSON.stringify(v) : String(v);
-  return ignoreCase ? s.toLowerCase() : s;
+    if (blank(v)) {
+        return null;
+    }
+    const s = typeof v === "object" ? JSON.stringify(v) : String(v);
+    return ignoreCase ? s.toLowerCase() : s;
 };
 const same = (a, b, ignoreCase) => {
-  const x = norm(a, ignoreCase);
-  const y = norm(b, ignoreCase);
-  if (x === null || y === null) return "n/a";
-  return x === y ? "same" : "differs";
+    const x = norm(a, ignoreCase);
+    const y = norm(b, ignoreCase);
+    if (x === null || y === null) {
+        return "n/a";
+    }
+    return x === y ? "same" : "differs";
 };
 
 const legacyProjection = {
-  organisationId: 1,
-  registrationId: 1,
-  registrationReference: 1,
-  applicationStatus: 1,
-  updatedAt: 1,
-  isExporter: 1,
+    organisationId: 1,
+    registrationId: 1,
+    registrationReference: 1,
+    applicationStatus: 1,
+    updatedAt: 1,
+    isExporter: 1,
 };
-fields.forEach((f) => (legacyProjection[f] = 1));
-
-// Same ranking the migrator uses to pick a group's "newest": approved first, then updatedAt, then _id.
-const rank = (a, b) =>
-  (b.applicationStatus === "Approved") - (a.applicationStatus === "Approved") ||
-  (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0) ||
-  (b._id > a._id ? 1 : -1);
+fields.forEach((f) => {
+    legacyProjection[f] = 1;
+});
 
 const registrationProjection = {
-  version: 1,
-  validFrom: 1,
-  isCurrent: 1,
-  "lastChange.reason": 1,
-  "source.system": 1,
+    version: 1,
+    validFrom: 1,
+    isCurrent: 1,
+    "lastChange.reason": 1,
+    "source.system": 1,
 };
-fields
-  .filter((f) => fieldMap[f].level === "registration")
-  .forEach((f) => (registrationProjection[fieldMap[f].model] = 1));
+fieldsAt("registration").forEach((f) => {
+    registrationProjection[fieldMap[f].model] = 1;
+});
+
+const organisationProjection = {
+    updatedAt: 1,
+    "source.system": 1,
+    "source.importedAt": 1,
+};
+fieldsAt("organisation").forEach((f) => {
+    organisationProjection[fieldMap[f].model] = 1;
+});
+
+// Same ranking the migrator uses to pick a group's "newest": approved first, then updatedAt, then _id.
+const approved = (a) => (a.applicationStatus === "Approved" ? 1 : 0);
+const compareDescending = (x, y) => {
+    if (y > x) {
+        return 1;
+    }
+    return y < x ? -1 : 0;
+};
+const rank = (a, b) =>
+    approved(b) - approved(a) ||
+    compareDescending(a.updatedAt, b.updatedAt) ||
+    compareDescending(a._id, b._id);
+
+const reasonOf = (version) => version.lastChange?.reason || "(no lastChange)";
+
+// Q3 for a registration-level field: the version that first set it, then each later change.
+function printRegistrationHistory(registrationVersions, map) {
+    const first = registrationVersions.find((v) => !blank(at(v, map.model)));
+    if (!first) {
+        print(
+            "    Q3 no registration version holds it (unexpected: the current one does)",
+        );
+        return;
+    }
+    print(
+        `    Q3 first set in registration v${first.version} at ${first.validFrom} by ${reasonOf(first)}`,
+    );
+    let previous = at(first, map.model);
+    for (const v of registrationVersions.filter(
+        (version) => version.version > first.version,
+    )) {
+        const cmp = same(at(v, map.model), previous, map.ignoreCase);
+        if (cmp !== "same") {
+            const change = cmp === "n/a" ? "cleared" : "changed";
+            print(`       v${v.version} ${change} by ${reasonOf(v)}`);
+        }
+        previous = at(v, map.model);
+    }
+}
+
+// Q1 to Q3 for one model-only field.
+function printField(f, app, siblings, registrationVersions, modelValue) {
+    const map = fieldMap[f];
+    const pool =
+        map.level === "registration"
+            ? siblings.registration
+            : siblings.organisation;
+    const matches = pool.map((s) => ({
+        id: s._id.toString(),
+        cmp: same(s[f], modelValue, map.ignoreCase),
+    }));
+    const sameCount = matches.filter((m) => m.cmp === "same").length;
+    const differsCount = matches.filter((m) => m.cmp === "differs").length;
+    const blankCount = pool.length - sameCount - differsCount;
+
+    print(`\n  ${f}  (${map.level}-level, model field ${map.model})`);
+    print("    Q1 legacy: blank   model: held");
+    print(
+        `    Q2 ${pool.length} siblings in the ${map.level} group: ${sameCount} hold the same value, ${differsCount} hold a different value, ${blankCount} blank`,
+    );
+    matches
+        .filter((m) => m.cmp !== "n/a")
+        .forEach((m) => print(`       ${m.id} ${m.cmp}`));
+    if (f === "wasteProcessingType") {
+        print(`    DerivedFromFlag input: isExporter=${app.isExporter}`);
+    }
+
+    if (map.level === "registration") {
+        printRegistrationHistory(registrationVersions, map);
+    } else {
+        print(
+            "    Q3 organisation is not versioned: no history. Source above is the only provenance.",
+        );
+    }
+}
+
+const describeRegistration = (registration) =>
+    registration
+        ? `v${registration.version} source=${registration.source?.system}`
+        : "none";
+const describeOrganisation = (organisation) =>
+    organisation
+        ? `source=${organisation.source?.system} importedAt=${organisation.source?.importedAt} updatedAt=${organisation.updatedAt} (not versioned)`
+        : "none";
 
 const summary = [];
 
 for (const id of ids) {
-  print("\n==================== " + id + " ====================");
-  const app = db.accreditationApplications.findOne(
-    { _id: id },
-    legacyProjection,
-  );
-  if (!app) {
-    print("NOT FOUND in accreditationApplications");
-    continue;
-  }
-
-  // Model links: the application's current version names its Registration and Organisation.
-  const appVersion = db.applicationVersions.findOne(
-    { entityId: id, isCurrent: true },
-    { registrationId: 1, reExOrganisationId: 1 },
-  );
-  const registrationVersions =
-    appVersion && appVersion.registrationId
-      ? db.registrationVersions
-          .find({ entityId: appVersion.registrationId }, registrationProjection)
-          .sort({ version: 1 })
-          .toArray()
-      : [];
-  const registration = registrationVersions.find((r) => r.isCurrent) || null;
-  const organisationProjection = {
-    updatedAt: 1,
-    "source.system": 1,
-    "source.importedAt": 1,
-  };
-  fields
-    .filter((f) => fieldMap[f].level === "organisation")
-    .forEach((f) => (organisationProjection[fieldMap[f].model] = 1));
-  const organisation = appVersion
-    ? db.organisations.findOne(
-        { reExOrganisationId: appVersion.reExOrganisationId },
-        organisationProjection,
-      )
-    : null;
-
-  // Groups as the classifier builds them: every other application of the organisation, and within that the same
-  // registrationId. An application with no registrationId is a registration group of one.
-  const orgSiblings = db.accreditationApplications
-    .find(
-      { organisationId: app.organisationId, _id: { $ne: id } },
-      legacyProjection,
-    )
-    .toArray();
-  const regSiblings =
-    app.registrationId === undefined || app.registrationId === null
-      ? []
-      : orgSiblings.filter(
-          (s) => String(s.registrationId) === String(app.registrationId),
-        );
-  const regGroup = [app, ...regSiblings].sort(rank);
-  const position = regGroup.findIndex((g) => g._id.equals(id)) + 1;
-
-  print(
-    "status=" +
-      app.applicationStatus +
-      "  registration group rank " +
-      position +
-      " of " +
-      regGroup.length +
-      (position === 1 ? "  (NEWEST)" : "") +
-      (regSiblings.length === 0 &&
-      (app.registrationId === undefined || app.registrationId === null)
-        ? "  (no registrationId: group of one)"
-        : ""),
-  );
-  print(
-    "model links: applicationVersion " +
-      (appVersion ? "found" : "MISSING") +
-      "  registration " +
-      (registration
-        ? "v" +
-          registration.version +
-          " source=" +
-          (registration.source || {}).system
-        : "none") +
-      "  organisation " +
-      (organisation
-        ? "source=" +
-          (organisation.source || {}).system +
-          " importedAt=" +
-          (organisation.source || {}).importedAt +
-          " updatedAt=" +
-          organisation.updatedAt +
-          " (not versioned)"
-        : "none"),
-  );
-
-  const modelOnly = [];
-  for (const f of fields) {
-    const map = fieldMap[f];
-    const entity = map.level === "registration" ? registration : organisation;
-    const modelValue = entity ? at(entity, map.model) : undefined;
-    if (!blank(app[f]) || blank(modelValue)) continue; // not a model-only value for this application
-    modelOnly.push(f);
-
-    // Q2: siblings in the group that counts for this field, compared with the model's value.
-    const pool = map.level === "registration" ? regSiblings : orgSiblings;
-    const matches = pool.map((s) => ({
-      id: s._id.toString(),
-      cmp: same(s[f], modelValue, map.ignoreCase),
-    }));
-    const sameCount = matches.filter((m) => m.cmp === "same").length;
-    const differsCount = matches.filter((m) => m.cmp === "differs").length;
-
-    print(
-      "\n  " + f + "  (" + map.level + "-level, model field " + map.model + ")",
+    print(`\n==================== ${id} ====================`);
+    const app = db.accreditationApplications.findOne(
+        { _id: id },
+        legacyProjection,
     );
-    print("    Q1 legacy: blank   model: held");
-    print(
-      "    Q2 " +
-        pool.length +
-        " siblings in the " +
-        map.level +
-        " group: " +
-        sameCount +
-        " hold the same value, " +
-        differsCount +
-        " hold a different value, " +
-        (pool.length - sameCount - differsCount) +
-        " blank",
-    );
-    matches
-      .filter((m) => m.cmp !== "n/a")
-      .forEach((m) => print("       " + m.id + " " + m.cmp));
-    if (f === "wasteProcessingType")
-      print("    DerivedFromFlag input: isExporter=" + app.isExporter);
-
-    // Q3: the version that first set the field, and later changes. Registrations only.
-    if (map.level === "registration") {
-      const first = registrationVersions.find((v) => !blank(at(v, map.model)));
-      if (!first) {
-        print(
-          "    Q3 no registration version holds it (unexpected: the current one does)",
-        );
-      } else {
-        print(
-          "    Q3 first set in registration v" +
-            first.version +
-            " at " +
-            first.validFrom +
-            " by " +
-            ((first.lastChange || {}).reason || "(no lastChange)"),
-        );
-        let previous = at(first, map.model);
-        registrationVersions
-          .filter((v) => v.version > first.version)
-          .forEach((v) => {
-            const cmp = same(at(v, map.model), previous, map.ignoreCase);
-            if (cmp !== "same")
-              print(
-                "       v" +
-                  v.version +
-                  " " +
-                  (cmp === "n/a" ? "cleared" : "changed") +
-                  " by " +
-                  ((v.lastChange || {}).reason || "(no lastChange)"),
-              );
-            previous = at(v, map.model);
-          });
-      }
-    } else {
-      print(
-        "    Q3 organisation is not versioned: no history. Source above is the only provenance.",
-      );
+    if (!app) {
+        print("NOT FOUND in accreditationApplications");
+        continue;
     }
-  }
 
-  if (modelOnly.length === 0)
-    print("\n  no model-only values among the listed fields");
+    // Model links: the application's current version names its Registration and Organisation.
+    const appVersion = db.applicationVersions.findOne(
+        { entityId: id, isCurrent: true },
+        { registrationId: 1, reExOrganisationId: 1 },
+    );
+    const registrationVersions = appVersion?.registrationId
+        ? db.registrationVersions
+              .find(
+                  { entityId: appVersion.registrationId },
+                  registrationProjection,
+              )
+              .sort({ version: 1 })
+              .toArray()
+        : [];
+    const registration = registrationVersions.find((r) => r.isCurrent) || null;
+    const organisation = appVersion
+        ? db.organisations.findOne(
+              { reExOrganisationId: appVersion.reExOrganisationId },
+              organisationProjection,
+          )
+        : null;
 
-  // Q4: migration conflicts naming this application.
-  const conflicts = db.migrationConflicts
-    .find({ applicationIds: id }, { kind: 1, applicationIds: 1, recordedAt: 1 })
-    .toArray();
-  print("\n  Q4 migration conflicts naming it: " + conflicts.length);
-  conflicts.forEach((c) =>
+    // Groups as the classifier builds them: every other application of the organisation, and within that the same
+    // registrationId. An application with no registrationId is a registration group of one.
+    const noRegistrationId =
+        app.registrationId === undefined || app.registrationId === null;
+    const orgSiblings = db.accreditationApplications
+        .find(
+            { organisationId: app.organisationId, _id: { $ne: id } },
+            legacyProjection,
+        )
+        .toArray();
+    const regSiblings = noRegistrationId
+        ? []
+        : orgSiblings.filter(
+              (s) => String(s.registrationId) === String(app.registrationId),
+          );
+    const regGroup = [app, ...regSiblings].sort(rank);
+    const position = regGroup.findIndex((g) => g._id.equals(id)) + 1;
+
+    const newest = position === 1 ? "  (NEWEST)" : "";
+    const alone = noRegistrationId ? "  (no registrationId: group of one)" : "";
     print(
-      "    " +
-        c._id +
-        "  " +
-        c.kind +
-        "  " +
-        c.applicationIds.length +
-        " apps  " +
-        c.recordedAt,
-    ),
-  );
+        `status=${app.applicationStatus}  registration group rank ${position} of ${regGroup.length}${newest}${alone}`,
+    );
+    print(
+        `model links: applicationVersion ${appVersion ? "found" : "MISSING"}  registration ${describeRegistration(registration)}  organisation ${describeOrganisation(organisation)}`,
+    );
 
-  summary.push({
-    id: id.toString(),
-    newest: position === 1,
-    groupOfOne: regGroup.length === 1,
-    modelOnly,
-  });
+    const siblings = { registration: regSiblings, organisation: orgSiblings };
+    const modelOnly = [];
+    for (const f of fields) {
+        const entity =
+            fieldMap[f].level === "registration" ? registration : organisation;
+        const modelValue = entity ? at(entity, fieldMap[f].model) : undefined;
+        // Only a value the model holds and this application's legacy document does not.
+        if (blank(app[f]) && !blank(modelValue)) {
+            modelOnly.push(f);
+            printField(f, app, siblings, registrationVersions, modelValue);
+        }
+    }
+
+    if (modelOnly.length === 0) {
+        print("\n  no model-only values among the listed fields");
+    }
+
+    // Q4: migration conflicts naming this application.
+    const conflicts = db.migrationConflicts
+        .find(
+            { applicationIds: id },
+            { kind: 1, applicationIds: 1, recordedAt: 1 },
+        )
+        .toArray();
+    print(`\n  Q4 migration conflicts naming it: ${conflicts.length}`);
+    conflicts.forEach((c) =>
+        print(
+            `    ${c._id}  ${c.kind}  ${c.applicationIds.length} apps  ${c.recordedAt}`,
+        ),
+    );
+
+    summary.push({
+        id: id.toString(),
+        newest: position === 1,
+        groupOfOne: regGroup.length === 1,
+        modelOnly,
+    });
 }
 
 print("\n==================== Summary ====================");
-print("applications found: " + summary.length + " / " + ids.length);
+print(`applications found: ${summary.length} / ${ids.length}`);
 print(
-  "the registration group's newest: " + summary.filter((s) => s.newest).length,
+    `the registration group's newest: ${summary.filter((s) => s.newest).length}`,
 );
 print(
-  "registration groups of one: " + summary.filter((s) => s.groupOfOne).length,
+    `registration groups of one: ${summary.filter((s) => s.groupOfOne).length}`,
 );
 summary.forEach((s) =>
-  print("  " + s.id + "  model-only: " + (s.modelOnly.join(", ") || "(none)")),
+    print(`  ${s.id}  model-only: ${s.modelOnly.join(", ") || "(none)"}`),
 );
