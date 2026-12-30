@@ -86,4 +86,20 @@ internal static class ConflictExplanations
                 field => path == field || path.StartsWith(field + ".", StringComparison.Ordinal)
             )
         );
+
+    /// <summary>
+    /// Whether a conflict accepts this difference: it explains the field, and the field is not one only the model holds.
+    /// A value only the model holds is never accepted, because nothing on the legacy side explains it.
+    /// </summary>
+    public static bool Accepts(
+        DocumentDifferences differences,
+        IReadOnlyCollection<MigrationConflictKind> kinds,
+        string path
+    ) => !differences.ModelOnly.Contains(path) && Explains(kinds, path);
+
+    /// <summary>The differences no recorded conflict accepts.</summary>
+    public static HashSet<string> Unaccepted(
+        DocumentDifferences differences,
+        IReadOnlyCollection<MigrationConflictKind> kinds
+    ) => [.. differences.Paths.Where(path => !Accepts(differences, kinds, path))];
 }

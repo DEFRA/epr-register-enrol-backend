@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using EprRegisterEnrolBackend.AccreditationApi;
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.AdminApi.ModelComparison;
 using EprRegisterEnrolBackend.AdminApi.OperatorJourney;
 using EprRegisterEnrolBackend.Auth;
 using Microsoft.Extensions.Options;
@@ -78,6 +79,8 @@ public static class AdminApiEndpoints
 
         // RA-753: the Operator journey search over the domain-model collections.
         group.MapOperatorJourneyEndpoints();
+        // RA-931: a Legacy application's registration group compared with the model, on request.
+        group.MapModelComparisonEndpoints();
         group.MapPaymentAdminEndpoints();
     }
 

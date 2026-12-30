@@ -1,0 +1,86 @@
+namespace EprRegisterEnrolBackend.AdminApi.ModelComparison;
+
+// RA-931: GET /admin/operator-journey/model-comparisons. Ids, field paths, reason names, version numbers and change
+// reasons; a value only where PersonalData allows it. The shapes are in docs/openapi/admin-api.yaml.
+
+/// <summary>Which identifier the comparison was asked for, and its registration groups, each newest first.</summary>
+public sealed record ModelComparisonDto(
+    string LookupBy,
+    string LookupValue,
+    IReadOnlyList<ModelComparisonGroupDto> Groups,
+    int ApplicationsLeftOut
+);
+
+/// <summary>
+/// One registration group: an organisation's applications with the same <c>registrationId</c>. An application with no
+/// <c>registrationId</c> is a group of one.
+/// </summary>
+public sealed record ModelComparisonGroupDto(
+    string OrganisationId,
+    string? RegistrationId,
+    IReadOnlyList<ApplicationModelComparisonDto> Applications
+);
+
+/// <summary>
+/// One application compared with the model. <c>Outcome</c> is the reconciler's: <c>matching</c>,
+/// <c>acceptedConflicts</c>, <c>withDifferences</c>, <c>notMigrated</c> or <c>unreadable</c>.
+/// </summary>
+public sealed record ApplicationModelComparisonDto(
+    string ApplicationId,
+    string? ApplicationStatus,
+    DateTime? UpdatedAt,
+    string? RegistrationReference,
+    string? AccreditationReference,
+    string Outcome,
+    string? UnreadableKind,
+    IReadOnlyList<ModelComparisonDifferenceDto> Differences,
+    IReadOnlyList<ModelOnlyFieldDto> ModelOnly,
+    IReadOnlyList<ModelComparisonConflictDto> Conflicts
+);
+
+/// <summary>
+/// A field that differs. <c>Kind</c> is <c>modelOnly</c> (the model holds a value the legacy document does not) or
+/// <c>differs</c>. The values are given only for a <c>differs</c> field that is not personal and not inside a list.
+/// </summary>
+public sealed record ModelComparisonDifferenceDto(
+    string Path,
+    string Kind,
+    bool AcceptedByConflict,
+    string? LegacyValue,
+    string? ModelValue
+);
+
+/// <summary>
+/// A value only the model holds, with the classifier's reason and the evidence behind it. <c>Level</c> is
+/// <c>registration</c> or <c>organisation</c>: which shared record holds it, and so which siblings count.
+/// </summary>
+public sealed record ModelOnlyFieldDto(
+    string Path,
+    string Reason,
+    bool Explained,
+    string Level,
+    bool Personal,
+    string? ModelValue,
+    IReadOnlyList<SiblingValueDto> Siblings,
+    RegistrationHistoryDto? RegistrationHistory,
+    OrganisationSourceDto? OrganisationSource
+);
+
+/// <summary>A sibling's own legacy value for the field, against the model's: <c>same</c>, <c>differs</c> or <c>blank</c>.</summary>
+public sealed record SiblingValueDto(string ApplicationId, string Value);
+
+/// <summary>The Registration version that first set the field, and each later version that changed it.</summary>
+public sealed record RegistrationHistoryDto(
+    string RegistrationId,
+    RegistrationVersionChangeDto? FirstSet,
+    IReadOnlyList<RegistrationVersionChangeDto> LaterChanges
+);
+
+/// <summary>A version's number, when it took effect, why it was written, and what it did to the field.</summary>
+public sealed record RegistrationVersionChangeDto(long Version, DateTime ValidFrom, string Reason, string Change);
+
+/// <summary>Organisations are overwritten in place, so there is no history: where the record came from instead.</summary>
+public sealed record OrganisationSourceDto(string System, DateTime? ImportedAt, DateTime UpdatedAt, bool Versioned);
+
+/// <summary>A migration conflict naming the application.</summary>
+public sealed record ModelComparisonConflictDto(string Id, string Kind);

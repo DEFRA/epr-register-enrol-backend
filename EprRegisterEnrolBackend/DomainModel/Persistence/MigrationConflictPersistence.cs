@@ -41,8 +41,11 @@ public class MigrationConflictPersistence(
             .Find(Builders<MigrationConflict>.Filter.Eq(c => c.Kind, kind))
             .ToListAsync(cancellationToken);
 
-    /// <summary>The kinds of conflict recorded for the application.</summary>
-    public Task<List<MigrationConflictKind>> KindsForApplicationAsync(
+    /// <summary>
+    /// The conflicts recorded for the application, as their id and kind: the reconciler needs the kinds, and the admin
+    /// comparison (RA-931) names each conflict too.
+    /// </summary>
+    public Task<List<MigrationConflictRef>> ForApplicationAsync(
         ObjectId applicationId,
         IClientSessionHandle session,
         CancellationToken cancellationToken = default
@@ -52,7 +55,8 @@ public class MigrationConflictPersistence(
                 session,
                 Builders<MigrationConflict>.Filter.AnyEq(c => c.ApplicationIds, applicationId)
             )
-            .Project(c => c.Kind)
+            .SortBy(c => c.Id)
+            .Project(c => new MigrationConflictRef(c.Id, c.Kind))
             .ToListAsync(cancellationToken);
 
     /// <summary>Whether a conflict of <paramref name="kind"/> is already recorded for the application.</summary>

@@ -8,6 +8,9 @@ namespace EprRegisterEnrolBackend.DomainModel.Migration;
 /// Something the migration could not settle by rule alone, held in <c>migrationConflicts</c> for the reconciliation
 /// report (design doc §6.1). Ids, ORS ids and site numbers only: never names, addresses or contact details.
 /// </summary>
+/// <summary>A conflict named by its id and kind only (RA-931), read without loading the whole conflict.</summary>
+public sealed record MigrationConflictRef(ObjectId Id, MigrationConflictKind Kind);
+
 public class MigrationConflict
 {
     [BsonId]
@@ -16,7 +19,7 @@ public class MigrationConflict
     // Required when read back, as RecordedAt and ReExRegistrationId are: every writer sets them, and a document
     // without one fails to load rather than read as the first kind or the year 1 (RA-823's admin search reads them).
     // Only a whole conflict is checked: the migration's own reads (MigrationConflictPersistence's ExistsAsync and
-    // KindsForApplicationAsync) never load one, so an older conflict missing one of these never stops them.
+    // ForApplicationAsync) never load one, so an older conflict missing one of these never stops them.
     [BsonRepresentation(BsonType.String)]
     [BsonRequired]
     public required MigrationConflictKind Kind { get; set; }
