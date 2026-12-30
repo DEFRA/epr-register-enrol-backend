@@ -106,6 +106,28 @@ public class PersonalDataTests
     }
 
     [Fact]
+    public void MayShow_APersonalFieldNestedUnderAPathThatIsNotPersonal_IsFalse()
+    {
+        PersonalData
+            .MayShow("businessPlan", new BsonDocument("contact", new BsonDocument("fullName", "Ann Other")))
+            .Should()
+            .BeFalse();
+        PersonalData.MayShow("notes", new BsonDocument("name", "Ann Other")).Should().BeFalse();
+        PersonalData
+            .MayShow("history", new BsonArray { new BsonDocument("submittedBy", "Ann Other") })
+            .Should()
+            .BeFalse();
+        PersonalData.MayShow("details", new BsonDocument("phoneEmail", "x")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void MayShow_ADocumentWithNoPersonalKeyInside_IsTrue() =>
+        PersonalData
+            .MayShow("businessPlan", new BsonDocument { { "newInfrastructurePercent", 40 }, { "sectionStatus", "Completed" } })
+            .Should()
+            .BeTrue();
+
+    [Fact]
     public void MayShow_AValueThatIsNotPersonal_IsTrue()
     {
         PersonalData.MayShow("permitNumbers", new BsonArray { "EPR/1" }).Should().BeTrue();

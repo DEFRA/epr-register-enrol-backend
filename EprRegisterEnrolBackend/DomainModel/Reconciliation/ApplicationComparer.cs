@@ -36,7 +36,10 @@ internal sealed record ApplicationComparison(
 /// </summary>
 public sealed class ApplicationComparer(
     IMongoDbClientFactory clientFactory,
-    IAccreditationApplicationPersistence applications,
+    // The Legacy collection's own persistence, not IAccreditationApplicationPersistence: after the cut that interface is
+    // the model-backed one, and the comparison would compare the model with itself (as Program does for the admin
+    // search, RA-740).
+    AccreditationApplicationPersistence applications,
     ApplicationReadModel readModel,
     MigrationConflictPersistence conflicts
 )

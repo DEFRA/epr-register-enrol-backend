@@ -104,18 +104,27 @@ internal static partial class PersonalData
         }
 
         return s_personalTopLevel.Contains(names[0])
-            || names.Any(name => s_personal.Contains(name) || name.EndsWith("email", StringComparison.OrdinalIgnoreCase));
+            || names.Any(IsPersonalName);
     }
 
-    /// <summary>Whether a value may be returned for this path: the field is not personal and no string in it is an email.</summary>
-    public static bool MayShow(string path, BsonValue value) => !IsPersonal(path) && !HoldsEmailAddress(value);
+    /// <summary>
+    /// Whether a value may be returned for this path: the field is not personal, no key anywhere inside the value is a
+    /// personal field name (a whole sub-document can be returned under a container's path), and no string in it is an
+    /// email address.
+    /// </summary>
+    public static bool MayShow(string path, BsonValue value) => !IsPersonal(path) && !HoldsPersonalData(value);
 
-    private static bool HoldsEmailAddress(BsonValue value) =>
+    private static bool IsPersonalName(string name) =>
+        s_personal.Contains(name) || name.EndsWith("email", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HoldsPersonalData(BsonValue value) =>
         value switch
         {
             BsonString text => EmailAddress().IsMatch(text.Value),
-            BsonArray items => items.Any(HoldsEmailAddress),
-            BsonDocument document => document.Values.Any(HoldsEmailAddress),
+            BsonArray items => items.Any(HoldsPersonalData),
+            BsonDocument document => document.Any(element =>
+                IsPersonalName(element.Name) || HoldsPersonalData(element.Value)
+            ),
             _ => false,
         };
 
