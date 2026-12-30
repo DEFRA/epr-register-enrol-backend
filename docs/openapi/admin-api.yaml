@@ -1869,7 +1869,7 @@ components:
       type: object
       required: [organisationId, applications]
       properties:
-        organisationId: { type: string, description: "ReEx's organisation id, as on the Legacy application." }
+        organisationId: { type: string, nullable: true, description: "ReEx's organisation id, as on the Legacy application; null when it has none." }
         registrationId: { type: string, nullable: true, description: Null for a group of one with no registrationId. }
         applications:
           type: array
@@ -1903,9 +1903,15 @@ components:
       required: [path, kind, acceptedByConflict]
       properties:
         path: { type: string, example: 'overseasSites.sites[].siteName' }
-        kind: { type: string, enum: [modelOnly, differs] }
+        kind:
+          type: string
+          enum: [modelOnly, legacyOnly, differs]
+          description: |
+            modelOnly: the model holds a value the Legacy document does not (labelled in modelOnly).
+            legacyOnly: the Legacy document holds a value the model does not. differs: both hold it, or a
+            path inside a list. Neither legacyOnly nor differs is explained by this comparison.
         acceptedByConflict: { type: boolean, description: A recorded migration conflict explains it. Never true for modelOnly. }
-        legacyValue: { type: string, nullable: true, description: Only for a differs field that is not personal and not inside a list. }
+        legacyValue: { type: string, nullable: true, description: Only for a legacyOnly or differs field that is not personal and not inside a list. }
         modelValue: { type: string, nullable: true, description: As legacyValue. }
     ModelOnlyField:
       type: object

@@ -4,13 +4,13 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace EprRegisterEnrolBackend.DomainModel.Migration;
 
+/// <summary>A conflict named by its id and kind only (RA-931), read without loading the whole conflict.</summary>
+public sealed record MigrationConflictRef(ObjectId Id, MigrationConflictKind Kind);
+
 /// <summary>
 /// Something the migration could not settle by rule alone, held in <c>migrationConflicts</c> for the reconciliation
 /// report (design doc §6.1). Ids, ORS ids and site numbers only: never names, addresses or contact details.
 /// </summary>
-/// <summary>A conflict named by its id and kind only (RA-931), read without loading the whole conflict.</summary>
-public sealed record MigrationConflictRef(ObjectId Id, MigrationConflictKind Kind);
-
 public class MigrationConflict
 {
     [BsonId]

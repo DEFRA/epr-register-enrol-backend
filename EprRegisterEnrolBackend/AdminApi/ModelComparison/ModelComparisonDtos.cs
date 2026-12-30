@@ -16,7 +16,7 @@ public sealed record ModelComparisonDto(
 /// <c>registrationId</c> is a group of one.
 /// </summary>
 public sealed record ModelComparisonGroupDto(
-    string OrganisationId,
+    string? OrganisationId,
     string? RegistrationId,
     IReadOnlyList<ApplicationModelComparisonDto> Applications
 );
@@ -39,8 +39,10 @@ public sealed record ApplicationModelComparisonDto(
 );
 
 /// <summary>
-/// A field that differs. <c>Kind</c> is <c>modelOnly</c> (the model holds a value the legacy document does not) or
-/// <c>differs</c>. The values are given only for a <c>differs</c> field that is not personal and not inside a list.
+/// A field that differs. <c>Kind</c> is <c>modelOnly</c> (the model holds a value the legacy document does not),
+/// <c>legacyOnly</c> (the legacy document holds a value the model does not) or <c>differs</c> (both hold it, or a path
+/// inside a list). Only model-only values are labelled; the rest are not explained by this comparison. The values are
+/// given only for a field that is not personal and not inside a list, and never for a model-only one.
 /// </summary>
 public sealed record ModelComparisonDifferenceDto(
     string Path,

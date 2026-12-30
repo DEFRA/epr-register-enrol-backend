@@ -235,6 +235,50 @@ public sealed class ModelComparisonServiceTests : IDisposable
         difference.ModelValue.Should().Be("England");
     }
 
+    [Fact]
+    public async Task Compare_AValueOnlyTheLegacyDocumentHolds_IsLegacyOnlyWithItsValue()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        var registration = (await _stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Empty,
+            cancellationToken: Ct
+        ))!;
+        registration.PermitNumbers = [];
+        await _stores.Registrations.Versions.UpdateAsync(
+            registration,
+            registration.Version,
+            ChangeInfo.Of(ChangeReason.ApplicationEdited),
+            cancellationToken: Ct
+        );
+
+        var difference = Only(await ByApplication(id), id)
+            .Differences.Should()
+            .ContainSingle(d => d.Path == "permitNumbers")
+            .Subject;
+
+        difference.Kind.Should().Be("legacyOnly");
+        difference.LegacyValue.Should().Contain("EPR/AB1234");
+        difference.ModelValue.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Compare_AnApplicationWithNoOrganisationId_IsGroupedWithNoOrganisation()
+    {
+        var orphan = ObjectId.GenerateNewId();
+        await _factory
+            .GetCollection<BsonDocument>(LegacyCollection)
+            .InsertOneAsync(
+                new BsonDocument { { "_id", orphan }, { "applicationStatus", "Started" } },
+                cancellationToken: Ct
+            );
+
+        var group = (await ByApplication(orphan)).Groups.Should().ContainSingle().Subject;
+
+        group.OrganisationId.Should().BeNull();
+        group.Applications.Select(a => a.ApplicationId).Should().Equal(orphan.ToString());
+    }
+
     // ---- Evidence: where the value came from ----
 
     [Fact]

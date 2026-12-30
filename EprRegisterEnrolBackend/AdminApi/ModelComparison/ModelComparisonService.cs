@@ -92,7 +92,7 @@ public sealed class ModelComparisonService(
         );
     }
 
-    private sealed record Group(string OrganisationId, string? RegistrationId, List<BsonDocument> Members);
+    private sealed record Group(string? OrganisationId, string? RegistrationId, List<BsonDocument> Members);
 
     // The applications the identifier finds, then every registration group they belong to (for an organisation number,
     // every group of the organisation), each ranked newest first, the group with the newest application first.
@@ -123,7 +123,7 @@ public sealed class ModelComparisonService(
                 .GroupBy(GroupKey)
                 .Where(group => lookup.By == ModelComparisonLookupBy.OrganisationNumber || seedKeys.Contains(group.Key))
                 .Select(group => new Group(
-                    Text(group.First(), "organisationId") ?? string.Empty,
+                    Text(group.First(), "organisationId"),
                     Text(group.First(), "registrationId"),
                     Ranked(group)
                 ))
@@ -261,13 +261,22 @@ public sealed class ModelComparisonService(
 
     private static ModelComparisonDifferenceDto Difference(ApplicationComparison comparison, string path)
     {
-        var modelOnly = comparison.Found.ModelOnly.Contains(path);
+        var accepted = ConflictExplanations.Accepts(comparison.Found, comparison.ConflictKinds, path);
+        if (comparison.Found.ModelOnly.Contains(path))
+        {
+            return new ModelComparisonDifferenceDto(path, "modelOnly", accepted, null, null);
+        }
+
+        var legacy = ModelOnlyClassifier.ValueAt(comparison.Legacy, path);
+        var model = ModelOnlyClassifier.ValueAt(comparison.Projected, path);
+        // A path inside a list has no single value, so it can only be said to differ.
+        var legacyOnly = !BsonDifferences.IsBlank(legacy) && BsonDifferences.IsBlank(model);
         return new ModelComparisonDifferenceDto(
             path,
-            modelOnly ? "modelOnly" : "differs",
-            ConflictExplanations.Accepts(comparison.Found, comparison.ConflictKinds, path),
-            modelOnly ? null : Shown(path, ModelOnlyClassifier.ValueAt(comparison.Legacy, path)),
-            modelOnly ? null : Shown(path, ModelOnlyClassifier.ValueAt(comparison.Projected, path))
+            legacyOnly ? "legacyOnly" : "differs",
+            accepted,
+            Shown(path, legacy),
+            Shown(path, model)
         );
     }
 
@@ -315,7 +324,7 @@ public sealed class ModelComparisonService(
         : "differs";
 
     private static string? Shown(string path, BsonValue? value) =>
-        value is null || !PersonalData.MayShow(path, value) ? null
+        BsonDifferences.IsBlank(value) || !PersonalData.MayShow(path, value!) ? null
         : value is BsonString text ? text.Value
         : value.ToJson(s_relaxed);
 
