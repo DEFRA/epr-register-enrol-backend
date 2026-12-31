@@ -41,7 +41,7 @@ jobs:
       # The Sonar job reuses this coverage instead of running the tests again.
       # It gets the binary file, not the cobertura one: see sonarcloud.yml.
       - name: Upload coverage for Sonar
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-coverage
           path: ./coverage/**/*.coverage
