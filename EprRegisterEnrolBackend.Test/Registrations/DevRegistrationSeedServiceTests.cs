@@ -2,13 +2,11 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
-using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -41,19 +39,7 @@ public sealed class DevRegistrationSeedServiceTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private DevRegistrationSeedService CreateSut() =>
-        new(
-            _store,
-            NullLogger<DevRegistrationSeedService>.Instance,
-            new OrganisationPersistence(_mongo, NullLoggerFactory.Instance)
-        );
-
-    private Task<List<OrganisationEntity>> Organisations() =>
-        _mongo
-            .GetClient()
-            .GetDatabase(_databaseName)
-            .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
-            .Find(Builders<OrganisationEntity>.Filter.Empty)
-            .ToListAsync(Ct);
+        new(_store, NullLogger<DevRegistrationSeedService>.Instance);
 
     private Task<List<RegistrationEntity>> DeltaGreenVersions() =>
         _store.Versions.FindAllCurrentAsync(
@@ -75,55 +61,6 @@ public sealed class DevRegistrationSeedServiceTests : IDisposable
             .Be(DevAccreditationHistorySeedService.DeltaGreen2026RegistrationReference);
         seeded.EntityId.Should().Be(ObjectId.Parse("0e0000000000000000050003"));
         seeded.OrganisationId.Should().Be(ObjectId.Parse("0d0000000000000000050003"));
-    }
-
-    // RA-968: the Admin UI's registration search fails on a link to an organisation that does not exist.
-    [Fact]
-    public async Task SeedAsync_WritesTheOrganisationTheRegistrationLinksTo()
-    {
-        await CreateSut().SeedAsync(Ct);
-
-        var organisation = (await Organisations()).Should().ContainSingle().Subject;
-        organisation.Id.Should().Be((await DeltaGreenVersions()).Single().OrganisationId);
-        organisation.ReExOrganisationId.Should().Be("50003");
-        organisation.OrganisationNumber.Should().Be(50003);
-        organisation.Name.Should().Be("Delta Green Ltd");
-    }
-
-    [Fact]
-    public async Task SeedAsync_RegistrationSeededWithoutItsOrganisation_AddsTheOrganisation()
-    {
-        await _store.SeedIfAbsentAsync(DevRegistrationSeedService.DeltaGreenRegistration(), Ct);
-
-        await CreateSut().SeedAsync(Ct);
-
-        (await Organisations())
-            .Should()
-            .ContainSingle()
-            .Which.Id.Should()
-            .Be(ObjectId.Parse("0d0000000000000000050003"));
-    }
-
-    [Fact]
-    public async Task SeedAsync_OrganisationAlreadyHeld_LeavesItAlone()
-    {
-        var held = new OrganisationEntity
-        {
-            Id = ObjectId.GenerateNewId(),
-            ReExOrganisationId = "50003",
-            Name = "Renamed by a tester",
-        };
-        await _mongo
-            .GetClient()
-            .GetDatabase(_databaseName)
-            .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
-            .InsertOneAsync(held, cancellationToken: Ct);
-
-        await CreateSut().SeedAsync(Ct);
-
-        var only = (await Organisations()).Should().ContainSingle().Subject;
-        only.Id.Should().Be(held.Id);
-        only.Name.Should().Be("Renamed by a tester");
     }
 
     // The dedicated exporters are DevExporterAccreditationSeedService's, so the fe-tests stack can seed them alone.

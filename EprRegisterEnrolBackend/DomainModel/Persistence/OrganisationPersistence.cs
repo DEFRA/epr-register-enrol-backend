@@ -287,29 +287,6 @@ public class OrganisationPersistence(
         return organisation.Id;
     }
 
-    /// <summary>
-    /// RA-968: inserts <paramref name="organisation"/> under the id it carries, unless its ReEx organisation is
-    /// already held. For the dev seeds, whose registrations link to a fixed organisation id.
-    /// </summary>
-    public async Task InsertIfAbsentAsync(
-        OrganisationEntity organisation,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var held = await Collection
-            .Find(
-                Builders<OrganisationEntity>.Filter.Eq(
-                    x => x.ReExOrganisationId,
-                    organisation.ReExOrganisationId
-                )
-            )
-            .AnyAsync(cancellationToken);
-        if (!held)
-        {
-            await Collection.InsertOneAsync(organisation, cancellationToken: cancellationToken);
-        }
-    }
-
     protected override List<CreateIndexModel<OrganisationEntity>> DefineIndexes(
         IndexKeysDefinitionBuilder<OrganisationEntity> builder
     ) =>

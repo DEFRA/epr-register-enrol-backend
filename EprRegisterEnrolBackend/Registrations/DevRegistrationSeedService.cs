@@ -2,7 +2,6 @@ using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
-using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.Organisation.Services;
 
 namespace EprRegisterEnrolBackend.Registrations;
@@ -17,9 +16,7 @@ namespace EprRegisterEnrolBackend.Registrations;
 // dual-write, or changed by a tester) is left alone.
 public class DevRegistrationSeedService(
     RegistrationVersionStore store,
-    ILogger<DevRegistrationSeedService> logger,
-    // Null without DomainModel:ExpandEnabled, which leaves no organisations collection to write to.
-    OrganisationPersistence? organisations = null
+    ILogger<DevRegistrationSeedService> logger
 ) : DevSeedService(logger)
 {
     private const int DeltaGreenOrgId = 50003;
@@ -27,14 +24,6 @@ public class DevRegistrationSeedService(
     protected override async Task SeedCoreAsync(CancellationToken cancellationToken)
     {
         var registration = DeltaGreenRegistration();
-        if (organisations is not null)
-            await organisations.SeedOrganisationAsync(
-                registration,
-                DeltaGreenOrgId,
-                "Delta Green Ltd",
-                cancellationToken
-            );
-
         if (!await store.SeedIfAbsentAsync(registration, cancellationToken))
         {
             Logger.LogInformation(
