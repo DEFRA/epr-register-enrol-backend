@@ -66,12 +66,21 @@ public sealed class ApplicationComparer(
         using var session = await clientFactory
             .GetClient()
             .StartSessionAsync(cancellationToken: cancellationToken);
+        // The caller's token goes to the work, not to WithTransactionAsync (as InsertRaceRetry does, RA-941): the driver
+        // aborts with the token it is given, so a cancelled one would skip the abort and leave the snapshot transaction
+        // open on the server for 60 s. Inside an HTTP request (RA-931) a cancel is routine. The check after the work
+        // throws inside the transaction, so the driver aborts it and rethrows.
         return await session.WithTransactionAsync(
-            (s, token) => CompareInSnapshotAsync(id, s, token),
+            async (s, _) =>
+            {
+                var comparison = await CompareInSnapshotAsync(id, s, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                return comparison;
+            },
             // The shared options (primary reads, see DomainModelTransactions), with a snapshot so every collection is
             // read at one point in time.
             DomainModelTransactions.Options.With(readConcern: ReadConcern.Snapshot),
-            cancellationToken
+            CancellationToken.None
         );
     }
 

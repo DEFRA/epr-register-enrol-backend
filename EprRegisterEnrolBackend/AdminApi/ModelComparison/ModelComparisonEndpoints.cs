@@ -8,8 +8,9 @@ namespace EprRegisterEnrolBackend.AdminApi.ModelComparison;
 /// <summary>
 /// RA-931: <c>GET /admin/operator-journey/model-comparisons</c>, a Legacy application's registration group compared
 /// with the domain model on request, found by exactly one of <c>applicationId</c>, <c>registrationNumber</c>,
-/// <c>accreditationNumber</c> or <c>organisationNumber</c>. Mapped on the admin group, so it has the admin client
-/// policy, access log, rate limit and query time limit. Read-only.
+/// <c>accreditationNumber</c>, <c>organisationNumber</c> or <c>organisationId</c>. Mapped on the admin group, so it has
+/// the admin client policy, access log and rate limit. The lookup's own queries carry the query time limit; the
+/// comparisons themselves are bounded by the service's overall deadline and its limit of 50 applications. Read-only.
 /// </summary>
 public static class ModelComparisonEndpoints
 {
@@ -23,6 +24,7 @@ public static class ModelComparisonEndpoints
         ["registrationNumber"] = ModelComparisonLookupBy.RegistrationNumber,
         ["accreditationNumber"] = ModelComparisonLookupBy.AccreditationNumber,
         ["organisationNumber"] = ModelComparisonLookupBy.OrganisationNumber,
+        ["organisationId"] = ModelComparisonLookupBy.OrganisationId,
     };
 
     internal static void MapModelComparisonEndpoints(this RouteGroupBuilder admin) =>

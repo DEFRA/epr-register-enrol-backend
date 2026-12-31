@@ -59,6 +59,24 @@ public class MigrationConflictPersistence(
             .Project(c => new MigrationConflictRef(c.Id, c.Kind))
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// RA-931: every conflict that names the application, as the admin conflict search does: it lists the application or
+    /// kept its values (<c>winnerApplicationId</c>). Separate from <see cref="ForApplicationAsync"/>, which decides what
+    /// the reconciler accepts and so must not change.
+    /// </summary>
+    public Task<List<MigrationConflictRef>> NamingApplicationAsync(
+        ObjectId applicationId,
+        CancellationToken cancellationToken = default
+    ) =>
+        Collection
+            .Find(
+                Builders<MigrationConflict>.Filter.AnyEq(c => c.ApplicationIds, applicationId)
+                    | Builders<MigrationConflict>.Filter.Eq(c => c.WinnerApplicationId, applicationId)
+            )
+            .SortBy(c => c.Id)
+            .Project(c => new MigrationConflictRef(c.Id, c.Kind))
+            .ToListAsync(cancellationToken);
+
     /// <summary>Whether a conflict of <paramref name="kind"/> is already recorded for the application.</summary>
     public Task<bool> ExistsAsync(
         MigrationConflictKind kind,

@@ -5,8 +5,9 @@ using MongoDB.Bson;
 namespace EprRegisterEnrolBackend.Test.AdminApi;
 
 // RA-931: the model comparison's copy of the Admin UI's personal-data rule (epr-register-enrol-admin,
-// src/server/common/helpers/mask-personal-data.js). The lists below are that file's, as of its main at ed4bf99. When
-// the Admin UI's list changes, this test is what says the copy must change too.
+// src/server/common/helpers/mask-personal-data.js). The lists below are that file's, as of its main at ed4bf99. This
+// test catches an edit to the backend's copy only. A change to the Admin UI's list is caught by the matching pin in
+// the Admin UI's own tests, which names PersonalData.cs: change both together.
 public class PersonalDataTests
 {
     [Fact]

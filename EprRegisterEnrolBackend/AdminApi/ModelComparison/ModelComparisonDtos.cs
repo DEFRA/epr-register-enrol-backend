@@ -3,10 +3,17 @@ namespace EprRegisterEnrolBackend.AdminApi.ModelComparison;
 // RA-931: GET /admin/operator-journey/model-comparisons. Ids, field paths, reason names, version numbers and change
 // reasons; a value only where PersonalData allows it. The shapes are in docs/openapi/admin-api.yaml.
 
-/// <summary>Which identifier the comparison was asked for, and its registration groups, each newest first.</summary>
+/// <summary>
+/// Which identifier the comparison was asked for, and its registration groups, each ranked as the migrator ranks it
+/// (approved first, then most recently updated). <c>LegacyState</c> is <c>current</c>, <c>frozen</c> (after the cut
+/// Legacy no longer changes) or <c>notDualWritten</c> (Legacy and the model drift by design): in the last two a
+/// difference can be an ordinary edit. <c>ApplicationsLeftOut</c> counts what was found but not compared, over the limit
+/// of 50 or past the time limit.
+/// </summary>
 public sealed record ModelComparisonDto(
     string LookupBy,
     string LookupValue,
+    string LegacyState,
     IReadOnlyList<ModelComparisonGroupDto> Groups,
     int ApplicationsLeftOut
 );
@@ -54,7 +61,8 @@ public sealed record ModelComparisonDifferenceDto(
 
 /// <summary>
 /// A value only the model holds, with the classifier's reason and the evidence behind it. <c>Level</c> is
-/// <c>registration</c> or <c>organisation</c>: which shared record holds it, and so which siblings count.
+/// <c>registration</c>, <c>organisation</c> or <c>application</c> (the application or its accreditation): the record the
+/// projection takes it from. Only a registration field has a history, and only an organisation field a source.
 /// </summary>
 public sealed record ModelOnlyFieldDto(
     string Path,

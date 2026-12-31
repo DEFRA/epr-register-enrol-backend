@@ -1131,8 +1131,10 @@ paths:
         and the migration conflicts that name the application.
 
         Read-only. Values are returned only for fields that are not personal data, by the Admin UI's
-        rule (`mask-personal-data.js`); no string that looks like an email address is returned. At
-        most 50 applications are compared; `applicationsLeftOut` counts the rest.
+        rule (`mask-personal-data.js`); no string that looks like an email address, and no sub-document holding
+        a personal field, is returned. At most 50 applications are compared, within an overall time limit
+        kept under the Admin UI's client timeout; `applicationsLeftOut` counts the rest. The conflicts that
+        name each application (listing it, or kept its values) are given whatever its outcome.
 
         Needs the domain-model collections (`DomainModel:ExpandEnabled`); without them it answers
         `404` `domain_model_off`.
@@ -1143,7 +1145,9 @@ paths:
           schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
         - name: registrationNumber
           in: query
-          description: A Legacy application's `registrationReference`, exactly.
+          description: |
+            A Legacy application's `registrationReference`, exactly, or the current Registration's
+            `registrationNumber` in the model, so a number only the model holds still finds the applications.
           schema: { type: string, minLength: 1, maxLength: 100 }
         - name: accreditationNumber
           in: query
@@ -1151,8 +1155,14 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 100 }
         - name: organisationNumber
           in: query
-          description: The organisation's number (`orgId` on a Legacy application).
-          schema: { type: integer, minimum: 0 }
+          description: |
+            The organisation's number: `orgId` on a Legacy application, or `organisationNumber` on the model's
+            Organisation, so a number only the model holds still finds the applications.
+          schema: { type: integer, minimum: 0, maximum: 2147483647 }
+        - name: organisationId
+          in: query
+          description: ReEx's organisation id (`organisationId` on a Legacy application). Every group of the organisation.
+          schema: { type: string, minLength: 1, maxLength: 100 }
       responses:
         '200':
           description: The registration groups found, each compared. No groups when nothing matched.
@@ -1857,17 +1867,24 @@ components:
     # ---- shared ---------------------------------------------------------------------------
     ModelComparison:
       type: object
-      required: [lookupBy, lookupValue, groups, applicationsLeftOut]
+      required: [lookupBy, lookupValue, legacyState, groups, applicationsLeftOut]
       properties:
-        lookupBy: { type: string, enum: [applicationId, registrationNumber, accreditationNumber, organisationNumber] }
+        lookupBy: { type: string, enum: [applicationId, registrationNumber, accreditationNumber, organisationNumber, organisationId] }
         lookupValue: { type: string }
+        legacyState:
+          type: string
+          enum: [current, frozen, notDualWritten]
+          description: |
+            current: Legacy is kept in step with the model. frozen: after the cut (LegacyWrites off) Legacy no
+            longer changes. notDualWritten: DualWrite is off, so the two drift by design. In the last two a
+            difference can be an ordinary edit rather than a migration problem.
         groups:
           type: array
           items: { $ref: '#/components/schemas/ModelComparisonGroup' }
-        applicationsLeftOut: { type: integer, description: 'Applications found but not compared, over the limit of 50.' }
+        applicationsLeftOut: { type: integer, description: 'Applications found but not compared: over the limit of 50, or past the time limit.' }
     ModelComparisonGroup:
       type: object
-      required: [organisationId, applications]
+      required: [organisationId, registrationId, applications]
       properties:
         organisationId: { type: string, nullable: true, description: "ReEx's organisation id, as on the Legacy application; null when it has none." }
         registrationId: { type: string, nullable: true, description: Null for a group of one with no registrationId. }
@@ -1877,7 +1894,7 @@ components:
           items: { $ref: '#/components/schemas/ApplicationModelComparison' }
     ApplicationModelComparison:
       type: object
-      required: [applicationId, outcome, differences, modelOnly, conflicts]
+      required: [applicationId, applicationStatus, updatedAt, registrationReference, accreditationReference, outcome, unreadableKind, differences, modelOnly, conflicts]
       properties:
         applicationId: { type: string }
         applicationStatus: { type: string, nullable: true }
@@ -1897,10 +1914,11 @@ components:
           items: { $ref: '#/components/schemas/ModelOnlyField' }
         conflicts:
           type: array
+          description: Every conflict that names the application, whatever its outcome.
           items: { $ref: '#/components/schemas/ModelComparisonConflict' }
     ModelComparisonDifference:
       type: object
-      required: [path, kind, acceptedByConflict]
+      required: [path, kind, acceptedByConflict, legacyValue, modelValue]
       properties:
         path: { type: string, example: 'overseasSites.sites[].siteName' }
         kind:
@@ -1915,12 +1933,19 @@ components:
         modelValue: { type: string, nullable: true, description: As legacyValue. }
     ModelOnlyField:
       type: object
-      required: [path, reason, explained, level, personal, siblings]
+      required: [path, reason, explained, level, personal, modelValue, siblings, registrationHistory, organisationSource]
       properties:
         path: { type: string }
         reason: { type: string, enum: [SiblingHoldsValue, PreviousNumberOfSibling, DerivedFromFlag, SeededFromReEx, NoSource] }
         explained: { type: boolean, description: Every reason but NoSource. }
-        level: { type: string, enum: [registration, organisation], description: "Which shared record holds the field, and so which siblings count." }
+        level:
+          type: string
+          enum: [registration, organisation, application]
+          description: |
+            The record the projection takes the field from: the Registration, the Organisation, or the
+            application or its accreditation. Only a registration field has a history, and only an
+            organisation field a source. Siblings are those of the registration for a registration field, of
+            the organisation otherwise.
         personal: { type: boolean }
         modelValue: { type: string, nullable: true, description: Null when the field is personal. }
         siblings:
@@ -1935,7 +1960,7 @@ components:
           type: object
           nullable: true
           description: For a registration-level field.
-          required: [registrationId, laterChanges]
+          required: [registrationId, firstSet, laterChanges]
           properties:
             registrationId: { type: string, description: "The Registration's entityId." }
             firstSet: { type: object, allOf: [{ $ref: '#/components/schemas/RegistrationVersionChange' }], nullable: true }
@@ -1946,7 +1971,7 @@ components:
           type: object
           nullable: true
           description: For an organisation-level field. Organisations are not versioned.
-          required: [system, updatedAt, versioned]
+          required: [system, importedAt, updatedAt, versioned]
           properties:
             system: { type: string, enum: [Application, ReEx] }
             importedAt: { type: string, nullable: true, format: date-time }

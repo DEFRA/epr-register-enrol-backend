@@ -21,6 +21,7 @@ public enum ModelComparisonLookupBy
     RegistrationNumber,
     AccreditationNumber,
     OrganisationNumber,
+    OrganisationId,
 }
 
 /// <summary>What to compare: the registration groups of the applications this identifier finds.</summary>
@@ -38,12 +39,29 @@ public sealed class ModelComparisonService(
     ApplicationComparer comparer,
     ApplicationGroupStores stores,
     IOptions<ServiceClientsConfig> config,
+    IOptions<DomainModelConfig> domainModel,
+    TimeProvider clock,
     ILogger<ModelComparisonService> logger
 )
 {
     private const string Approved = "Approved";
+    private const string PreviousRegistrationNumbers = "previousRegistrationNumbers";
 
     private static readonly JsonWriterSettings s_relaxed = new() { OutputMode = JsonOutputMode.RelaxedExtendedJson };
+
+    // The Legacy fields ApplicationProjection takes from the Organisation. Registration-level fields are the
+    // classifier's (ModelOnlyClassifier.IsRegistrationField); every other field comes from the application or its
+    // accreditation.
+    private static readonly HashSet<string> s_organisationFields =
+    [
+        "orgId",
+        "organisationName",
+        "companiesHouseNumber",
+        "companyRegisteredAddress",
+        "companyRegisterAddressPostcode",
+        "isUkRegisteredAddress",
+        "submitterContactDetails",
+    ];
 
     private static readonly ProjectionDefinition<BsonDocument> s_summary = Builders<BsonDocument>
         .Projection.Include("_id")
@@ -57,6 +75,12 @@ public sealed class ModelComparisonService(
     /// <summary>The most applications one lookup compares; the rest are counted, not compared.</summary>
     internal int MaxApplications { get; init; } = 50;
 
+    /// <summary>
+    /// How long one lookup may spend comparing, kept under the Admin UI's 12 s client timeout so the caller gets what was
+    /// compared, with the rest counted, rather than nothing. An application started before it passes is finished.
+    /// </summary>
+    internal TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(9);
+
     public async Task<ModelComparisonDto> CompareAsync(
         ModelComparisonLookup lookup,
         CancellationToken cancellationToken
@@ -64,47 +88,63 @@ public sealed class ModelComparisonService(
     {
         var groups = await GroupsAsync(lookup, cancellationToken);
         var total = groups.Sum(group => group.Members.Count);
-        var budget = MaxApplications;
+        var stopAt = clock.GetUtcNow() + Deadline;
+        var comparedCount = 0;
         var compared = new List<ModelComparisonGroupDto>();
         foreach (var group in groups)
         {
-            if (budget == 0)
-            {
-                break;
-            }
-
-            var members = group.Members.Take(budget).ToList();
-            budget -= members.Count;
             var applications = new List<ApplicationModelComparisonDto>();
-            foreach (var member in members)
+            foreach (var member in group.Members)
             {
+                if (comparedCount == MaxApplications || clock.GetUtcNow() >= stopAt)
+                {
+                    break;
+                }
+
                 applications.Add(await CompareApplicationAsync(member, cancellationToken));
+                comparedCount++;
             }
 
-            compared.Add(new ModelComparisonGroupDto(group.OrganisationId, group.RegistrationId, applications));
+            if (applications.Count > 0)
+            {
+                compared.Add(new ModelComparisonGroupDto(group.OrganisationId, group.RegistrationId, applications));
+            }
         }
 
         return new ModelComparisonDto(
             JsonNamingPolicy.CamelCase.ConvertName(lookup.By.ToString()),
             lookup.Value,
+            LegacyState(),
             compared,
-            total - (MaxApplications - budget)
+            total - comparedCount
         );
+    }
+
+    // Whether Legacy is still kept in step with the model. After the cut Legacy no longer changes, and without dual-write
+    // the two drift by design: either way a difference can be an ordinary edit, which the page says.
+    private string LegacyState()
+    {
+        if (!domainModel.Value.LegacyWrites)
+        {
+            return "frozen";
+        }
+
+        return domainModel.Value.DualWrite ? "current" : "notDualWritten";
     }
 
     private sealed record Group(string? OrganisationId, string? RegistrationId, List<BsonDocument> Members);
 
-    // The applications the identifier finds, then every registration group they belong to (for an organisation number,
-    // every group of the organisation), each ranked newest first, the group with the newest application first.
+    // The applications the identifier finds, then every registration group they belong to (for an organisation, every
+    // group of it), each ranked as the migrator ranks it, the group with the first-ranked application first.
     private async Task<List<Group>> GroupsAsync(ModelComparisonLookup lookup, CancellationToken cancellationToken)
     {
-        if (SeedFilter(lookup) is not { } seedFilter)
+        var options = new FindOptions { MaxTime = config.Value.QueryTimeout };
+        if (await SeedFilterAsync(lookup, options, cancellationToken) is not { } seedFilter)
         {
             return [];
         }
 
         var legacy = clientFactory.GetCollection<BsonDocument>(DomainModelCollections.LegacyApplications);
-        var options = new FindOptions { MaxTime = config.Value.QueryTimeout };
         var seeds = await legacy.Find(seedFilter, options).Project(s_summary).ToListAsync(cancellationToken);
         if (seeds.Count == 0)
         {
@@ -116,12 +156,14 @@ public sealed class ModelComparisonService(
             .Find(Builders<BsonDocument>.Filter.In("organisationId", organisations), options)
             .Project(s_summary)
             .ToListAsync(cancellationToken);
+        var wholeOrganisation =
+            lookup.By is ModelComparisonLookupBy.OrganisationNumber or ModelComparisonLookupBy.OrganisationId;
         var seedKeys = seeds.Select(GroupKey).ToHashSet();
         return
         [
             .. members
                 .GroupBy(GroupKey)
-                .Where(group => lookup.By == ModelComparisonLookupBy.OrganisationNumber || seedKeys.Contains(group.Key))
+                .Where(group => wholeOrganisation || seedKeys.Contains(group.Key))
                 .Select(group => new Group(
                     Text(group.First(), "organisationId"),
                     Text(group.First(), "registrationId"),
@@ -131,18 +173,64 @@ public sealed class ModelComparisonService(
         ];
     }
 
-    private static FilterDefinition<BsonDocument>? SeedFilter(ModelComparisonLookup lookup)
+    // A registration or organisation number is matched on the Legacy documents and on the model too: a number only the
+    // model holds is one of the differences this exists to show, so it must still find the applications.
+    private async Task<FilterDefinition<BsonDocument>?> SeedFilterAsync(
+        ModelComparisonLookup lookup,
+        FindOptions options,
+        CancellationToken cancellationToken
+    )
     {
         var filter = Builders<BsonDocument>.Filter;
-        return lookup.By switch
+        switch (lookup.By)
         {
-            ModelComparisonLookupBy.ApplicationId => ObjectId.TryParse(lookup.Value, out var id)
-                ? filter.Eq("_id", id)
-                : null,
-            ModelComparisonLookupBy.RegistrationNumber => filter.Eq("registrationReference", lookup.Value),
-            ModelComparisonLookupBy.AccreditationNumber => filter.Eq("accreditationReference", lookup.Value),
-            _ => int.TryParse(lookup.Value, out var number) ? filter.Eq("orgId", number) : null,
-        };
+            case ModelComparisonLookupBy.ApplicationId:
+                return ObjectId.TryParse(lookup.Value, out var id) ? filter.Eq("_id", id) : null;
+            case ModelComparisonLookupBy.AccreditationNumber:
+                return filter.Eq("accreditationReference", lookup.Value);
+            case ModelComparisonLookupBy.OrganisationId:
+                return filter.Eq("organisationId", lookup.Value);
+            case ModelComparisonLookupBy.RegistrationNumber:
+                var registrations = await ModelIdsAsync(
+                    DomainModelCollections.RegistrationVersions,
+                    filter.Eq("registrationNumber", lookup.Value) & filter.Eq("isCurrent", true),
+                    "reExRegistrationId",
+                    options,
+                    cancellationToken
+                );
+                return filter.Eq("registrationReference", lookup.Value) | filter.In("registrationId", registrations);
+            default:
+                if (!int.TryParse(lookup.Value, out var number))
+                {
+                    return null;
+                }
+
+                var reExOrganisations = await ModelIdsAsync(
+                    DomainModelCollections.Organisations,
+                    filter.Eq("organisationNumber", number),
+                    "reExOrganisationId",
+                    options,
+                    cancellationToken
+                );
+                return filter.Eq("orgId", number) | filter.In("organisationId", reExOrganisations);
+        }
+    }
+
+    // The ReEx ids the model's records hold for a number, which is how the Legacy documents name them.
+    private async Task<List<string>> ModelIdsAsync(
+        string collection,
+        FilterDefinition<BsonDocument> filter,
+        string field,
+        FindOptions options,
+        CancellationToken cancellationToken
+    )
+    {
+        var found = await clientFactory
+            .GetCollection<BsonDocument>(collection)
+            .Find(filter, options)
+            .Project(Builders<BsonDocument>.Projection.Include(field))
+            .ToListAsync(cancellationToken);
+        return [.. found.Select(d => Text(d, field)).OfType<string>().Distinct()];
     }
 
     // An organisation's applications with the same registrationId; one with none is a group of one, as the
@@ -174,11 +262,11 @@ public sealed class ModelComparisonService(
 
         private static bool IsApproved(BsonDocument application) => Text(application, "applicationStatus") == Approved;
 
-        private static DateTime UpdatedAt(BsonDocument application) =>
-            application.GetValue("updatedAt", BsonNull.Value) is BsonDateTime updated
-                ? updated.ToUniversalTime()
-                : DateTime.MinValue;
+        private static DateTime UpdatedAt(BsonDocument application) => UpdatedAtOf(application) ?? DateTime.MinValue;
     }
+
+    private static DateTime? UpdatedAtOf(BsonDocument application) =>
+        application.GetValue("updatedAt", BsonNull.Value) is BsonDateTime updated ? updated.ToUniversalTime() : null;
 
     private async Task<ApplicationModelComparisonDto> CompareApplicationAsync(
         BsonDocument summary,
@@ -186,53 +274,52 @@ public sealed class ModelComparisonService(
     )
     {
         var id = summary["_id"];
-        ApplicationComparison? comparison;
+        // Question 4 is answered for every application, whatever the comparison finds or whether it can run.
+        IReadOnlyList<ModelComparisonConflictDto> conflicts = id is BsonObjectId named
+            ? [
+                .. (await stores.Conflicts.NamingApplicationAsync(named.Value, cancellationToken)).Select(c =>
+                    new ModelComparisonConflictDto(c.Id.ToString(), c.Kind.ToString())
+                ),
+            ]
+            : [];
         try
         {
-            comparison = id is BsonObjectId objectId
+            var comparison = id is BsonObjectId objectId
                 ? await comparer.CompareAsync(objectId.Value, cancellationToken)
                 : null;
+            if (comparison is null)
+            {
+                return Summary(summary, "notMigrated", null, [], [], conflicts);
+            }
+
+            var history = new RegistrationHistory(stores, comparison.Sources, cancellationToken);
+            var modelOnly = new List<ModelOnlyFieldDto>();
+            foreach (var finding in comparison.ModelOnly)
+            {
+                modelOnly.Add(await ModelOnlyAsync(comparison, finding, history));
+            }
+
+            return Summary(
+                summary,
+                Outcome(comparison.Found, comparison.ConflictKinds),
+                null,
+                [.. comparison.Found.Paths.Order(StringComparer.Ordinal).Select(path => Difference(comparison, path))],
+                modelOnly,
+                conflicts
+            );
         }
-        // One application that cannot be read or projected is shown as unreadable, not a reason to lose the page.
+        // One application that cannot be read, projected or explained is shown as unreadable, not a reason to lose the
+        // page. Only the error's kind and where it was thrown are logged: the message can quote document values (design
+        // doc §6.1, MongoErrors).
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            var kind = MongoErrors.Kind(ex);
             logger.LogError(
-                ex,
-                "Admin model comparison: application {ApplicationId} can't be compared: {Kind}",
+                "Admin model comparison: application {ApplicationId} can't be compared: {Error}",
                 id.ToString(),
-                kind
+                MongoErrors.Describe(ex)
             );
-            return Summary(summary, "unreadable", kind, [], [], []);
+            return Summary(summary, "unreadable", MongoErrors.Kind(ex), [], [], conflicts);
         }
-
-        if (comparison is null)
-        {
-            return Summary(summary, "notMigrated", null, [], [], []);
-        }
-
-        var found = comparison.Found;
-        var kinds = comparison.ConflictKinds;
-        var outcome = Outcome(found, kinds);
-        var differences = found
-            .Paths.Order(StringComparer.Ordinal)
-            .Select(path => Difference(comparison, path))
-            .ToList();
-        var history = new RegistrationHistory(stores, comparison.Sources, cancellationToken);
-        var modelOnly = new List<ModelOnlyFieldDto>();
-        foreach (var finding in comparison.ModelOnly)
-        {
-            modelOnly.Add(await ModelOnlyAsync(comparison, finding, history));
-        }
-
-        return Summary(
-            summary,
-            outcome,
-            null,
-            differences,
-            modelOnly,
-            [.. comparison.Conflicts.Select(c => new ModelComparisonConflictDto(c.Id.ToString(), c.Kind.ToString()))]
-        );
     }
 
     private static ApplicationModelComparisonDto Summary(
@@ -246,7 +333,7 @@ public sealed class ModelComparisonService(
         new(
             summary["_id"].ToString()!,
             Text(summary, "applicationStatus"),
-            summary.GetValue("updatedAt", BsonNull.Value) is BsonDateTime updated ? updated.ToUniversalTime() : null,
+            UpdatedAtOf(summary),
             Text(summary, "registrationReference"),
             Text(summary, "accreditationReference"),
             outcome,
@@ -285,13 +372,13 @@ public sealed class ModelComparisonService(
     {
         var path = finding.Path;
         var modelValue = ModelOnlyClassifier.ValueAt(comparison.Projected, path);
-        var registrationLevel = ModelOnlyClassifier.IsRegistrationField(path);
+        var level = LevelOf(path);
         var organisation = comparison.Sources.Organisation;
         return new ModelOnlyFieldDto(
             path,
             finding.Reason.ToString(),
             ModelOnlyClassifier.IsExplained(finding.Reason),
-            registrationLevel ? "registration" : "organisation",
+            level,
             PersonalData.IsPersonal(path),
             Shown(path, modelValue),
             [
@@ -299,11 +386,11 @@ public sealed class ModelComparisonService(
                     .SiblingsThatCount(comparison.Legacy, [.. comparison.Siblings], path)
                     .Select(sibling => new SiblingValueDto(
                         sibling["_id"].ToString()!,
-                        Match(modelValue, ModelOnlyClassifier.ValueAt(sibling, path))
+                        SiblingMatch(path, modelValue, sibling)
                     )),
             ],
-            registrationLevel ? await history.ForAsync(path) : null,
-            !registrationLevel && organisation is not null
+            level == "registration" ? await history.ForAsync(path) : null,
+            level == "organisation" && organisation is not null
                 ? new OrganisationSourceDto(
                     organisation.Source.System.ToString(),
                     organisation.Source.ImportedAt,
@@ -312,6 +399,17 @@ public sealed class ModelComparisonService(
                 )
                 : null
         );
+    }
+
+    // Which shared record the projection takes the field from.
+    private static string LevelOf(string path)
+    {
+        if (ModelOnlyClassifier.IsRegistrationField(path))
+        {
+            return "registration";
+        }
+
+        return s_organisationFields.Contains(path.Split('.')[0]) ? "organisation" : "application";
     }
 
     // The reconciler's outcome for an application it could compare.
@@ -325,7 +423,43 @@ public sealed class ModelComparisonService(
         return ConflictExplanations.Unaccepted(found, kinds).Count == 0 ? "acceptedConflicts" : "withDifferences";
     }
 
-    // Compared, never returned: the person sees whether a sibling's own value is the model's.
+    // Compared, never returned: the person sees whether a sibling's own value is the model's. A previous registration
+    // number is judged as PreviousNumberOfSibling judges it: held when it is the sibling's own registrationReference or
+    // one of its previous numbers.
+    private static string SiblingMatch(string path, BsonValue? modelValue, BsonDocument sibling)
+    {
+        if (path != PreviousRegistrationNumbers)
+        {
+            return Match(modelValue, ModelOnlyClassifier.ValueAt(sibling, path));
+        }
+
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        AddText(held, sibling.GetValue("registrationReference", BsonNull.Value));
+        if (sibling.GetValue(PreviousRegistrationNumbers, BsonNull.Value) is BsonArray previous)
+        {
+            foreach (var number in previous)
+            {
+                AddText(held, number);
+            }
+        }
+
+        if (held.Count == 0)
+        {
+            return "blank";
+        }
+
+        var numbers = modelValue is BsonArray list ? list.Where(n => n.IsString).Select(n => n.AsString) : [];
+        return numbers.Any(held.Contains) ? "same" : "differs";
+    }
+
+    private static void AddText(HashSet<string> held, BsonValue value)
+    {
+        if (value is BsonString { Value.Length: > 0 } text)
+        {
+            held.Add(text.Value);
+        }
+    }
+
     private static string Match(BsonValue? modelValue, BsonValue? siblingValue)
     {
         if (BsonDifferences.IsBlank(siblingValue))

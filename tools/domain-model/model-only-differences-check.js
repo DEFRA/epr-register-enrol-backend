@@ -135,6 +135,21 @@ const rank = (a, b) =>
 
 const reasonOf = (version) => version.lastChange?.reason || "(no lastChange)";
 
+// What a version did to the field, as the endpoint's RegistrationHistory.ChangeTo says it: nothing when both are
+// blank or equal, "set" when only the previous one is blank, "cleared" when only this one is.
+function changeTo(previous, value, ignoreCase) {
+    if (blank(previous) && blank(value)) {
+        return null;
+    }
+    if (blank(previous)) {
+        return "set";
+    }
+    if (blank(value)) {
+        return "cleared";
+    }
+    return same(previous, value, ignoreCase) === "same" ? null : "changed";
+}
+
 // Q3 for a registration-level field: the version that first set it, then each later change.
 function printRegistrationHistory(registrationVersions, map) {
     const first = registrationVersions.find((v) => !blank(at(v, map.model)));
@@ -151,12 +166,12 @@ function printRegistrationHistory(registrationVersions, map) {
     for (const v of registrationVersions.filter(
         (version) => version.version > first.version,
     )) {
-        const cmp = same(at(v, map.model), previous, map.ignoreCase);
-        if (cmp !== "same") {
-            const change = cmp === "n/a" ? "cleared" : "changed";
+        const value = at(v, map.model);
+        const change = changeTo(previous, value, map.ignoreCase);
+        if (change) {
             print(`       v${v.version} ${change} by ${reasonOf(v)}`);
         }
-        previous = at(v, map.model);
+        previous = value;
     }
 }
 

@@ -13,6 +13,7 @@ using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Test.DomainModel.Reconciliation;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -62,17 +63,45 @@ public sealed class ModelComparisonServiceTests : IDisposable
 
     public void Dispose() => _factory.GetClient().DropDatabase(_databaseName);
 
-    private ModelComparisonService Service(int maxApplications = 50) =>
+    private readonly CapturingLogger _logs = new();
+
+    private ModelComparisonService Service(
+        int maxApplications = 50,
+        DomainModelConfig? domainModel = null,
+        TimeSpan? deadline = null
+    ) =>
         new(
             _factory,
             new ApplicationComparer(_factory, _applications, new ApplicationReadModel(_stores), _stores.Conflicts),
             _stores,
             Options.Create(new ServiceClientsConfig()),
-            NullLogger<ModelComparisonService>.Instance
+            Options.Create(domainModel ?? new DomainModelConfig { DualWrite = true }),
+            TimeProvider.System,
+            _logs
         )
         {
             MaxApplications = maxApplications,
+            Deadline = deadline ?? TimeSpan.FromMinutes(5),
         };
+
+    // What the service logged, exception included, so a test can check nothing from the document reaches the log.
+    private sealed class CapturingLogger : ILogger<ModelComparisonService>
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Entries.Add((logLevel, formatter(state, exception), exception));
+    }
 
     private async Task<ObjectId> CreateAsync(AccreditationApplicationModel application) =>
         (await _applications.CreateAsync(application))!.Id!.Value;
@@ -600,6 +629,240 @@ public sealed class ModelComparisonServiceTests : IDisposable
             .LaterChanges.Select(c => (c.Version, c.Change, c.Reason))
             .Should()
             .Equal((2L, "cleared", nameof(ChangeReason.ApplicationEdited)), (3L, "set", nameof(ChangeReason.ReExRefresh)));
+    }
+
+    // ---- masante's review (RA-931) ----
+
+    private const string ReExOrganisationId = "6512a0f0c0ffee0000000001";
+
+    private Task InsertConflictAsync(ObjectId conflictId, BsonArray applicationIds, ObjectId? winner = null)
+    {
+        var conflict = new BsonDocument
+        {
+            { "_id", conflictId },
+            { "kind", "SeededDetailsDiffer" },
+            { "reExRegistrationId", "R25ER5009999998PL" },
+            { "applicationIds", applicationIds },
+            { "recordedAt", Day1 },
+        };
+        if (winner is { } kept)
+        {
+            conflict["winnerApplicationId"] = kept;
+        }
+
+        return _factory
+            .GetCollection<BsonDocument>(DomainModelCollections.MigrationConflicts)
+            .InsertOneAsync(conflict, cancellationToken: Ct);
+    }
+
+    [Fact]
+    public async Task Compare_AMatchingApplicationAConflictNames_StillListsTheConflict()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        var conflictId = ObjectId.GenerateNewId();
+        await InsertConflictAsync(conflictId, [id]);
+
+        var application = Only(await ByApplication(id), id);
+
+        application.Outcome.Should().Be("matching");
+        application.Conflicts.Should().Equal(new ModelComparisonConflictDto(conflictId.ToString(), "SeededDetailsDiffer"));
+    }
+
+    [Fact]
+    public async Task Compare_AnApplicationNotMigrated_StillListsTheConflictsNamingIt()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        var conflictId = ObjectId.GenerateNewId();
+        await InsertConflictAsync(conflictId, [id]);
+
+        var application = Only(await ByApplication(id), id);
+
+        application.Outcome.Should().Be("notMigrated");
+        application.Conflicts.Select(c => c.Id).Should().Equal(conflictId.ToString());
+    }
+
+    [Fact]
+    public async Task Compare_TheApplicationAConflictKept_IsNamedByThatConflict()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        var conflictId = ObjectId.GenerateNewId();
+        await InsertConflictAsync(conflictId, [ObjectId.GenerateNewId()], winner: id);
+
+        Only(await ByApplication(id), id).Conflicts.Select(c => c.Id).Should().Equal(conflictId.ToString());
+    }
+
+    [Fact]
+    public async Task Compare_AnApplicationThatCannotBeRead_LogsOnlyTheErrorsKindAndNoException()
+    {
+        var unreadable = ObjectId.GenerateNewId();
+        await _factory
+            .GetCollection<BsonDocument>(LegacyCollection)
+            .InsertOneAsync(
+                new BsonDocument
+                {
+                    { "_id", unreadable },
+                    { "organisationId", ReExOrganisationId },
+                    { "applicationStatus", new BsonDocument("not", "a status") },
+                },
+                cancellationToken: Ct
+            );
+
+        await ByApplication(unreadable);
+
+        var entry = _logs.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Exception.Should().BeNull();
+        entry.Message.Should().Contain(unreadable.ToString()).And.NotContain("a status");
+    }
+
+    [Fact]
+    public async Task Compare_EvidenceThatCannotBeRead_LosesOnlyThatApplication()
+    {
+        var (older, newer) = await OlderWithBlankCopyAsync(o => o.PermitNumbers = []);
+        // An old Registration version the history cannot read: only the older application's evidence needs it.
+        var registration = (await _stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Empty,
+            cancellationToken: Ct
+        ))!;
+        await _factory
+            .GetCollection<BsonDocument>(DomainModelCollections.RegistrationVersions)
+            .InsertOneAsync(
+                new BsonDocument
+                {
+                    { "_id", ObjectId.GenerateNewId() },
+                    { "entityId", registration.EntityId },
+                    { "version", 0L },
+                    { "isCurrent", false },
+                    { "permitNumbers", 5 },
+                },
+                cancellationToken: Ct
+            );
+
+        var group = (await ByApplication(older)).Groups.Single();
+
+        group.Applications.Single(a => a.ApplicationId == older.ToString()).Outcome.Should().Be("unreadable");
+        group.Applications.Single(a => a.ApplicationId == newer.ToString()).Outcome.Should().Be("matching");
+    }
+
+    [Fact]
+    public async Task Compare_AnOrganisationNumberOnlyTheModelHolds_StillFindsTheApplications()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        await _factory
+            .GetCollection<BsonDocument>(LegacyCollection)
+            .UpdateOneAsync(
+                new BsonDocument("_id", id),
+                new BsonDocument("$unset", new BsonDocument("orgId", "")),
+                cancellationToken: Ct
+            );
+
+        var result = await _service.CompareAsync(
+            new ModelComparisonLookup(ModelComparisonLookupBy.OrganisationNumber, "500500"),
+            Ct
+        );
+
+        result.Groups.SelectMany(g => g.Applications).Select(a => a.ApplicationId).Should().Equal(id.ToString());
+    }
+
+    [Fact]
+    public async Task Compare_ARegistrationNumberOnlyTheModelHolds_StillFindsTheApplications()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        await EditLegacyAsync(id, new BsonDocument("registrationReference", BsonNull.Value));
+
+        var result = await _service.CompareAsync(
+            new ModelComparisonLookup(ModelComparisonLookupBy.RegistrationNumber, "R27EX1234567P"),
+            Ct
+        );
+
+        result.Groups.SelectMany(g => g.Applications).Select(a => a.ApplicationId).Should().Equal(id.ToString());
+    }
+
+    [Fact]
+    public async Task Compare_ByOrganisationId_GivesEveryRegistrationGroupOfTheOrganisation()
+    {
+        var first = Application(ApplicationStatus.Started, Day1, 2027);
+        var second = Application(ApplicationStatus.Started, Day1, 2026);
+        second.RegistrationId = "6512a0f0c0ffee00000000aa";
+        await CreateAsync(first);
+        await CreateAsync(second);
+
+        var result = await _service.CompareAsync(
+            new ModelComparisonLookup(ModelComparisonLookupBy.OrganisationId, ReExOrganisationId),
+            Ct
+        );
+
+        result.LookupBy.Should().Be("organisationId");
+        result.Groups.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Compare_AFieldFromTheApplication_IsApplicationLevelWithNoOrganisationSource()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        await EditLegacyAsync(id, new BsonDocument("paymentReference", BsonNull.Value));
+
+        var field = Field(Only(await ByApplication(id), id), "paymentReference");
+
+        field.Level.Should().Be("application");
+        field.OrganisationSource.Should().BeNull();
+        field.RegistrationHistory.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Compare_APreviousNumberThatIsASiblingsOwnReference_ShowsThatSiblingAsHoldingIt()
+    {
+        var older = Application(ApplicationStatus.Started, Day1, 2026);
+        older.RegistrationReference = "R26EX1234567P";
+        var newer = Application(ApplicationStatus.Started, Day1.AddDays(1), 2027);
+        await CreateAsync(older);
+        var newerId = await CreateAsync(newer);
+        await MigrateAsync(newerId);
+        // The model holds the older application's own number as a previous number; neither Legacy document lists it.
+        var registration = (await _stores.Registrations.Versions.FindCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Empty,
+            cancellationToken: Ct
+        ))!;
+        registration.PreviousRegistrationNumbers = ["R26EX1234567P"];
+        await _stores.Registrations.Versions.UpdateAsync(
+            registration,
+            registration.Version,
+            ChangeInfo.Of(ChangeReason.NumberRegenerated),
+            cancellationToken: Ct
+        );
+
+        var field = Field(Only(await ByApplication(newerId), newerId), "previousRegistrationNumbers");
+
+        field.Reason.Should().Be("PreviousNumberOfSibling");
+        field.Siblings.Should().Equal(new SiblingValueDto(older.Id!.Value.ToString(), "same"));
+    }
+
+    [Theory]
+    [InlineData(true, true, "current")]
+    [InlineData(false, true, "frozen")]
+    [InlineData(true, false, "notDualWritten")]
+    public async Task Compare_SaysWhetherLegacyIsKeptInStepWithTheModel(bool legacyWrites, bool dualWrite, string state)
+    {
+        var result = await Service(domainModel: new DomainModelConfig { LegacyWrites = legacyWrites, DualWrite = dualWrite })
+            .CompareAsync(new ModelComparisonLookup(ModelComparisonLookupBy.RegistrationNumber, "R27EX0000000P"), Ct);
+
+        result.LegacyState.Should().Be(state);
+    }
+
+    [Fact]
+    public async Task Compare_PastTheDeadline_ComparesNothingMoreAndCountsTheRest()
+    {
+        await CreateAsync(Application(ApplicationStatus.Started, Day1, 2026));
+        await CreateAsync(Application(ApplicationStatus.Started, Day1.AddDays(1), 2027));
+
+        var result = await Service(deadline: TimeSpan.Zero)
+            .CompareAsync(new ModelComparisonLookup(ModelComparisonLookupBy.OrganisationNumber, "500500"), Ct);
+
+        result.Groups.Should().BeEmpty();
+        result.ApplicationsLeftOut.Should().Be(2);
     }
 
     [Fact]
