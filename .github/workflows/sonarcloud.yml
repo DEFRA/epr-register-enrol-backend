@@ -69,7 +69,7 @@ jobs:
           dotnet tool update dotnet-coverage --tool-path ./.sonar/coverage
       - name: Download test coverage
         if: inputs.coverage-artifact != '' && github.actor != 'dependabot[bot]'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.coverage-artifact }}
           path: ${{ runner.temp }}/coverage-artifact
