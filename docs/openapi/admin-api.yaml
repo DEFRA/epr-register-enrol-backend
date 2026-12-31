@@ -1894,7 +1894,7 @@ components:
           items: { $ref: '#/components/schemas/ApplicationModelComparison' }
     ApplicationModelComparison:
       type: object
-      required: [applicationId, applicationStatus, updatedAt, registrationReference, accreditationReference, outcome, unreadableKind, differences, modelOnly, conflicts]
+      required: [applicationId, applicationStatus, updatedAt, registrationReference, accreditationReference, outcome, unreadableKind, differences, modelOnly, conflicts, conflictsUnreadableKind]
       properties:
         applicationId: { type: string }
         applicationStatus: { type: string, nullable: true }
@@ -1914,8 +1914,14 @@ components:
           items: { $ref: '#/components/schemas/ModelOnlyField' }
         conflicts:
           type: array
-          description: Every conflict that names the application, whatever its outcome.
+          description: |
+            Every conflict that names the application, whatever its outcome. Empty when there are none, or when
+            they could not be read (then `conflictsUnreadableKind` is set).
           items: { $ref: '#/components/schemas/ModelComparisonConflict' }
+        conflictsUnreadableKind:
+          type: string
+          nullable: true
+          description: Why the conflicts naming the application could not be read; null when they were read.
     ModelComparisonDifference:
       type: object
       required: [path, kind, acceptedByConflict, legacyValue, modelValue]

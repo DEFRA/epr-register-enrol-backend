@@ -693,6 +693,39 @@ public sealed class ModelComparisonServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Compare_ConflictsThatCannotBeRead_StillComparesTheApplicationAndSaysTheConflictsAreUnknown()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+        await MigrateAsync(id);
+        var conflictId = ObjectId.GenerateNewId();
+        await InsertConflictAsync(conflictId, [id]);
+        await _factory
+            .GetCollection<BsonDocument>(DomainModelCollections.MigrationConflicts)
+            .UpdateOneAsync(
+                new BsonDocument("_id", conflictId),
+                new BsonDocument("$set", new BsonDocument("kind", "NotAKind")),
+                cancellationToken: Ct
+            );
+
+        var application = Only(await ByApplication(id), id);
+
+        application.Outcome.Should().Be("matching");
+        application.Conflicts.Should().BeEmpty();
+        application.ConflictsUnreadableKind.Should().NotBeNullOrWhiteSpace();
+        var entry = _logs.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Exception.Should().BeNull();
+        entry.Message.Should().Contain(id.ToString()).And.NotContain("NotAKind");
+    }
+
+    [Fact]
+    public async Task Compare_ConflictsThatCanBeRead_SayNothingAboutBeingUnknown()
+    {
+        var id = await CreateAsync(Application(ApplicationStatus.Started, Day1, 2027));
+
+        Only(await ByApplication(id), id).ConflictsUnreadableKind.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Compare_AnApplicationThatCannotBeRead_LogsOnlyTheErrorsKindAndNoException()
     {
         var unreadable = ObjectId.GenerateNewId();

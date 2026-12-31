@@ -31,6 +31,8 @@ public sealed record ModelComparisonGroupDto(
 /// <summary>
 /// One application compared with the model. <c>Outcome</c> is the reconciler's: <c>matching</c>,
 /// <c>acceptedConflicts</c>, <c>withDifferences</c>, <c>notMigrated</c> or <c>unreadable</c>.
+/// <c>ConflictsUnreadableKind</c> is set when the conflicts naming the application could not be read: then
+/// <c>Conflicts</c> is empty because they are unknown, not because there are none.
 /// </summary>
 public sealed record ApplicationModelComparisonDto(
     string ApplicationId,
@@ -42,7 +44,8 @@ public sealed record ApplicationModelComparisonDto(
     string? UnreadableKind,
     IReadOnlyList<ModelComparisonDifferenceDto> Differences,
     IReadOnlyList<ModelOnlyFieldDto> ModelOnly,
-    IReadOnlyList<ModelComparisonConflictDto> Conflicts
+    IReadOnlyList<ModelComparisonConflictDto> Conflicts,
+    string? ConflictsUnreadableKind
 );
 
 /// <summary>

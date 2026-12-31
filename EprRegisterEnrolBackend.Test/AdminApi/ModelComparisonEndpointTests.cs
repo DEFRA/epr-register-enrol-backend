@@ -190,6 +190,7 @@ public class ModelComparisonEndpointTests : IClassFixture<ModelComparisonEndpoin
         var application = body.GetProperty("groups")[0].GetProperty("applications")[0];
         application.GetProperty("outcome").GetString().Should().Be("withDifferences");
         application.GetProperty("unreadableKind").ValueKind.Should().Be(JsonValueKind.Null);
+        application.GetProperty("conflictsUnreadableKind").ValueKind.Should().Be(JsonValueKind.Null);
         application.GetProperty("conflicts").ValueKind.Should().Be(JsonValueKind.Array);
         var modelOnly = application.GetProperty("modelOnly").EnumerateArray().ToList();
 

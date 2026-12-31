@@ -275,13 +275,7 @@ public sealed class ModelComparisonService(
     {
         var id = summary["_id"];
         // Question 4 is answered for every application, whatever the comparison finds or whether it can run.
-        IReadOnlyList<ModelComparisonConflictDto> conflicts = id is BsonObjectId named
-            ? [
-                .. (await stores.Conflicts.NamingApplicationAsync(named.Value, cancellationToken)).Select(c =>
-                    new ModelComparisonConflictDto(c.Id.ToString(), c.Kind.ToString())
-                ),
-            ]
-            : [];
+        var conflicts = await ConflictsAsync(id, cancellationToken);
         try
         {
             var comparison = id is BsonObjectId objectId
@@ -322,13 +316,42 @@ public sealed class ModelComparisonService(
         }
     }
 
+    // The conflicts that name the application. One that cannot be read loses only this list, not the comparison or the
+    // page, and the caller is told it is unknown: an empty list alone would read as "no conflicts". Logged as the
+    // comparison's failures are, the error's kind and where it was thrown only.
+    private async Task<(IReadOnlyList<ModelComparisonConflictDto> List, string? UnreadableKind)> ConflictsAsync(
+        BsonValue id,
+        CancellationToken cancellationToken
+    )
+    {
+        if (id is not BsonObjectId named)
+        {
+            return ([], null);
+        }
+
+        try
+        {
+            var found = await stores.Conflicts.NamingApplicationAsync(named.Value, cancellationToken);
+            return ([.. found.Select(c => new ModelComparisonConflictDto(c.Id.ToString(), c.Kind.ToString()))], null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(
+                "Admin model comparison: the conflicts naming application {ApplicationId} can't be read: {Error}",
+                id.ToString(),
+                MongoErrors.Describe(ex)
+            );
+            return ([], MongoErrors.Kind(ex));
+        }
+    }
+
     private static ApplicationModelComparisonDto Summary(
         BsonDocument summary,
         string outcome,
         string? unreadableKind,
         IReadOnlyList<ModelComparisonDifferenceDto> differences,
         IReadOnlyList<ModelOnlyFieldDto> modelOnly,
-        IReadOnlyList<ModelComparisonConflictDto> conflicts
+        (IReadOnlyList<ModelComparisonConflictDto> List, string? UnreadableKind) conflicts
     ) =>
         new(
             summary["_id"].ToString()!,
@@ -340,7 +363,8 @@ public sealed class ModelComparisonService(
             unreadableKind,
             differences,
             modelOnly,
-            conflicts
+            conflicts.List,
+            conflicts.UnreadableKind
         );
 
     private static ModelComparisonDifferenceDto Difference(ApplicationComparison comparison, string path)
