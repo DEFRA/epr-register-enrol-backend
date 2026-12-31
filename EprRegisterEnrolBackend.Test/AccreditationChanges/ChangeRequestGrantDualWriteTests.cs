@@ -396,9 +396,7 @@ public sealed class ChangeRequestGrantDualWriteTests : IAsyncDisposable
     {
         var report = await new ApplicationReconciler(
             _factory.Services.GetRequiredService<IMongoDbClientFactory>(),
-            Applications,
-            new ApplicationReadModel(Stores),
-            Stores.Conflicts,
+            new ApplicationComparer(_factory.Services.GetRequiredService<IMongoDbClientFactory>(), _factory.Services.GetRequiredService<AccreditationApplicationPersistence>(), new ApplicationReadModel(Stores), Stores.Conflicts),
             TimeProvider.System
         ).RunAsync(Ct);
         Assert.Equal(applications, report.Applications);

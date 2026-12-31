@@ -605,7 +605,8 @@ public class OperatorJourneyMigrationConflictEndpointTests
             (await persistence.ExistsAsync(MigrationConflictKind.SeededDetailsDiffer, applicationId, session, Ct))
                 .Should()
                 .BeTrue();
-            (await persistence.KindsForApplicationAsync(applicationId, session, Ct))
+            (await persistence.ForApplicationAsync(applicationId, session, Ct))
+                .Select(c => c.Kind)
                 .Should()
                 .Equal(MigrationConflictKind.SeededDetailsDiffer);
         }

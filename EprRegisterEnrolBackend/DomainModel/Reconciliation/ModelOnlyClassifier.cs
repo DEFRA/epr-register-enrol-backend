@@ -161,8 +161,21 @@ internal static class ModelOnlyClassifier
         }
     }
 
+    /// <summary>Whether the model holds the field once per registration (true) or once per organisation (false).</summary>
+    internal static bool IsRegistrationField(string path) => s_registrationFields.Contains(path.Split('.')[0]);
+
+    /// <summary>
+    /// The siblings whose value can explain this field, as <see cref="Classify"/> picks them: the same registration's
+    /// applications for a registration-level field, every other application of the organisation otherwise.
+    /// </summary>
+    internal static IReadOnlyList<BsonDocument> SiblingsThatCount(
+        BsonDocument legacy,
+        IReadOnlyCollection<BsonDocument> siblings,
+        string path
+    ) => IsRegistrationField(path) ? SameRegistration(legacy, siblings) : [.. siblings];
+
     // A path through a list ("sites[]") has no single value to look up, so nothing here can explain it.
-    private static BsonValue? ValueAt(BsonDocument document, string path)
+    internal static BsonValue? ValueAt(BsonDocument document, string path)
     {
         if (path.Contains("[]", StringComparison.Ordinal))
         {

@@ -58,9 +58,7 @@ public sealed class ApplicationReconcilerTests : IDisposable
         _stores = stores;
         _reconciler = new ApplicationReconciler(
             _factory,
-            _applications,
-            new ApplicationReadModel(stores),
-            stores.Conflicts,
+            new ApplicationComparer(_factory, _applications, new ApplicationReadModel(stores), stores.Conflicts),
             clock
         );
     }
@@ -352,9 +350,12 @@ public sealed class ApplicationReconcilerTests : IDisposable
         );
         var reconciler = new ApplicationReconciler(
             secondaries,
-            new AccreditationApplicationPersistence(secondaries, logs),
-            new ApplicationReadModel(stores),
-            stores.Conflicts,
+            new ApplicationComparer(
+                secondaries,
+                new AccreditationApplicationPersistence(secondaries, logs),
+                new ApplicationReadModel(stores),
+                stores.Conflicts
+            ),
             clock
         );
 
@@ -846,9 +847,7 @@ public sealed class ApplicationReconcilerTests : IDisposable
         );
         var reconciler = new ApplicationReconciler(
             _factory,
-            _applications,
-            new ApplicationReadModel(_stores),
-            _stores.Conflicts,
+            new ApplicationComparer(_factory, _applications, new ApplicationReadModel(_stores), _stores.Conflicts),
             TimeProvider.System
         )
         {

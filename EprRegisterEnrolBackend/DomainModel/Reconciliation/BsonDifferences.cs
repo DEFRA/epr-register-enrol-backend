@@ -81,8 +81,10 @@ internal static class BsonDifferences
         }
     }
 
-    private static bool IsBlank(BsonValue value) =>
-        value.IsBsonNull
+    /// <summary>Missing, null, an empty string or an empty list: what the comparison treats as no value.</summary>
+    internal static bool IsBlank(BsonValue? value) =>
+        value is null
+        || value.IsBsonNull
         || value is BsonString { Value.Length: 0 }
         || value is BsonArray { Count: 0 };
 }

@@ -1,4 +1,5 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Services;
+using EprRegisterEnrolBackend.AdminApi.ModelComparison;
 using EprRegisterEnrolBackend.DomainModel.Cut;
 using EprRegisterEnrolBackend.DomainModel.Diagnostics;
 using EprRegisterEnrolBackend.DomainModel.DualWrite;
@@ -144,6 +145,14 @@ public static class DomainModelServiceCollectionExtensions
         services
             .AddHealthChecks()
             .AddCheck<DomainModelSchemaHealthCheck>("domain-model-schema", tags: ["ready"]);
+
+        // RA-931: the admin API's comparison of an application with the model reads only what this phase creates, so
+        // it is there wherever the collections are, production included, whatever the later phases' flags. It only
+        // reads. The reconciler shares the comparer, so AddReconciliation adds the same parts with TryAdd.
+        services.TryAddSingleton<ApplicationGroupStores>();
+        services.TryAddSingleton<ApplicationReadModel>();
+        services.TryAddSingleton<ApplicationComparer>();
+        services.TryAddSingleton<ModelComparisonService>();
     }
 
     // Phase 2, "Seed dual-write". Seed always takes an ISeedDualWriter; with the flag off it is a no-op.
@@ -237,7 +246,9 @@ public static class DomainModelServiceCollectionExtensions
             return;
         }
 
+        services.TryAddSingleton<ApplicationGroupStores>();
         services.TryAddSingleton<ApplicationReadModel>();
+        services.TryAddSingleton<ApplicationComparer>();
         services.AddSingleton<ApplicationReconciler>();
         services.AddHostedService<DomainModelReconciliationService>();
     }
