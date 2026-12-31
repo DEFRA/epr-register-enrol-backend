@@ -4,6 +4,7 @@ using EprRegisterEnrolBackend.AccreditationApplication.Startup;
 using EprRegisterEnrolBackend.AccreditationChanges;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Organisation.Services;
 using EprRegisterEnrolBackend.Registrations;
@@ -11,7 +12,9 @@ using EprRegisterEnrolBackend.Test.AccreditationApplication.Endpoints;
 using EprRegisterEnrolBackend.Test.TestSupport;
 using FluentAssertions;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -58,8 +61,36 @@ public sealed class DevExporterAccreditationSeedServiceTests : IDisposable
             _overseasSites,
             clock ?? Clock2026,
             new ConfigurationBuilder().Build(),
-            NullLogger<DevExporterAccreditationSeedService>.Instance
+            NullLogger<DevExporterAccreditationSeedService>.Instance,
+            new OrganisationPersistence(_mongo, NullLoggerFactory.Instance)
         );
+
+    // RA-968: the Admin UI's registration search fails on a link to an organisation that does not exist.
+    [Fact]
+    public async Task SeedAsync_WritesEveryOrganisationItsRegistrationsLinkTo()
+    {
+        await SeedApplications();
+
+        var database = _mongo.GetClient().GetDatabase(_databaseName);
+        var organisations = await database
+            .GetCollection<OrganisationEntity>(DomainModelCollections.Organisations)
+            .Find(Builders<OrganisationEntity>.Filter.Empty)
+            .ToListAsync(Ct);
+        var registrations = await _registrations.Versions.FindAllCurrentAsync(
+            Builders<RegistrationEntity>.Filter.Empty,
+            cancellationToken: Ct
+        );
+        registrations.Should().NotBeEmpty();
+        organisations
+            .Select(o => o.Id)
+            .Should()
+            .BeEquivalentTo(registrations.Select(r => r.OrganisationId).Distinct());
+        var manage = organisations.Should().ContainSingle(o => o.ReExOrganisationId == ExporterOrg).Subject;
+        manage.OrganisationNumber.Should().Be(50018);
+        manage.Name.Should().Be("Manage Accreditation Test Ltd");
+        manage.TradingName.Should().Be(DevExporterOrg.Manage.TradingName);
+        manage.FormattedRegisteredAddress.Should().Be(DevExporterOrg.Manage.RegisteredAddress);
+    }
 
     private static async Task<List<AccreditationApplicationModel>> ExporterApplications(
         FakeAccreditationApplicationPersistence persistence,

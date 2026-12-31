@@ -1,8 +1,10 @@
 using EprRegisterEnrolBackend.AccreditationApplication.Models;
 using EprRegisterEnrolBackend.DomainModel.Entities;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
 using MongoDB.Bson;
+using System.Globalization;
 
 namespace EprRegisterEnrolBackend.DevSeed;
 
@@ -22,8 +24,7 @@ internal static class RegistrationVersionDevSeed
     ) =>
         new()
         {
-            // Fixed, from the org id, so the seeded version is recognisable. Nothing reads the
-            // Organisation itself yet.
+            // Fixed, from the org id, so the seeded version is recognisable.
             EntityId = ObjectId.Parse($"0e{orgId:D22}"),
             OrganisationId = ObjectId.Parse($"0d{orgId:D22}"),
             ReExRegistrationId = reExRegistrationId.ToString(),
@@ -34,6 +35,34 @@ internal static class RegistrationVersionDevSeed
             Nation = nation,
             Source = new EntitySource { System = SourceSystem.ReEx },
         };
+
+    /// <summary>
+    /// RA-968: writes the organisation <paramref name="registration"/> links to, unless it is already held. Called
+    /// whether or not the registration was inserted, so a database seeded without organisations gets them.
+    /// </summary>
+    internal static Task SeedOrganisationAsync(
+        this OrganisationPersistence organisations,
+        RegistrationEntity registration,
+        int orgId,
+        string name,
+        CancellationToken cancellationToken,
+        string? tradingName = null,
+        string? registeredAddress = null
+    ) =>
+        organisations.InsertIfAbsentAsync(
+            new OrganisationEntity
+            {
+                Id = registration.OrganisationId,
+                ReExOrganisationId = orgId.ToString(CultureInfo.InvariantCulture),
+                OrganisationNumber = orgId,
+                Name = name,
+                TradingName = tradingName,
+                FormattedRegisteredAddress = registeredAddress,
+                Source = new EntitySource { System = SourceSystem.ReEx },
+                UpdatedAt = DateTime.UtcNow,
+            },
+            cancellationToken
+        );
 
     /// <summary>
     /// Inserts <paramref name="registration"/> as a new registration unless its ReEx registration already has a

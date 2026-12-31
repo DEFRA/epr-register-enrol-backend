@@ -4,6 +4,7 @@ using EprRegisterEnrolBackend.Config;
 using EprRegisterEnrolBackend.DevSeed;
 using EprRegisterEnrolBackend.DomainModel.Entities;
 using EprRegisterEnrolBackend.DomainModel.Migration;
+using EprRegisterEnrolBackend.DomainModel.Persistence;
 using EprRegisterEnrolBackend.DomainModel.Versioning;
 using EprRegisterEnrolBackend.Registrations;
 using EprRegisterEnrolBackend.Utils;
@@ -67,7 +68,9 @@ public class DevExporterAccreditationSeedService(
     OverseasSiteVersionStore overseasSites,
     TimeProvider clock,
     IConfiguration configuration,
-    ILogger<DevExporterAccreditationSeedService> logger
+    ILogger<DevExporterAccreditationSeedService> logger,
+    // Null without DomainModel:ExpandEnabled, which leaves no organisations collection to write to.
+    OrganisationPersistence? organisations = null
 ) : DevSeedService(logger)
 {
     public const string ConfigKey = "DevSeedData:ManageExporterEnabled";
@@ -126,7 +129,17 @@ public class DevExporterAccreditationSeedService(
                     ExporterAccreditation(org, year + application.YearOffset, application.Status),
                     cancellationToken
                 );
-            await SeedRegistrationAsync(ExporterRegistration(org, year), cancellationToken);
+            var exporterRegistration = ExporterRegistration(org, year);
+            if (organisations is not null)
+                await organisations.SeedOrganisationAsync(
+                    exporterRegistration,
+                    org.OrgId,
+                    org.Name,
+                    cancellationToken,
+                    org.TradingName,
+                    org.RegisteredAddress
+                );
+            await SeedRegistrationAsync(exporterRegistration, cancellationToken);
             await SeedOverseasSitesAsync(org, year, cancellationToken);
             if (org.Reprocessor is null)
                 continue;
