@@ -52,7 +52,7 @@ public sealed class InsertRaceRetryTests(MongoIntegrationFixture fixture) : IAsy
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(run);
         Assert.Equal(0, await Items.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: Ct));
-        Assert.Empty(await OpenTransactionsAsync(sessionId!));
+        await AssertNoOpenTransactionAsync(sessionId!);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class InsertRaceRetryTests(MongoIntegrationFixture fixture) : IAsy
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(run);
         Assert.Equal(0, await Items.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: Ct));
-        Assert.Empty(await OpenTransactionsAsync(sessionId!));
+        await AssertNoOpenTransactionAsync(sessionId!);
     }
 
     [Fact]
@@ -101,6 +101,24 @@ public sealed class InsertRaceRetryTests(MongoIntegrationFixture fixture) : IAsy
         Assert.Equal("done", result);
         Assert.Equal(cancel.Token, workToken);
         Assert.Equal(1, await Items.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: Ct));
+    }
+
+    // RA-941 is about a transaction left open for mongod's 60 s transactionLifetimeLimitSeconds. The abort is awaited, but
+    // on a loaded machine $currentOp has been seen to list the session for a moment afterwards, which made a single look
+    // flaky. Look again for up to a few seconds: still far short of 60 s, so a transaction the abort missed still fails.
+    private static readonly TimeSpan s_abortSettles = TimeSpan.FromSeconds(5);
+
+    private async Task AssertNoOpenTransactionAsync(BsonValue sessionId)
+    {
+        var deadline = DateTime.UtcNow + s_abortSettles;
+        var open = await OpenTransactionsAsync(sessionId);
+        while (open.Count > 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+            open = await OpenTransactionsAsync(sessionId);
+        }
+
+        Assert.Empty(open);
     }
 
     // The server's view of the session: an open transaction shows in $currentOp, idle or not, until it ends.
